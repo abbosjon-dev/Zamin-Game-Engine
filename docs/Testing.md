@@ -633,10 +633,18 @@ the real Player, the `ZAMIN_WORLD_TOUR` camera path and the `ZAMIN_WORLD_REPORT`
 - **budget** — a generated heavy world (24 cells, 2048 px textures, a model of 5184 triangles, 640×360) with the
   budget and on the `--legacy` (main thread) path. Hard gates: 0 decode / parse on the main thread; upload bytes
   per frame ≤ `MaxAssetUploadBytesPerFrame`, calls ≤ the limit, 0 units larger than the budget; staging ≤
-  `MaxStagedAssetBytes`; **the streaming work of one frame (world update + upload) ≤ 30 ms**
-  (`ZAMIN_WORLD_HARD_MS`) and less than half of legacy's, while legacy has to be above 30 ms (which proves that the
-  gate fails without the change); none of the frames 40 ms longer than the median is tied to streaming work
-  (> 5 ms), p99 − p50 ≤ 40 ms; with a cell budget of 8 MiB the cells are rejected by name and nothing is loaded.
+  `MaxStagedAssetBytes`; **the streaming work of one frame (world update + upload) ≤ 30 ms of the main thread's CPU
+  time** (`ZAMIN_WORLD_HARD_MS`) and less than half of legacy's, while legacy has to be above 30 ms (which proves that
+  the gate fails without the change); a frame whose streaming work blocked (a voluntary context switch: a lock, a
+  driver wait, IO) must also stay within 30 ms of wall time; none of the frames 40 ms longer than the median is tied to
+  streaming work (> 5 ms of CPU time), p99 − p50 ≤ 40 ms; with a cell budget of 8 MiB the cells are rejected by name and
+  nothing is loaded. The demo stage applies the same 30 ms streaming gate.
+
+  Why CPU time: wall time also counts the time the main thread was runnable but not running. On a busy 4-vCPU VM the
+  same 2 MiB upload piece (13–16 ms of CPU) was measured at 50–62 ms of wall time with 0 voluntary and 3–5 involuntary
+  context switches — preemption (or the host stealing the vCPU, which the kernel leaves out of the thread's CPU time),
+  not more work; that made the old wall-time gate fail now and then in full runs and pass when rerun alone. A real
+  blocking wait still fails the test through the wall-time rule above.
 - **residency** — a two-lap tour without limits (a fast camera, an empty region, returning: the GPU / RSS in the
   empty region and the lap peaks do not grow), the requested GPU limit (never reached, the world keeps working),
   the RSS limit (pressure, returning to the OS / eviction, a bounded overshoot) and a broken world (a missing cell,

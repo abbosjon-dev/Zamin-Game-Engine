@@ -50,6 +50,12 @@ namespace Zamin {
             double FrameMs = 0;  // the whole frame, start to start
             double WorldMs = 0;  // WorldStreaming's update on the main thread
             double UploadMs = 0; // AsyncLoader::Update: finishes and GPU uploads on the main thread
+            // The same two in the main thread's CPU time (ThreadClock): the work itself, without the time the
+            // thread was preempted or its virtual CPU stolen - what the frame-time acceptance gates on.
+            double WorldCpuMs = 0, UploadCpuMs = 0;
+            // Context switches of the main thread inside that streaming work: voluntary ones (it blocked:
+            // a lock, a driver wait, file IO) and involuntary ones (the scheduler preempted it).
+            uint32_t StreamWaits = 0, StreamPreemptions = 0;
             uint64_t UploadBytes = 0;
             uint32_t UploadCalls = 0;
             uint64_t RSS = 0, GPU = 0; // observed resident memory, tracked GPU requests
@@ -65,7 +71,8 @@ namespace Zamin {
         struct Summary
         {
             size_t Frames = 0;
-            Distribution FrameMs, WorldMs, UploadMs;
+            Distribution FrameMs, WorldMs, UploadMs, WorldCpuMs, UploadCpuMs;
+            uint64_t StreamWaits = 0, StreamPreemptions = 0;
             uint64_t PeakUploadBytes = 0, PeakRSS = 0, FirstRSS = 0, LastRSS = 0, PeakGPU = 0, FirstGPU = 0, LastGPU = 0, PeakStagedBytes = 0;
             uint32_t PeakUploadCalls = 0, PeakActive = 0, PeakAdmitted = 0, PeakFailed = 0;
             size_t PressureFrames = 0;
@@ -100,7 +107,7 @@ namespace Zamin {
         WorldTourReport m_Report;
         bool m_Active = false, m_Finished = false;
         uint32_t m_Tick = 0; // host frames since Start, warm-up included
-        uint64_t m_UploadBytes = 0, m_UploadCalls = 0;
-        double m_UploadMs = 0;
+        uint64_t m_UploadBytes = 0, m_UploadCalls = 0, m_UploadWaits = 0, m_UploadPreemptions = 0;
+        double m_UploadMs = 0, m_UploadCpuMs = 0;
     };
 }

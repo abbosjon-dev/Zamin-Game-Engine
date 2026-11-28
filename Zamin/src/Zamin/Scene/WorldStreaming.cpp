@@ -4,6 +4,7 @@
 #include "Zamin/AI/NavMosaic.h"
 #include "Zamin/Scene/WorldCheckpoint.h"
 #include "Zamin/Scene/WorldCheckpointWriter.h"
+#include "Zamin/Core/ThreadClock.h"
 #include "Zamin/Project/Project.h"
 #include "Zamin/Asset/AssetImporter.h"
 #include "Zamin/Renderer/Texture.h"
@@ -672,6 +673,16 @@ namespace Zamin {
             }
         }
 
+        // Update's own time on the main thread since `start` (after LastMilliseconds, its wall time).
+        void CountThreadTime(const ThreadClock::Sample& start)
+        {
+            const ThreadClock::Sample spent = ThreadClock::Now() - start;
+            Counters.LastCpuMilliseconds = spent.Valid ? spent.CpuMilliseconds : Counters.LastMilliseconds;
+            Counters.PeakCpuMilliseconds = std::max(Counters.PeakCpuMilliseconds, Counters.LastCpuMilliseconds);
+            Counters.LastWaits = spent.Waits;
+            Counters.LastPreemptions = spent.Preemptions;
+        }
+
         void Recount()
         {
             auto previous = Counters;
@@ -704,6 +715,10 @@ namespace Zamin {
             Counters.CheckpointError = previous.CheckpointError;
             Counters.LastMilliseconds = previous.LastMilliseconds;
             Counters.PeakMilliseconds = previous.PeakMilliseconds;
+            Counters.LastCpuMilliseconds = previous.LastCpuMilliseconds;
+            Counters.PeakCpuMilliseconds = previous.PeakCpuMilliseconds;
+            Counters.LastWaits = previous.LastWaits;
+            Counters.LastPreemptions = previous.LastPreemptions;
             Counters.BudgetBlocked = previous.BudgetBlocked;
             Counters.AssetCancellations = previous.AssetCancellations;
             Counters.PressureEvictions = previous.PressureEvictions;
@@ -936,6 +951,7 @@ namespace Zamin {
     {
         auto& d = *m_Data;
         const auto start = Clock::now();
+        const ThreadClock::Sample threadStart = ThreadClock::Now();
         ++d.Tick;
         d.CacheEvictionsThisFrame = 0;
         d.ReleasedThisFrame = 0;
@@ -1084,6 +1100,7 @@ namespace Zamin {
             d.PumpQueries();
             d.Recount();
             d.Counters.LastMilliseconds = Elapsed(start);
+            d.CountThreadTime(threadStart);
             d.Counters.PeakMilliseconds = std::max(d.Counters.PeakMilliseconds, d.Counters.LastMilliseconds);
             return;
         }
@@ -1315,6 +1332,7 @@ namespace Zamin {
         d.UpdateNavigation();
         d.PumpQueries();
         d.Counters.LastMilliseconds = Elapsed(start);
+        d.CountThreadTime(threadStart);
         d.Counters.PeakMilliseconds = std::max(d.Counters.PeakMilliseconds, d.Counters.LastMilliseconds);
         d.Recount();
     }

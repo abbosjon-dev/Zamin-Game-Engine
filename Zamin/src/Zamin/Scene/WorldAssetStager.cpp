@@ -12,9 +12,6 @@
 #include <set>
 #include <thread>
 #include <unordered_map>
-#include <sys/resource.h>
-#include <sys/syscall.h>
-#include <unistd.h>
 
 namespace Zamin {
     namespace {
@@ -203,9 +200,12 @@ namespace Zamin {
         }
         void Work()
         {
-            // Background work: the frame's own threads (main, the renderer's) go first when cores are short.
-            // A lower priority, not an idle class: staging still gets its share on a saturated machine.
-            (void)setpriority(PRIO_PROCESS, id_t(syscall(SYS_gettid)), 10);
+            // The main thread's priority, not a lower one: it shares locks with these workers (this stager's,
+            // the texture and model caches', the upload queue's, the allocator's). A worker at nice 10 that is
+            // preempted while it holds one of them gets the CPU back only after the busier threads have had
+            // theirs, and the main thread waits for it meanwhile - measured at 30-124 ms in one frame on a
+            // saturated 4-vCPU machine against at most 8 ms at the same priority, with no difference in the
+            // frame times of an idle machine (docs/World.md, "Asset streaming").
             for (;;)
             {
                 std::shared_ptr<Ticket> ticket;

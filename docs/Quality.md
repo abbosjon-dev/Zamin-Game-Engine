@@ -409,7 +409,9 @@ an upload budget of 2 MiB / 8 calls per frame:
 | activations / unloads | 56 / 48 | 116 / 108 |
 
 0 uploads over the budget, a staging peak of 256 MiB (= the limit), 15 cancelled cells, 345 uploads deferred to the next
-frame. With the budget cells appear more slowly (a 16 MiB texture at 2 MiB/frame takes 8+ frames): that is why there
+frame. The streaming work is gated in the main thread's CPU time since 2026-11-28 (wall time when the work blocked, see
+Testing.md): on an idle machine the two agree (14.53 ms wall / 14.54 ms CPU at most); with 8 busy loops on the 4 vCPUs
+one upload piece took 50.84 ms of wall time for 16.57 ms of CPU (5 involuntary switches, 0 voluntary). With the budget cells appear more slowly (a 16 MiB texture at 2 MiB/frame takes 8+ frames): that is why there
 are fewer activations in the fast camera stage. The frame-time maximum (337 ms, 376 ms on the old path) is in both
 cases the renderer compiling a shader variant for the first time — streaming work in that frame was 0.2 ms. With an
 8 MiB cell budget 17 stagings were refused, 0 activations, 0 uploads.

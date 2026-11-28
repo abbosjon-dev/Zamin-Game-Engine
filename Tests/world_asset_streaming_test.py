@@ -23,8 +23,13 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 MIB = 1024 * 1024
-# Main-thread streaming work of one frame (WorldStreaming's update + AsyncLoader's uploads), milliseconds.
-# Measured about 13 ms on Mesa llvmpipe with 2 MiB of uploads per frame; the pre-budget path needs 100+.
+# Main-thread streaming work of one frame (WorldStreaming's update + AsyncLoader's finishes and uploads), in the
+# main thread's CPU time, milliseconds. Measured about 13 ms on Mesa llvmpipe with 2 MiB of uploads per frame; the
+# pre-budget path needs 100+. CPU time, not wall time: on a loaded machine (or a VM whose vCPU the host steals)
+# the same 13 ms piece was measured at 50-62 ms of wall time with 0 voluntary and 3-5 involuntary context
+# switches - the thread was preempted, the work was not larger. A blocking wait in the work (a lock, a driver
+# fence, file IO) is a voluntary switch, so a frame whose wall time is over the limit fails when its streaming
+# work waited at all (the wall time gate holds for every frame that blocked).
 HARD_STREAM_MS = float(os.environ.get("ZAMIN_WORLD_HARD_MS", "30"))
 # A long frame: this much over the run's median frame. None may be caused by streaming work (more than
 # STREAM_WORK_MS of it in that frame); the few that remain are the renderer's own first uses (a shader
@@ -37,7 +42,7 @@ MAX_RENDERER_ONE_OFF_FRAMES = 5
 def long_frames(report):
     """(frames over the median by the limit, how many of them did streaming work)."""
     limit = report["Summary"]["FrameMs"]["P50"] + HARD_FRAME_OVER_MEDIAN_MS
-    work = stream_ms(report)
+    work = stream_cpu_ms(report)
     late = [i for i, value in enumerate(column(report, "FrameMs")) if value > limit]
     return len(late), sum(1 for i in late if work[i] > STREAM_WORK_MS)
 
@@ -103,7 +108,25 @@ def column(report, name):
 
 
 def stream_ms(report):
+    """Wall time of each frame's main-thread streaming work (preemption included)."""
     return [a + b for a, b in zip(column(report, "WorldMs"), column(report, "UploadMs"))]
+
+
+def stream_cpu_ms(report):
+    """The same work in the main thread's CPU time: what the work itself took."""
+    return [a + b for a, b in zip(column(report, "WorldCpuMs"), column(report, "UploadCpuMs"))]
+
+
+def check_stream_work(report, label, limit=HARD_STREAM_MS):
+    """The per-frame streaming work limit (CPU time); over the limit in wall time only when the work never blocked."""
+    cpu, wall, waits = stream_cpu_ms(report), stream_ms(report), column(report, "StreamWaits")
+    worst = max(range(len(cpu)), key=cpu.__getitem__)
+    # The CPU column is the work measured, not a missing value: some, and never more than the wall time it fits in.
+    check(cpu[worst] > 0 and all(c <= w + 0.5 for c, w in zip(cpu, wall)), f"{label}: CPU time of the streaming work missing or over its wall time")
+    check(cpu[worst] <= limit, f"{label}: {cpu[worst]:.2f} ms of streaming work (CPU time) in frame {worst} (limit {limit}; wall {wall[worst]:.2f} ms)")
+    blocked = [i for i in range(len(wall)) if wall[i] > limit and waits[i] > 0]
+    check(not blocked, f"{label}: streaming work blocked in frames {blocked[:5]} and took {max([wall[i] for i in blocked] or [0]):.2f} ms of wall time (limit {limit})")
+    return cpu[worst]
 
 
 def set_policy(project, **changes):
@@ -118,7 +141,8 @@ def brief(report):
     s, w = report["Summary"], report.get("World", {})
     return {"Frames": s["Frames"], "FrameMsP50": round(s["FrameMs"]["P50"], 2), "FrameMsP95": round(s["FrameMs"]["P95"], 2),
             "FrameMsP99": round(s["FrameMs"]["P99"], 2), "FrameMsMax": round(s["FrameMs"]["Max"], 2),
-            "StreamMsMax": round(max(stream_ms(report)), 2), "WorldMsMax": round(s["WorldMs"]["Max"], 2), "UploadMsMax": round(s["UploadMs"]["Max"], 2),
+            "StreamMsMax": round(max(stream_ms(report)), 2), "StreamCpuMsMax": round(max(stream_cpu_ms(report)), 2),
+            "StreamWaits": s["StreamWaits"], "StreamPreemptions": s["StreamPreemptions"], "WorldMsMax": round(s["WorldMs"]["Max"], 2), "UploadMsMax": round(s["UploadMs"]["Max"], 2),
             "PeakUploadBytesPerFrame": s["PeakUploadBytesPerFrame"], "PeakUploadCallsPerFrame": s["PeakUploadCallsPerFrame"],
             "RSSMiB": {"First": s["FirstRSSBytes"] // MIB, "Peak": s["PeakRSSBytes"] // MIB, "Last": s["LastRSSBytes"] // MIB},
             "GPUMiB": {"First": s["FirstRequestedGPUBytes"] // MIB, "Peak": s["PeakRequestedGPUBytes"] // MIB, "Last": s["LastRequestedGPUBytes"] // MIB},
@@ -148,9 +172,9 @@ def stage_budget(run):
     # 3. Hard staging budget: decoded data waiting for the GPU.
     check(world["StagingBudgetFailures"] == 0 and 0 < world["PeakReservedStagedBytes"] <= policy["MaxStagedAssetBytes"], f"budget: staged bytes {brief(budget)}")
     check(max(column(budget, "StagedBytes")) <= policy["MaxStagedAssetBytes"], "budget: staged bytes sample over the limit")
-    # 4. Hard frame-time acceptance: main-thread streaming work of every frame, against the pre-budget run too.
-    hard, old = max(stream_ms(budget)), max(stream_ms(legacy))
-    check(hard <= HARD_STREAM_MS, f"budget: {hard:.2f} ms of streaming work in one frame (limit {HARD_STREAM_MS})")
+    # 4. Hard frame-time acceptance: main-thread streaming work of every frame (CPU time; wall time where it
+    # blocked), against the pre-budget run too.
+    hard, old = check_stream_work(budget, "budget"), max(stream_cpu_ms(legacy))
     check(old > HARD_STREAM_MS and hard <= old / 2, f"budget {hard:.2f} ms against legacy {old:.2f} ms: the gate does not separate them")
     late, streamed = long_frames(budget)
     old_late, old_streamed = long_frames(legacy)
@@ -167,8 +191,9 @@ def stage_budget(run):
     return {"Budget": brief(budget), "Legacy": brief(legacy), "Strict": brief(strict),
             "HardStreamMsLimit": HARD_STREAM_MS, "HardFrameOverMedianMsLimit": HARD_FRAME_OVER_MEDIAN_MS,
             "BudgetLongFrames": {"All": late, "WithStreamingWork": streamed}, "LegacyLongFrames": {"All": old_late, "WithStreamingWork": old_streamed},
-            "BudgetFramesOver10msOfStreaming": sum(1 for v in stream_ms(budget) if v > 10),
-            "LegacyFramesOver30msOfStreaming": sum(1 for v in stream_ms(legacy) if v > 30),
+            "BudgetFramesOver10msOfStreaming": sum(1 for v in stream_cpu_ms(budget) if v > 10),
+            "LegacyFramesOver30msOfStreaming": sum(1 for v in stream_cpu_ms(legacy) if v > 30),
+            "BudgetFramesOver30msOfStreamingWallTime": sum(1 for v in stream_ms(budget) if v > 30),
             "UploadBudget": {"Bytes": policy["MaxAssetUploadBytesPerFrame"], "Calls": policy["MaxAssetUploadsPerFrame"]}}
 
 
@@ -278,8 +303,8 @@ def stage_demo(run):
         check(world["Failed"] == 0 and world["FilesUnreadable"] == 0 and world["MainThreadImageDecodes"] == 0 and world["MainThreadModelParses"] == 0, f"{label}: {brief(report)}")
         check(world["OversizeUploads"] == 0 and report["Summary"]["PeakUploadBytesPerFrame"] <= report["Policy"]["MaxAssetUploadBytesPerFrame"], f"{label}: upload budget")
         check(report["Summary"]["PeakActive"] >= 6 and world["Activations"] >= 20 and world["Unloads"] >= 10, f"{label}: {brief(report)}")
-        check(max(stream_ms(report)) <= HARD_STREAM_MS, f"{label}: {max(stream_ms(report)):.2f} ms of streaming work in one frame")
-    camera = lambda report: [row[-3:] for row in report["Samples"]]
+        check_stream_work(report, label)
+    camera = lambda report: list(zip(column(report, "CameraX"), column(report, "CameraY"), column(report, "CameraZ")))
     check(camera(first) == camera(second), "demo: the two runs did not put the camera in the same places")
     # Settled points: the end of each slow leg, the void, and the end of the return.
     settled = [239, 419, 659, 919, 1079]

@@ -160,12 +160,16 @@ namespace Zamin {
         Summary out;
         out.Frames = m_Samples.size();
         if (m_Samples.empty()) return out;
-        std::vector<double> frame, world, upload;
+        std::vector<double> frame, world, upload, worldCpu, uploadCpu;
         for (const auto& s : m_Samples)
         {
             frame.push_back(s.FrameMs);
             world.push_back(s.WorldMs);
             upload.push_back(s.UploadMs);
+            worldCpu.push_back(s.WorldCpuMs);
+            uploadCpu.push_back(s.UploadCpuMs);
+            out.StreamWaits += s.StreamWaits;
+            out.StreamPreemptions += s.StreamPreemptions;
             out.PeakUploadBytes = std::max(out.PeakUploadBytes, s.UploadBytes);
             out.PeakUploadCalls = std::max(out.PeakUploadCalls, s.UploadCalls);
             out.PeakRSS = std::max(out.PeakRSS, s.RSS);
@@ -179,6 +183,8 @@ namespace Zamin {
         out.FrameMs = Distribute(std::move(frame));
         out.WorldMs = Distribute(std::move(world));
         out.UploadMs = Distribute(std::move(upload));
+        out.WorldCpuMs = Distribute(std::move(worldCpu));
+        out.UploadCpuMs = Distribute(std::move(uploadCpu));
         out.FirstRSS = m_Samples.front().RSS;
         out.LastRSS = m_Samples.back().RSS;
         out.FirstGPU = m_Samples.front().GPU;
@@ -198,6 +204,9 @@ namespace Zamin {
         m_UploadBytes = uploads.UploadBytes;
         m_UploadCalls = uploads.UploadCalls;
         m_UploadMs = uploads.UploadMilliseconds + uploads.FinishMilliseconds;
+        m_UploadCpuMs = uploads.UploadCpuMilliseconds + uploads.FinishCpuMilliseconds;
+        m_UploadWaits = uploads.MainThreadWaits;
+        m_UploadPreemptions = uploads.MainThreadPreemptions;
         return true;
     }
     void WorldTourRunner::BeginFrame(SceneManager& scenes, double previousFrameMs)
@@ -205,6 +214,7 @@ namespace Zamin {
         if (!m_Active || m_Finished) return;
         const auto uploads = AsyncLoader::GetStats();
         const double uploadMs = uploads.UploadMilliseconds + uploads.FinishMilliseconds;
+        const double uploadCpuMs = uploads.UploadCpuMilliseconds + uploads.FinishCpuMilliseconds;
         // The frame that just ended was tour frame m_Tick - 1 - Warmup.
         if (m_Tick > m_Tour.Warmup)
         {
@@ -213,12 +223,18 @@ namespace Zamin {
             sample.Camera = glm::vec3(m_Tour.Evaluate(sample.Frame));
             sample.FrameMs = previousFrameMs;
             sample.UploadMs = std::max(0.0, uploadMs - m_UploadMs);
+            sample.UploadCpuMs = std::max(0.0, uploadCpuMs - m_UploadCpuMs);
+            sample.StreamWaits = uint32_t(uploads.MainThreadWaits - std::min(uploads.MainThreadWaits, m_UploadWaits));
+            sample.StreamPreemptions = uint32_t(uploads.MainThreadPreemptions - std::min(uploads.MainThreadPreemptions, m_UploadPreemptions));
             sample.UploadBytes = uploads.UploadBytes - std::min(uploads.UploadBytes, m_UploadBytes);
             sample.UploadCalls = uint32_t(uploads.UploadCalls - std::min(uploads.UploadCalls, m_UploadCalls));
             if (const auto* world = scenes.GetWorldStreaming())
             {
                 const auto stats = world->GetStats();
                 sample.WorldMs = stats.LastMilliseconds;
+                sample.WorldCpuMs = stats.LastCpuMilliseconds;
+                sample.StreamWaits += uint32_t(stats.LastWaits);
+                sample.StreamPreemptions += uint32_t(stats.LastPreemptions);
                 sample.RSS = stats.Residency.Process.Valid ? stats.Residency.Process.Resident : 0;
                 sample.GPU = stats.Residency.RequestedGPUBytes;
                 sample.StagedBytes = stats.Assets.ReservedBytes;
@@ -238,6 +254,9 @@ namespace Zamin {
         m_UploadBytes = uploads.UploadBytes;
         m_UploadCalls = uploads.UploadCalls;
         m_UploadMs = uploadMs;
+        m_UploadCpuMs = uploadCpuMs;
+        m_UploadWaits = uploads.MainThreadWaits;
+        m_UploadPreemptions = uploads.MainThreadPreemptions;
         const uint32_t frame = m_Tick > m_Tour.Warmup ? m_Tick - m_Tour.Warmup : 0;
         ++m_Tick;
         if (auto* scene = scenes.GetRenderScene())
@@ -252,7 +271,9 @@ namespace Zamin {
         json j = { { "Format", "ZaminWorldTourReport" }, { "Version", 1 }, { "Tour", m_Tour.Name }, { "TourFrames", m_Tour.GetLength() + 1 },
                    { "Warmup", m_Tour.Warmup }, { "Complete", m_Finished } };
         j["Summary"] = { { "Frames", summary.Frames }, { "FrameMs", distribution(summary.FrameMs) }, { "WorldMs", distribution(summary.WorldMs) },
-                         { "UploadMs", distribution(summary.UploadMs) }, { "PeakUploadBytesPerFrame", summary.PeakUploadBytes },
+                         { "UploadMs", distribution(summary.UploadMs) }, { "WorldCpuMs", distribution(summary.WorldCpuMs) },
+                         { "UploadCpuMs", distribution(summary.UploadCpuMs) }, { "StreamWaits", summary.StreamWaits },
+                         { "StreamPreemptions", summary.StreamPreemptions }, { "PeakUploadBytesPerFrame", summary.PeakUploadBytes },
                          { "PeakUploadCallsPerFrame", summary.PeakUploadCalls }, { "PeakRSSBytes", summary.PeakRSS }, { "FirstRSSBytes", summary.FirstRSS },
                          { "LastRSSBytes", summary.LastRSS }, { "PeakRequestedGPUBytes", summary.PeakGPU }, { "FirstRequestedGPUBytes", summary.FirstGPU },
                          { "LastRequestedGPUBytes", summary.LastGPU }, { "PeakStagedBytes", summary.PeakStagedBytes }, { "PeakActive", summary.PeakActive },
@@ -277,11 +298,13 @@ namespace Zamin {
                            { "StagingWorkerMs", stats.Assets.WorkerMilliseconds }, { "UploadBytes", stats.Uploads.UploadBytes }, { "Uploads", stats.Uploads.Uploads },
                            { "OversizeUploads", stats.Uploads.OversizeUploads }, { "UploadBudgetDeferrals", stats.Uploads.BudgetDeferrals } };
         }
-        j["Columns"] = { "Frame", "FrameMs", "WorldMs", "UploadMs", "UploadBytes", "UploadCalls", "RSSBytes", "RequestedGPUBytes", "StagedBytes", "Active", "Admitted", "Building", "Failed", "Pressure", "CameraX", "CameraY", "CameraZ" };
+        j["Columns"] = { "Frame", "FrameMs", "WorldMs", "UploadMs", "UploadBytes", "UploadCalls", "RSSBytes", "RequestedGPUBytes", "StagedBytes", "Active", "Admitted", "Building", "Failed", "Pressure", "CameraX", "CameraY", "CameraZ",
+                         "WorldCpuMs", "UploadCpuMs", "StreamWaits", "StreamPreemptions" };
         json rows = json::array();
         auto round = [](double value) { return std::round(value * 1000.0) / 1000.0; };
         for (const auto& s : m_Report.GetSamples())
-            rows.push_back({ s.Frame, round(s.FrameMs), round(s.WorldMs), round(s.UploadMs), s.UploadBytes, s.UploadCalls, s.RSS, s.GPU, s.StagedBytes, s.Active, s.Admitted, s.Building, s.Failed, s.Pressure ? 1 : 0, s.Camera.x, s.Camera.y, s.Camera.z });
+            rows.push_back({ s.Frame, round(s.FrameMs), round(s.WorldMs), round(s.UploadMs), s.UploadBytes, s.UploadCalls, s.RSS, s.GPU, s.StagedBytes, s.Active, s.Admitted, s.Building, s.Failed, s.Pressure ? 1 : 0, s.Camera.x, s.Camera.y, s.Camera.z,
+                             round(s.WorldCpuMs), round(s.UploadCpuMs), s.StreamWaits, s.StreamPreemptions });
         j["Samples"] = std::move(rows);
         if (!FileSystem::WriteTextFileAtomic(file, j.dump(1)))
         {

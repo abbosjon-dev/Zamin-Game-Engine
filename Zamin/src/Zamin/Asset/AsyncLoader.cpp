@@ -1,5 +1,6 @@
 #include "Zamin/Asset/AsyncLoader.h"
 #include "Zamin/Core/JobSystem.h"
+#include "Zamin/Core/ThreadClock.h"
 
 #include <algorithm>
 #include <atomic>
@@ -56,16 +57,28 @@ namespace Zamin {
 
         thread_local bool t_DeferGPU = false;
 
+        // The main thread's own time of a finish / an upload: CPU time (wall time where the platform cannot
+        // tell), and how often it blocked or was preempted meanwhile.
+        void CountThreadTime(AsyncLoader::Stats& stats, double& cpuMs, double wallMs, const ThreadClock::Sample& spent)
+        {
+            cpuMs += spent.Valid ? spent.CpuMilliseconds : wallMs;
+            stats.MainThreadWaits += spent.Waits;
+            stats.MainThreadPreemptions += spent.Preemptions;
+        }
+
         void RunFinish(Load& load)
         {
             const auto start = Clock::now();
+            const ThreadClock::Sample before = ThreadClock::Now();
             if (load.Finish)
                 load.Finish();
             load.Finish = nullptr;
             const double ms = Ms(start);
+            const ThreadClock::Sample spent = ThreadClock::Now() - before;
             std::lock_guard lock(S().StatsMutex);
             S().Stats.Finished++;
             S().Stats.FinishMilliseconds += ms;
+            CountThreadTime(S().Stats, S().Stats.FinishCpuMilliseconds, ms, spent);
             S().Stats.WorkMilliseconds += load.WorkMs;
         }
 
@@ -76,11 +89,14 @@ namespace Zamin {
             size_t Calls = 0;
         };
 
-        void CountUpload(State& s, double ms, uint64_t bytes, bool finished, bool oversize)
+        void CountUpload(State& s, Clock::time_point start, const ThreadClock::Sample& before, uint64_t bytes, bool finished, bool oversize)
         {
+            const double ms = Ms(start);
+            const ThreadClock::Sample spent = ThreadClock::Now() - before;
             std::lock_guard statsLock(s.StatsMutex);
             s.Stats.Uploads += finished;
             s.Stats.UploadMilliseconds += ms;
+            CountThreadTime(s.Stats, s.Stats.UploadCpuMilliseconds, ms, spent);
             s.Stats.UploadBytes += bytes;
             s.Stats.OversizeUploads += oversize;
         }
@@ -109,6 +125,7 @@ namespace Zamin {
             Upload upload = std::move(s.Uploads.front());
             s.Uploads.pop_front();
             const auto start = Clock::now();
+            const ThreadClock::Sample before = ThreadClock::Now();
             uint64_t used = 0;
             bool finished = true;
             if (upload.Step)
@@ -127,7 +144,7 @@ namespace Zamin {
             }
             if (!ran)
                 return defer();
-            CountUpload(s, Ms(start), used, finished, used > left);
+            CountUpload(s, start, before, used, finished, used > left);
             if (spend)
             {
                 spend->Bytes += used;
@@ -321,6 +338,7 @@ namespace Zamin {
         Upload upload = std::move(*it);
         s.Uploads.erase(it);
         const auto start = Clock::now();
+        const ThreadClock::Sample before = ThreadClock::Now();
         uint64_t total = upload.Step ? 0 : upload.Bytes;
         if (upload.Run)
             upload.Run();
@@ -330,7 +348,7 @@ namespace Zamin {
             finished = upload.Step(UINT64_MAX, true, used);
             total += used;
         }
-        CountUpload(s, Ms(start), total, true, false);
+        CountUpload(s, start, before, total, true, false);
         return true;
     }
 

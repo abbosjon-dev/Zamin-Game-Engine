@@ -2,6 +2,7 @@
 // world policy. CPU only - the GL side (row uploads, real cells) is in ResidencyGPUTests.cpp.
 #include <Zamin/Asset/AsyncLoader.h>
 #include <Zamin/Asset/AssetImportLog.h>
+#include <Zamin/Core/ThreadClock.h>
 #include <Zamin/Renderer/Model.h>
 #include <Zamin/Renderer/Texture.h>
 #include <Zamin/Scene/WorldAssetStager.h>
@@ -97,6 +98,34 @@ TEST(AsyncLoaderUploadBudgetBoundsBytesAndCallsPerUpdateInOrder)
     const auto stats = AsyncLoader::GetStats();
     CHECK(stats.PeakUpdateUploadBytes == 80 && stats.PeakUpdateUploadCalls == 3);
     CHECK(stats.UploadBytes == 150 && stats.Uploads == 6 && stats.BudgetDeferrals == 2 && stats.OversizeUploads == 0);
+}
+
+TEST(AsyncLoaderUploadsCountTheMainThreadsCpuTimeAndWaitsApartFromWallTime)
+{
+    // The frame-time acceptance gates on CPU time, so a thread that is preempted is not charged for it - but
+    // a piece that blocks must still show: sleeping is a voluntary switch with (almost) no CPU time.
+    BudgetScope scope({ 0, 0 });
+    int sleeper = 0, spinner = 0;
+    volatile uint64_t sink = 0;
+    AsyncLoader::QueueUpload(&sleeper, [] { std::this_thread::sleep_for(std::chrono::milliseconds(30)); }, 1);
+    AsyncLoader::Update(1000.0);
+    auto stats = AsyncLoader::GetStats();
+#if defined(__linux__)
+    CHECK(ThreadClock::Now().Valid);
+    CHECK(stats.UploadMilliseconds >= 29.0 && stats.UploadCpuMilliseconds < 10.0 && stats.MainThreadWaits >= 1);
+#else
+    CHECK(stats.UploadCpuMilliseconds == stats.UploadMilliseconds); // (no thread clock: wall time)
+#endif
+    AsyncLoader::QueueUpload(&spinner, [&sink] {
+        const auto start = std::chrono::steady_clock::now();
+        while (std::chrono::steady_clock::now() - start < std::chrono::milliseconds(20)) sink = sink + 1;
+    }, 1);
+    AsyncLoader::Update(1000.0);
+    const auto after = AsyncLoader::GetStats();
+    const double wall = after.UploadMilliseconds - stats.UploadMilliseconds, cpu = after.UploadCpuMilliseconds - stats.UploadCpuMilliseconds;
+    CHECK(wall >= 19.0 && cpu > 0.0 && cpu <= wall + 1.0); // (CPU time below the wall time by whatever preempted it)
+    const ThreadClock::Sample a = ThreadClock::Now(), b = ThreadClock::Now();
+    CHECK((b - a).CpuMilliseconds >= 0.0 && (b - a).Valid == a.Valid);
 }
 
 TEST(AsyncLoaderUploadBudgetCutsSteppedUploadsAndIsolatesOversizeUnits)

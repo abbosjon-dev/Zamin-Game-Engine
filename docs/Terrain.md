@@ -350,12 +350,16 @@ cell is built it moves to the new `Staging` stage:
 
 1. The main thread lists the cell's `SpriteRenderer` / `Tilemap` / `UIImage` textures, the `MeshRenderer` model, its
    inline maps and the `.zmat` materials (it loads nothing).
-2. `WorldAssetStager` (`Scene/WorldAssetStager.h`, 2 low-priority private workers) decodes / parses the files: the
+2. `WorldAssetStager` (`Scene/WorldAssetStager.h`, 2 private workers) decodes / parses the files: the
    texture pixels and the **mip chain** (2×2 averages) are prepared on the worker, a model is parsed without a GPU with
    `Model::Stage`, and a `.zmat` is read only for its texture names. Strict budgets: `MaxAssetFilesPerCell`,
    `MaxAssetFileBytes` (the file on disk), `MaxAssetBytesPerCell` (decoded pixels + meshes; refused from the image header,
    **before** decoding) and `MaxStagedAssetBytes` (the total; while a ticket is being prepared the full cell budget is
-   reserved, then its real size; a ticket that does not fit waits).
+   reserved, then its real size; a ticket that does not fit waits). The workers run at the main thread's priority,
+   not a lower one: they share locks with it (the stager's, the texture/model caches', the upload queue's), and a
+   lower-priority worker preempted while holding one leaves the main thread waiting until the busier threads have had
+   their turn (priority inversion: 30–124 ms in one frame on a saturated 4-vCPU machine at nice 10, at most 8 ms at the
+   same priority, the same frame times on an idle machine).
 3. The main thread takes the ready files with `TextureLibrary::LoadStaged` / `Model::Load` (neither decoding nor GL
    calls) and they are uploaded to the GPU in `AsyncLoader::Update` with a **frame budget**: at most
    `MaxAssetUploadsPerFrame` calls and `MaxAssetUploadBytesPerFrame` bytes. A texture is sent row by row
@@ -400,9 +404,13 @@ resolve (terrain meshes) is not counted in advance.
 (`Frame`, `Position`, `Jump` — jump on that frame), `Warmup` frames. The position is computed only from the frame number,
 so two runs ask for the same cells on the same frame. Player: `ZAMIN_WORLD_TOUR=<file.ztour>` (relative to the asset
 root or absolute) moves the main camera (a root entity) along that path, and `ZAMIN_WORLD_REPORT=<file.json>` writes for
-every frame the frame time, the `WorldStreaming` update and `AsyncLoader` work (ms), the bytes/calls sent, RSS, the
-requested GPU bytes, the reserved staging bytes, the active/admitted/build/failed cells and the camera position, and at
-the end p50/p95/p99/max, the policy and the world counters (`"Complete": false` when the tour did not finish).
+every frame the frame time, the `WorldStreaming` update and `AsyncLoader` work (ms) — in wall time (`WorldMs`,
+`UploadMs`) and in the main thread's CPU time (`WorldCpuMs`, `UploadCpuMs`, `Core/ThreadClock.h`: without the time the
+thread was preempted or its virtual CPU stolen by the host) with the context switches inside that work (`StreamWaits`:
+voluntary — it blocked on a lock, a driver wait or IO; `StreamPreemptions`: involuntary) — the bytes/calls sent, RSS,
+the requested GPU bytes, the reserved staging bytes, the active/admitted/build/failed cells and the camera position, and
+at the end p50/p95/p99/max, the policy and the world counters (`"Complete": false` when the tour did not finish).
+`AsyncLoader::Stats` and `WorldStreaming::Stats` carry the same CPU times and switch counts.
 
 Sample: [`Projects/WorldGallery3D`](../Projects/WorldGallery3D/README.md) — 24 cells, 32 PNGs, 8 OBJs;
 `Tools/make_world_gallery.py` creates it and its heavy copy (2048 px, 5184 triangles) deterministically.

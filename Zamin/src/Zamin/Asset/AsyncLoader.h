@@ -108,6 +108,12 @@ namespace Zamin {
             double WorkMilliseconds = 0.0;    ///< on the workers
             double FinishMilliseconds = 0.0;  ///< on the main thread (finishes)
             double UploadMilliseconds = 0.0;  ///< on the main thread (uploads)
+            /// The same finishes and uploads in the main thread's CPU time (ThreadClock): without the time it
+            /// was preempted or its CPU stolen (wall time on a platform that cannot tell).
+            double FinishCpuMilliseconds = 0.0, UploadCpuMilliseconds = 0.0;
+            /// Voluntary context switches inside finishes and uploads: the main thread blocked in one (a lock,
+            /// a driver fence, file IO), and involuntary ones: it was preempted there.
+            uint64_t MainThreadWaits = 0, MainThreadPreemptions = 0;
             double LongestUpdateMilliseconds = 0.0; ///< the most one Update took
             uint64_t UploadBytes = 0;           ///< bytes the uploads sent (as their owners declared them)
             uint64_t UploadCalls = 0;           ///< upload calls made by Update (pieces included)

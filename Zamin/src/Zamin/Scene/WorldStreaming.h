@@ -119,7 +119,11 @@ namespace Zamin {
         {
             size_t Desired = 0, Admitted = 0, Active = 0, Building = 0, Failed = 0, BudgetBlocked = 0;
             uint64_t Entities = 0, DeclaredCPU = 0, DeclaredGPU = 0, Activations = 0, Unloads = 0;
-            double LastMilliseconds = 0, PeakMilliseconds = 0;
+            double LastMilliseconds = 0, PeakMilliseconds = 0; // wall time of Update
+            // The same Update in the main thread's CPU time (ThreadClock: without preemption or a stolen CPU;
+            // wall time where the platform cannot tell) and its blocking waits / preemptions.
+            double LastCpuMilliseconds = 0, PeakCpuMilliseconds = 0;
+            uint64_t LastWaits = 0, LastPreemptions = 0;
             WorldCellLoader::Stats Loader;
             AssetResidency::Snapshot Residency;
             bool MemoryPressure = false;

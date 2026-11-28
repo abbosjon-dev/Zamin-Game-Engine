@@ -1,4 +1,5 @@
 #include "Zamin/Scripting/Visual/VisualGraph.h"
+#include "Zamin/ImGui/KeyChordPress.h"
 #include "ContentBrowserPanel.h"
 #include "VisualGraphLayout.h"
 #include <Zamin/Asset/SpriteAtlas.h>
@@ -625,7 +626,7 @@ namespace Zamin {
         ImGui::SameLine(0, 2);
         ImGui::SetNextItemWidth(searchWidth);
         // Ctrl+F while the panel has focus.
-        if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_F, false))
+        if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && KeyChordPress::PressedWithCtrl(ImGuiKey_F))
             ImGui::SetKeyboardFocusHere();
         if (ImGui::InputTextWithHint("##cbsearch", Tr(ICON_FA_MAGNIFYING_GLASS "  Qidirish (yo'l, *.png, t:rasm)"), &m_Search))
             m_ListDirty = true;
@@ -1305,7 +1306,7 @@ namespace Zamin {
         ImGuiIO& io = ImGui::GetIO();
         if (io.WantTextInput || !ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup))
             return;
-        if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_A, false))
+        if (KeyChordPress::PressedWithCtrl(ImGuiKey_A))
         {
             m_Selection.clear();
             for (const AssetEntry& e : m_Entries)

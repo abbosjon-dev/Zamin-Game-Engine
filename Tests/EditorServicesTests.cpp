@@ -1,6 +1,7 @@
 #include <Zamin/Zamin.h>
 #include <Zamin/Editor/EditorLanguage.h>
 #include <Zamin/ImGui/Icons.h>
+#include <Zamin/ImGui/KeyChordPress.h>
 #include "TestAssertions.h"
 #include <algorithm>
 #include <array>
@@ -520,6 +521,82 @@ TEST(ShortcutRegistryLookup)
     CHECK(found("siljit viewport").size() == 1 && found("siljit viewport").front() == EditorShortcut::ToolMove);
     CHECK(found("xatcho'p saqla").size() == (size_t)EditorShortcut::BookmarkSlots);
     CHECK(found("konsol nusxa").size() == 1);
+}
+
+// A chord reads the modifiers held when its key went down, not those after the frame's events: xdotool (and a quick
+// Ctrl+S on a slow frame) lets go of Ctrl in the same frame right after the S (Zamin/ImGui/KeyChordPress.h).
+TEST(KeyChordAtPress)
+{
+    // The trail alone: the modifier changes after the press are undone.
+    auto key = [](ImGuiKey k, bool down) {
+        ImGuiInputEvent e{};
+        e.Type = ImGuiInputEventType_Key;
+        e.Source = ImGuiInputSource_Keyboard;
+        e.Key.Key = k;
+        e.Key.Down = down;
+        return e;
+    };
+    ImVector<ImGuiInputEvent> trail;
+    trail.push_back(key(ImGuiKey_S, true));
+    trail.push_back(key(ImGuiMod_Ctrl, false));
+    trail.push_back(key(ImGuiKey_LeftCtrl, false));
+    CHECK(KeyChordPress::ModsAtPress(trail, ImGuiKey_S, 0) == ImGuiMod_Ctrl);
+    CHECK(KeyChordPress::ModsAtPress(trail, ImGuiKey_None, 0) == ImGuiMod_Ctrl); // the last key that is not a modifier
+    CHECK(KeyChordPress::ModsAtPress(trail, ImGuiKey_F, 0) == 0);                // no press of F: the current modifiers
+    trail.push_front(key(ImGuiMod_Shift, true));                                 // Shift went down before the S: kept
+    CHECK(KeyChordPress::ModsAtPress(trail, ImGuiKey_S, ImGuiMod_Shift) == (ImGuiMod_Ctrl | ImGuiMod_Shift));
+    trail.push_back(key(ImGuiMod_Alt, true)); // Alt after the S: not part of the chord
+    CHECK(KeyChordPress::ModsAtPress(trail, ImGuiKey_S, ImGuiMod_Shift | ImGuiMod_Alt) == (ImGuiMod_Ctrl | ImGuiMod_Shift));
+    trail.clear();
+    CHECK(KeyChordPress::ModsAtPress(trail, ImGuiKey_S, ImGuiMod_Ctrl) == ImGuiMod_Ctrl);
+
+    // A real ImGui context without a window: Ctrl down in one frame; S down, Ctrl up and S up in the next.
+    ImGuiContext* previous = ImGui::GetCurrentContext();
+    ImGuiContext* context = ImGui::CreateContext();
+    ImGui::SetCurrentContext(context);
+    ImGuiIO& io = ImGui::GetIO();
+    io.DisplaySize = ImVec2(640, 480);
+    io.DeltaTime = 1.0f / 60.0f;
+    io.IniFilename = nullptr;
+    unsigned char* pixels = nullptr;
+    int width = 0, height = 0;
+    io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+    auto frame = [&](auto&& events) {
+        events();
+        ImGui::NewFrame();
+        struct Seen { bool CtrlS, BareS, CtrlShiftS, NoCtrlS, CtrlHeld; } seen{};
+        seen.CtrlS = KeyChordPress::ChordPressed(ImGuiMod_Ctrl | ImGuiKey_S);
+        seen.BareS = KeyChordPress::ChordPressed(ImGuiKey_S);
+        seen.CtrlShiftS = KeyChordPress::ChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_S);
+        seen.NoCtrlS = KeyChordPress::PressedWithoutCtrl(ImGuiKey_S);
+        seen.CtrlHeld = io.KeyCtrl;
+        ImGui::EndFrame();
+        return seen;
+    };
+    auto ctrl = [&](bool down) {
+        io.AddKeyEvent(ImGuiMod_Ctrl, down);
+        io.AddKeyEvent(ImGuiKey_LeftCtrl, down);
+    };
+    frame([] {});
+    frame([&] { ctrl(true); });
+    const auto split = frame([&] {
+        io.AddKeyEvent(ImGuiKey_S, true);
+        ctrl(false);
+        io.AddKeyEvent(ImGuiKey_S, false);
+    });
+    CHECK(!split.CtrlHeld);                                                     // io already says Ctrl is up...
+    CHECK(split.CtrlS && !split.BareS && !split.CtrlShiftS && !split.NoCtrlS); // ...the chord still is Ctrl+S
+    frame([] {}); // the held-back S release
+    const auto bare = frame([&] { io.AddKeyEvent(ImGuiKey_S, true); });
+    CHECK(bare.BareS && bare.NoCtrlS && !bare.CtrlS);
+    frame([&] { io.AddKeyEvent(ImGuiKey_S, false); });
+    const auto held = frame([&] {
+        ctrl(true);
+        io.AddKeyEvent(ImGuiKey_S, true);
+    });
+    CHECK(held.CtrlHeld && held.CtrlS && !held.BareS);
+    ImGui::DestroyContext(context);
+    ImGui::SetCurrentContext(previous);
 }
 
 TEST(RecentFilesMRU)

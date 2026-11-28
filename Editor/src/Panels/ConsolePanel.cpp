@@ -1,4 +1,5 @@
 #include "ConsolePanel.h"
+#include "Zamin/ImGui/KeyChordPress.h"
 #include "../UI.h"
 
 #include <imgui_stdlib.h>
@@ -187,7 +188,7 @@ namespace Zamin {
 
         // Ctrl+C copies the selected message (the search field copies its own text).
         if (selectedRow >= 0 && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::GetIO().WantTextInput &&
-            ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_C, false))
+            KeyChordPress::PressedWithCtrl(ImGuiKey_C))
             CopyRows({ (size_t)selectedRow }, false);
         ImGui::End();
     }

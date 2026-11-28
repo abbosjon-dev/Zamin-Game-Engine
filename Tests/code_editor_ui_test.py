@@ -5,7 +5,7 @@ message, when clangd is not installed). Uses an isolated project/home. Widgets a
 values the editor writes (ZAMIN_EDITOR_VISUAL_LAYOUT), never fixed coordinates.
 ZAMIN_BUILD_DIR selects the engine build; output (screenshots, the log) goes to <build>/CodeEditor (--out DIR).
 
-  1. typing, Ctrl+S, undo/redo, the catalogue's Ctrl+Space completion, F7 with a compile error, the error's
+  1. typing, Ctrl+S (also with Ctrl released in the same frame right after the S), undo/redo, the catalogue's Ctrl+Space completion, F7 with a compile error, the error's
      line/column navigation, the fix, build + hot reload and the debounced crash recovery (as before);
   2. clangd: semantic completion of a project class member (Ctrl+Space), a live diagnostic appearing and going away
      while typing (squiggle + the Live list), Ctrl+click and F12 go-to-definition into other files, F2 rename across
@@ -174,6 +174,17 @@ def basic_phase():
     wait_for(lambda: '// code_editor_qa_saved' in source.read_text())
     saved = source.read_text()
     print('UI typing + Ctrl+S passed', flush=True)
+    # Ctrl let go in the same frame right after the S (what xdotool's own ctrl+s and a quick chord on a slow frame do):
+    # the frame sees S pressed with io.KeyCtrl already false; the chord is read as it was at the press and still saves.
+    type_text(' split')
+    x('keydown', 'ctrl')
+    time.sleep(0.15)
+    x('keydown', '--delay', '0', 's', 'keyup', '--delay', '0', 'ctrl', 'keyup', '--delay', '0', 's')
+    wait_for(lambda: '// code_editor_qa_saved split' in source.read_text(), 10, 'Ctrl+S with Ctrl released in the same frame')
+    assert 's' not in source.read_text().split('code_editor_qa_saved split', 1)[1].split('\n', 1)[0], 'the S was typed'
+    grab('code-editor-split-ctrl-s.png')
+    print('UI Ctrl+S with Ctrl released before S passed', flush=True)
+    saved = source.read_text()
     key('ctrl+z')
     key('ctrl+s')
     wait_for(lambda: source.read_text() != saved, 4)
@@ -189,7 +200,7 @@ def basic_phase():
     wait_for(lambda: values().get('CodeEditor/CompletionSource') == 'catalogue' and 'CodeEditor/Completion/SetVelocity' in items(), 15, 'catalogue completion')
     key('Return')
     key('ctrl+s')
-    wait_for(lambda: 'code_editor_qa_saved SetVelocity' in source.read_text())
+    wait_for(lambda: 'code_editor_qa_saved split SetVelocity' in source.read_text())
     print('UI Ctrl+Space API completion passed', flush=True)
     key('ctrl+End')
     key('Return')

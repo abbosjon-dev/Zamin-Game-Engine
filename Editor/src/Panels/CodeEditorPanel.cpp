@@ -2,6 +2,7 @@
 #include "VisualGraphLayout.h"
 #include "Zamin/Editor/CodeDocument.h"
 #include "Zamin/Editor/CodeIntelligence.h"
+#include "Zamin/ImGui/KeyChordPress.h"
 #include "Zamin/Editor/EditorLanguage.h"
 #include "Zamin/Project/Project.h"
 #include "Zamin/Editor/ExternalEditor.h"
@@ -617,7 +618,6 @@ namespace Zamin {
         auto* tab = i.Current();
         const bool shortcuts = i.Focused;
         bool requestSave = false, requestSaveAll = false, requestBuild = false;
-        auto& io = ImGui::GetIO();
         if (ImGui::Button("New script") && OnNewScript) OnNewScript();
         ImGui::SameLine();
         ImGui::BeginDisabled(!tab || tab->ReadOnly);
@@ -633,11 +633,15 @@ namespace Zamin {
         if (ImGui::Button("Save all")) requestSaveAll = true;
         ImGui::BeginDisabled(false);
         ImGui::EndDisabled();
-        if (save || (shortcuts && io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_S, false)))
+        // Chords read with the modifiers held when the key went down (KeyChordPress.h): a Ctrl let go in the same
+        // frame right after the S still saves.
+        ImGuiKeyChord saveMods = 0;
+        const bool saveKey = shortcuts && KeyChordPress::KeyPressed(ImGuiKey_S, saveMods) && (saveMods & ImGuiMod_Ctrl);
+        if (save || saveKey)
         {
             if (tab)
             {
-                if (io.KeyShift) requestSaveAll = true;
+                if (saveKey && (saveMods & ImGuiMod_Shift)) requestSaveAll = true;
                 else requestSave = true;
             }
         }
@@ -649,7 +653,7 @@ namespace Zamin {
         }
         ImGui::EndDisabled();
         ImGui::SameLine();
-        if (ImGui::Button("Find / Replace") || (shortcuts && io.KeyCtrl && (ImGui::IsKeyPressed(ImGuiKey_F, false) || ImGui::IsKeyPressed(ImGuiKey_H, false)))) i.ShowFind = !i.ShowFind;
+        if (ImGui::Button("Find / Replace") || (shortcuts && (KeyChordPress::PressedWithCtrl(ImGuiKey_F) || KeyChordPress::PressedWithCtrl(ImGuiKey_H)))) i.ShowFind = !i.ShowFind;
         ImGui::SameLine();
         ImGui::Checkbox("API", &i.ShowAPI);
         ImGui::SameLine();
@@ -864,7 +868,7 @@ namespace Zamin {
                     // for this frame); F12 / Ctrl+click: go to the definition; F2: rename the symbol at the cursor.
                     const bool keys = i.TextFocused && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId);
                     bool holdUndo = false;
-                    if (keys && i.LastRename && io.KeyCtrl && !io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_Z, false))
+                    if (keys && i.LastRename && KeyChordPress::ChordPressed(ImGuiMod_Ctrl | ImGuiKey_Z))
                         for (const auto& [file, index] : i.LastRename->Tabs)
                             if (file == t.Document.Path() && t.Editor.GetUndoIndex() == index) holdUndo = true;
                     if (holdUndo)
@@ -1125,7 +1129,7 @@ namespace Zamin {
         if (i.Active >= i.Tabs.size()) i.Active = i.Tabs.empty() ? 0 : i.Tabs.size() - 1;
         tab = i.Current();
 
-        if (tab && i.TextFocused && io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Space, false))
+        if (tab && i.TextFocused && KeyChordPress::PressedWithCtrl(ImGuiKey_Space))
         {
             int line, byte;
             tab->Editor.GetCursorBytePosition(line, byte);

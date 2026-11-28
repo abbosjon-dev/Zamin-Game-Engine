@@ -1,4 +1,5 @@
 #include "AnimationTimelinePanel.h"
+#include "Zamin/ImGui/KeyChordPress.h"
 #include "../UI.h"
 
 #include <imgui_internal.h>
@@ -1889,7 +1890,6 @@ namespace Zamin {
     {
         if (!m_Focused || ImGui::GetIO().WantTextInput)
             return;
-        const ImGuiIO& io = ImGui::GetIO();
         if (ImGui::IsKeyPressed(ImGuiKey_Space, false) && m_Editable)
         {
             m_Playing = !m_Playing;
@@ -1898,9 +1898,9 @@ namespace Zamin {
         }
         if (ImGui::IsKeyPressed(ImGuiKey_Delete, false))
             DeleteSelection();
-        if (!io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_K, false))
+        if (KeyChordPress::PressedWithoutCtrl(ImGuiKey_K))
             AddKeys(m_SelectedTrack, m_Time);
-        if (!io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_F, false))
+        if (KeyChordPress::PressedWithoutCtrl(ImGuiKey_F))
             m_FitRequested = true;
         if (ImGui::IsKeyPressed(ImGuiKey_Home, false)) { m_Playing = false; SetTime(0.0f); }
         if (ImGui::IsKeyPressed(ImGuiKey_End, false)) { m_Playing = false; SetTime(m_Work.Duration); }

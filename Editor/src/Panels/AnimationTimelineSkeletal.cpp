@@ -3,6 +3,7 @@
 // shapes the clip moves are rows with their keys; the Animator's events of the clip are edited on
 // the timeline (added, dragged in time, renamed, removed) - footsteps placed where the feet land.
 #include "AnimationTimelinePanel.h"
+#include "Zamin/ImGui/KeyChordPress.h"
 #include "../UI.h"
 
 #include <imgui_internal.h>
@@ -815,7 +816,6 @@ namespace Zamin {
         const AnimationClip* clip = GetSkeletalClip();
         if (!clip)
             return;
-        const ImGuiIO& io = ImGui::GetIO();
         const float frame = 1.0f / SkeletalFrameRate();
         if (ImGui::IsKeyPressed(ImGuiKey_Space, false) && m_Editable)
         {
@@ -824,7 +824,7 @@ namespace Zamin {
         }
         if (ImGui::IsKeyPressed(ImGuiKey_Delete, false))
             DeleteSkeletalEvent(m_SkelSelectedEvent);
-        if (!io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_F, false))
+        if (KeyChordPress::PressedWithoutCtrl(ImGuiKey_F))
             m_SkelFit = true;
         if (ImGui::IsKeyPressed(ImGuiKey_Home, false)) { m_SkelPlaying = false; SetSkeletalTime(0.0f); }
         if (ImGui::IsKeyPressed(ImGuiKey_End, false)) { m_SkelPlaying = false; SetSkeletalTime(clip->Duration); }

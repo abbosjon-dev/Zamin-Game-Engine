@@ -1,4 +1,5 @@
 #include "LocalizationPanel.h"
+#include "Zamin/ImGui/KeyChordPress.h"
 #include "../UI.h"
 
 #include <imgui_stdlib.h>
@@ -129,7 +130,7 @@ namespace Zamin {
         DrawSuggestions();
         DrawTable();
         DrawPluralPopup();
-        if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_S, false) &&
+        if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && KeyChordPress::PressedWithCtrl(ImGuiKey_S) &&
             m_Dirty)
             Save();
         ImGui::End();

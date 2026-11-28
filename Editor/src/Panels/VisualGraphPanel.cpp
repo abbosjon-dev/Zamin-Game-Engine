@@ -1,4 +1,5 @@
 #include <cstdlib>
+#include "Zamin/ImGui/KeyChordPress.h"
 #include "VisualGraphPanel.h"
 #include <chrono>
 #include "VisualGraphLayout.h"
@@ -1163,21 +1164,21 @@ namespace Zamin {
         }
         if (m_Editable && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::GetIO().WantTextInput)
         {
-            if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_A, false))
+            if (KeyChordPress::PressedWithCtrl(ImGuiKey_A))
             {
                 m_Selection.clear();
                 for (const auto& node : m_Graph.Nodes)
                     if (Visible(node)) m_Selection.insert(node.ID);
             }
-            if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_C, false)) CopySelection();
-            if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_V, false)) PasteSelection();
-            if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_D, false))
+            if (KeyChordPress::PressedWithCtrl(ImGuiKey_C)) CopySelection();
+            if (KeyChordPress::PressedWithCtrl(ImGuiKey_V)) PasteSelection();
+            if (KeyChordPress::PressedWithCtrl(ImGuiKey_D))
             {
                 CopySelection();
                 PasteSelection();
             }
             if (ImGui::IsKeyPressed(ImGuiKey_Delete, false)) DeleteSelection();
-            if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_G, false)) CollapseSelection();
+            if (KeyChordPress::PressedWithCtrl(ImGuiKey_G)) CollapseSelection();
         }
         if (hover && ImGui::IsMouseClicked(1) && !clickedPin) m_From = 0;
         if (!openFunction.empty()) FocusFunction(openFunction);

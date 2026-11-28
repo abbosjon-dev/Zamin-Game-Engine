@@ -11,6 +11,7 @@
 #define IMGUI_DEFINE_MATH_OPERATORS
 #endif
 #include "imgui.h" // for imGui::GetCurrentWindow()
+#include "Zamin/ImGui/KeyChordPress.h"
 
 
 struct TextEditor::RegexList {
@@ -2043,10 +2044,13 @@ void TextEditor::HandleKeyboardInputs(bool aParentIsFocused)
 
 		ImGuiIO& io = ImGui::GetIO();
 		auto isOSX = io.ConfigMacOSXBehaviors;
-		auto alt = io.KeyAlt;
-		auto ctrl = io.KeyCtrl;
-		auto shift = io.KeyShift;
-		auto super = io.KeySuper;
+		// Zamin: the modifiers held when this frame's key went down, not after the frame's events (a Ctrl let go
+		// in the same frame right after the Z would otherwise make Ctrl+Z a bare Z; see Zamin/ImGui/KeyChordPress.h).
+		const ImGuiKeyChord mods = Zamin::KeyChordPress::ModsAtLastPress();
+		auto alt = (mods & ImGuiMod_Alt) != 0;
+		auto ctrl = (mods & ImGuiMod_Ctrl) != 0;
+		auto shift = (mods & ImGuiMod_Shift) != 0;
+		auto super = (mods & ImGuiMod_Super) != 0;
 
 		auto isShortcut = (isOSX ? (super && !ctrl) : (ctrl && !super)) && !alt && !shift;
 		auto isShiftShortcut = (isOSX ? (super && !ctrl) : (ctrl && !super)) && shift && !alt;

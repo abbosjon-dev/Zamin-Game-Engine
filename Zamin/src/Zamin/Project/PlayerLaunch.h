@@ -66,7 +66,9 @@ namespace Zamin {
         // audio device) on --port N (default 7777); --connect host:port joins one; --headless runs a client without
         // a window too (tests, bots). --max-clients N, --tick-rate N (the server's); --net-conditioner
         // latency=100,jitter=20,loss=5,dup=1,reorder=2 conditions this side's outgoing packets; --net-session-file
-        // <file> keeps the client's session (id and resume token) so that a restarted client resumes it;
+        // <file> keeps the client's session (id and resume secret) so that a restarted client resumes it;
+        // --server-key <hex|file> pins the server's public key on a client (else trust on first use); --password /
+        // --password-file give the server's password (both sides); --server-identity <file> is the server's key;
         // --net-bot moves the owned entity in a pattern and presses the Collect action now and then;
         // --net-report <file.json> writes the session's state and statistics at exit; --quit-after S stops after
         // S seconds.
@@ -76,6 +78,7 @@ namespace Zamin {
             uint16_t Port = 0;          // 0: not given (7777)
             std::string Connect;        // host:port
             std::string Conditioner, SessionFile, Report;
+            std::string ServerKey, Password, PasswordFile, ServerIdentity;
             double QuitAfter = 0;       // seconds (0: no limit)
             uint32_t MaxClients = 0, TickRate = 0; // 0: not given
             bool Enabled() const { return Server || !Connect.empty(); }

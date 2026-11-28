@@ -1179,6 +1179,10 @@ namespace Zamin {
                 launch.SessionFile = options.SessionFile;
                 launch.MaxClients = options.MaxClients;
                 launch.TickRate = options.TickRate;
+                launch.ServerKey = options.ServerKey;
+                launch.Password = options.Password;
+                launch.PasswordFile = options.PasswordFile;
+                launch.ServerIdentity = options.ServerIdentity.empty() ? Net::DefaultServerIdentity(Project::GetActive()->GetConfig()) : std::filesystem::path(options.ServerIdentity);
                 std::string error;
                 if (!Net::Launch(*m_Network, *m_Scenes->GetActiveScene(), Net::SettingsFor(Project::GetActive()->GetConfig()), launch, &error))
                 {
@@ -1589,6 +1593,10 @@ namespace Zamin {
         launch.SessionFile = options.SessionFile;
         launch.MaxClients = options.MaxClients;
         launch.TickRate = options.TickRate;
+        launch.ServerKey = options.ServerKey;
+        launch.Password = options.Password;
+        launch.PasswordFile = options.PasswordFile;
+        launch.ServerIdentity = options.ServerIdentity.empty() ? Net::DefaultServerIdentity(config) : std::filesystem::path(options.ServerIdentity);
         std::string error;
         if (options.Enabled() && !Net::Launch(session, *scene, Net::SettingsFor(config), launch, &error))
         {

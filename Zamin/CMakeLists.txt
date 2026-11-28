@@ -135,6 +135,21 @@ foreach(variable ZAMIN_SDK_ABI_ROOTS ZAMIN_SDK_ABI_TOOLCHAIN ZAMIN_SDK_ABI_DEFIN
     set(${variable} "${${variable}}" PARENT_SCOPE)
 endforeach()
 
+# libsodium: the network layer's cryptography (Network/NetCrypto.cpp - X25519, ChaCha20-Poly1305, BLAKE2b,
+# HMAC-SHA-256), the system's (apt libsodium-dev, docs/BuildAndExport.md). Its static archive is linked into the
+# engine library when there is one, its symbols hidden: an exported game needs no libsodium on the player's system.
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(SODIUM REQUIRED IMPORTED_TARGET libsodium>=1.0.18)
+find_library(ZAMIN_SODIUM_ARCHIVE NAMES libsodium.a HINTS ${SODIUM_LIBRARY_DIRS} NO_CACHE)
+add_library(ZaminSodium INTERFACE)
+target_include_directories(ZaminSodium SYSTEM INTERFACE ${SODIUM_INCLUDE_DIRS})
+if(ZAMIN_SODIUM_ARCHIVE)
+    target_link_libraries(ZaminSodium INTERFACE ${ZAMIN_SODIUM_ARCHIVE})
+    target_link_options(ZaminSodium INTERFACE -Wl,--exclude-libs,libsodium.a)
+else()
+    target_link_libraries(ZaminSodium INTERFACE PkgConfig::SODIUM)
+endif()
+
 # Header-only libraries exposed through the public API.
 target_link_libraries(Zamin PUBLIC glm::glm EnTT::EnTT)
 # VisualGraph.h exposes JSON values; consumers need the header-only dependency.
@@ -142,7 +157,7 @@ target_link_libraries(Zamin PUBLIC glm::glm EnTT::EnTT)
 target_link_libraries(Zamin INTERFACE nlohmann_json::nlohmann_json)
 # Implementation details (compiled into libZamin.so).
 target_link_libraries(Zamin PRIVATE glad glfw box2d Jolt nlohmann_json::nlohmann_json stb tinyobj cgltf miniaudio
-    ${CMAKE_DL_LIBS} pthread)
+    ZaminSodium ${CMAKE_DL_LIBS} pthread)
 
 zamin_target_settings(Zamin)
 add_library(ZaminCoreObjects OBJECT ${ZAMIN_COMMON_SOURCES})
@@ -150,7 +165,7 @@ set_target_properties(ZaminCoreObjects PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(ZaminCoreObjects PRIVATE "$<TARGET_PROPERTY:Zamin,INCLUDE_DIRECTORIES>")
 target_compile_definitions(ZaminCoreObjects PRIVATE "$<TARGET_PROPERTY:Zamin,COMPILE_DEFINITIONS>")
 target_compile_options(ZaminCoreObjects PRIVATE "$<TARGET_PROPERTY:Zamin,COMPILE_OPTIONS>")
-set(ZAMIN_CORE_DEPENDENCIES glad glfw glm::glm EnTT::EnTT box2d Jolt nlohmann_json::nlohmann_json stb tinyobj cgltf miniaudio ${CMAKE_DL_LIBS} pthread)
+set(ZAMIN_CORE_DEPENDENCIES glad glfw glm::glm EnTT::EnTT box2d Jolt nlohmann_json::nlohmann_json stb tinyobj cgltf miniaudio ZaminSodium ${CMAKE_DL_LIBS} pthread)
 target_link_libraries(ZaminCoreObjects PRIVATE ${ZAMIN_CORE_DEPENDENCIES})
 add_custom_target(ZaminEngineNames DEPENDS ${ZAMIN_ENGINE_NAMES})
 add_dependencies(ZaminCoreObjects ZaminBuildInfo ZaminEngineNames)

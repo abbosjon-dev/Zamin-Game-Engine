@@ -129,7 +129,10 @@ to the log as a warning, and the rest are used. `ZaminPlayer --help` - all of th
 | `--server`, `--port N`, `--max-clients N`, `--tick-rate N` | A dedicated server: no window, rendering or sound device (headless), on UDP port N (default 7777); it prints a status line every 5 s ([Networking.md](Networking.md)) |
 | `--connect host:port` | Join a server (`127.0.0.1:7777`); `--headless` - a client without a window too (tests, bots) |
 | `--net-conditioner <spec>` | Delay / lose this side's packets: `latency=100,jitter=20,loss=5,dup=1,reorder=2` |
-| `--net-session-file <file>` | Keep the client's session id and resume token there: a restarted client resumes its session |
+| `--net-session-file <file>` | Keep the client's session id and resume secret there (owner-only): a restarted client resumes its session |
+| `--server-key <hex\|file>` | Client: pin the server's public key (64 hex digits or its `.pub` file); another key is refused - without it the key is trusted on first use ([Networking.md](Networking.md#7-security)) |
+| `--password <text>`, `--password-file <file>` | The server's password (both sides); the file keeps it out of the process list |
+| `--server-identity <file>` | Server: its identity key (made when missing; the public key next to it as `.pub`) |
 | `--net-bot`, `--net-report <file.json>`, `--quit-after S` | A bot plays; the session's state and statistics at exit; stop after S seconds |
 | `-v`, `--version` | The game and engine versions (section 8) |
 | `-h`, `--help` | Help |

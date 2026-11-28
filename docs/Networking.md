@@ -1,10 +1,11 @@
 # Networking
 
-Multiplayer for Zamin games, v1: a UDP transport of its own, a server-authoritative replication session with
-client-side prediction and snapshot interpolation, RPCs from C++ and from Visual Script graphs, a dedicated server
-(`ZaminPlayer --server`), Play with clients in the editor with a Network panel and a link conditioner, and the
-**Net Arena** sample. Linux only, like the rest of the engine. What is not done is listed plainly in
-[section 9](#9-what-is-not-done).
+Multiplayer for Zamin games: a UDP transport of its own — since transport version 2 **encrypted and authenticated**
+(X25519 key agreement, ChaCha20-Poly1305 on every packet, replay protection, an optional pinned server key and
+password; [section 7](#7-security)) —, a server-authoritative replication session with client-side prediction and
+snapshot interpolation, RPCs from C++ and from Visual Script graphs, a dedicated server (`ZaminPlayer --server`), Play
+with clients in the editor with a Network panel and a link conditioner, and the **Net Arena** sample. Linux only, like
+the rest of the engine. What is not done is listed plainly in [section 9](#9-what-is-not-done).
 
 ![Net Arena: two clients of one dedicated server, each through 50 ± 10 ms of latency and 5% loss](images/networking-netarena-two-clients.jpg)
 
@@ -16,7 +17,7 @@ client-side prediction and snapshot interpolation, RPCs from C++ and from Visual
 4. [C++ scripts](#4-c-scripts)
 5. [Visual Script](#5-visual-script)
 6. [The Player and the editor](#6-the-player-and-the-editor)
-7. [Security model](#7-security-model)
+7. [Security](#7-security)
 8. [Monitoring](#8-monitoring)
 9. [What is not done](#9-what-is-not-done)
 10. [Measured numbers](#10-measured-numbers)
@@ -29,6 +30,10 @@ client-side prediction and snapshot interpolation, RPCs from C++ and from Visual
 build/bin/ZaminPlayer Projects/NetArena --server --port 7777
 build/bin/ZaminPlayer Projects/NetArena --connect 127.0.0.1:7777
 build/bin/ZaminPlayer Projects/NetArena --connect 127.0.0.1:7777 --net-conditioner latency=50,jitter=10,loss=5
+
+# the same with the server's key pinned and a password
+build/bin/ZaminPlayer Projects/NetArena --server --server-identity server.key --password-file password
+build/bin/ZaminPlayer Projects/NetArena --connect 127.0.0.1:7777 --server-key server.pub --password-file password
 ```
 
 In the editor: **Window > Network**, tick **Play: the editor hosts, the others are clients**, choose the number of
@@ -47,7 +52,8 @@ The layers, bottom up (`Zamin/src/Zamin/Network`):
 | Codec | `NetCodec.h` | A bounds-checked reader / writer: integers, LEB128 varints, floats (NaN / infinity refused), strings with a maximum length, and a tagged encoding of script values with limits on depth (8), items (256 per array / object, 4096 in all) and string size (1 KiB). A read past the end fails the reader, never the process. |
 | Sockets | `NetSocket.h` | Non-blocking UDP over POSIX sockets (IPv4, 1 MiB buffers, datagrams of at most 1200 bytes); an in-process `LoopbackNetwork` for tests and benchmarks; the `LinkConditioner` that wraps any socket and delays (latency ± jitter), drops, duplicates and reorders what it sends. |
 | Connection | `NetConnection.h` | Packet sequence numbers with an ack and a 32-bit ack field in every packet, RTT (smoothed) and loss (over the last 256 packets whose fate is known), a **reliable-ordered channel** (message ids, resends after 1.5 RTT, delivery in order and exactly once), an **unreliable channel**, **fragmentation** of both up to 256 KiB a message (1000-byte fragments; an unreliable message with a lost fragment is dropped after 1 s), keep-alives, traffic statistics. |
-| Transport | `NetTransport.h` | The handshake: a 256-byte padded connect request (the reply is smaller: no amplification) with the transport version, the game's protocol version and the project id; a **stateless challenge token** (keyed hash of the address, a nonce and the time) the client must echo before the server keeps any state; accept with a client id, a 64-bit session key every data packet carries, and a resume token. Then timeouts (10 s), graceful goodbyes, **per-client rate limits** (token buckets: 300 packets / 256 KiB a second, a client over its limit for 3 s is kicked), a malformed-packet kick (64 in a row), **max clients**, and **session resume**: a client that lost its connection (or a new process with its saved token) gets its client id back within 30 s. |
+| Crypto | `NetCrypto.h` | Thin wrappers over **libsodium** (no primitive of our own): X25519, ChaCha20-Poly1305 (IETF), BLAKE2b, HMAC-SHA-256, constant-time comparison, the system's random numbers; the replay window; server identity key files. |
+| Transport | `NetTransport.h` | The handshake (version 2, [section 7](#7-security)): a 256-byte padded connect request (the reply is smaller: no amplification) with the transport version, the game's protocol version, the project id and the client's ephemeral X25519 key; a **stateless challenge token** (an HMAC of the address, the nonce, the client's key and the time) the client must echo before the server keeps any state, with the server's identity key; a response with the resume and password proofs sealed to that key; an accept sealed with the session key. Every later packet is **sealed** (a 64-bit counter, the body encrypted, a 16-byte tag) and checked against a **replay window**. Then timeouts (10 s), graceful goodbyes (sealed), **per-client rate limits** (token buckets: 300 packets / 256 KiB a second, a client over its limit for 3 s is kicked), a malformed-packet kick (64 in a row), **max clients**, and **session resume**: a client that lost its connection (or a new process with its saved session file) gets its client id back within 30 s by proving the resume secret of its last session. |
 | Session | `NetSession.h` | One per scene: replication, prediction, interpolation, RPCs, connection events. `Scene::UpdateRuntime` drives the session attached to the scene. |
 
 **The server** runs the game at a fixed tick (30 Hz by default, `--tick-rate`). Every tick it applies one input per
@@ -182,7 +188,10 @@ one RPC, `Event.Rep` of a variable that is not replicated, reserved or duplicate
 | `--connect host:port` | Join (`127.0.0.1:7777`, a host name works too); `--headless` without a window |
 | `--max-clients N`, `--tick-rate N` | The server's limits (16, 30 Hz) |
 | `--net-conditioner latency=..,jitter=..,loss=..,dup=..,reorder=..,seed=..` | This side's outgoing packets through the link conditioner |
-| `--net-session-file <file>` | `<client id> <resume token>`: a restarted client resumes its session |
+| `--net-session-file <file>` | `<client id> <resume secret>` (readable by its owner only): a restarted client resumes its session. A file of networking v1 (a 64-bit token) does not load: that client starts a new session |
+| `--server-identity <file>` | Server: its identity key (64 hex digits; made when missing, readable by its owner only; the public key is written next to it as `<file>.pub`). Default: `~/.local/share/zamin/<game>/server-identity.key`. The server logs the public key |
+| `--server-key <hex\|file>` | Client: pin the server's public key (the 64 hex digits, or the `.pub` file); another key is refused (`the server's key is not the pinned one`). Without it the key is trusted on first use |
+| `--password <text>`, `--password-file <file>` | The server's password, on both sides (the file: its first line, which keeps it out of the process list); a client without it, or with another, is refused (`wrong password`) |
 | `--net-bot` | A bot plays (NetArena steers to the nearest coin; other games: a circle and a Collect key now and then) |
 | `--net-report <file.json>` | Role, statistics, connections and every networked entity with its replicated values at exit |
 | `--quit-after S` | Stop after S seconds |
@@ -199,30 +208,80 @@ the **link conditioner** (latency, jitter, loss, duplication, reordering, a 100 
 at once, client processes when they start) and the session log. The inspector has the Network Identity and Network
 Transform sections.
 
-## 7. Security model
+![The Network panel's Security section: encrypted, the host's key, a test client refused for its wrong password](images/networking-security-panel.jpg)
 
-What is done:
+**Security** in the panel: the cipher suite, the host's key (its fingerprint, the whole key in the tooltip, Copy),
+whether the client processes pin it (**Clients pin the host's key**, on by default: they get `--server-key`) and
+whether a password is required (**Password**, given to the client processes too), the refusals (tampered / forged and
+replayed packets, wrong passwords, old versions, refused resumes) and two test buttons that start a headless client
+with **the wrong password** or **another server key** and show why it was refused. The host keeps its identity in the
+project's data folder like a dedicated server.
 
-- **Bounds-checked decoding everywhere**: every packet and message is read through `Net::Reader`, which fails on a
-  short buffer, an over-long varint or string, a count above its limit, NaN / infinity; a whole data packet is checked
-  before any of it is used; a fuzz test feeds 20 000 random and mutated buffers to the decoders and 3 000 to a server.
-- **No state before the challenge**: a connect request gets a stateless token (a keyed hash of the address, the nonce
-  and a 5-second bucket); only an echoed token creates a client. Requests are padded so a reply is never larger.
-- **Rate limits** per connection (packets and bytes, then a kick), at most `MaxClients`, a kick after 64 malformed
-  packets in a row (32 malformed session messages), at most 60 RPCs a second per client (one second of burst).
-- **Server authority**: clients send only their input and server RPCs. Input vectors longer than 1 are refused; the
-  server applies at most one input a tick per client (no speed-up by sending more) and drops a backlog. A server RPC
-  runs only for an entity the caller owns (unless `AnyClient`), only if it is a server RPC, and only with arguments of
-  the declared types. A client cannot write any replicated value, spawn, despawn or change ownership.
-- **Game code still has to validate** what an RPC asks for (NetArena checks the coin is within reach of where the
-  server has the player).
+## 7. Security
 
-What is **not** done: **no encryption** and **no authentication** — the session key and the resume token travel in
-clear text, so anyone on the path can read the traffic, and could inject packets for a session it observed; there is
-no login, no account, no ban list; the challenge protects against blind spoofing only; no protection against a
-volumetric DDoS beyond what the kernel and the rate limits give; no anti-cheat beyond server authority (no hidden
-information: an entity in a client's interest is sent with all its replicated values). Use it on trusted networks or
-behind a VPN until a secure transport exists.
+Transport version 2 protects every packet after the handshake. Everything is built from **libsodium**'s primitives
+(`NetCrypto.h`; nothing of our own below them); the handshake follows the shape of Noise's NK pattern (the client
+knows, or learns, the server's static key; both sides add ephemeral keys):
+
+1. **Request** (client → server, padded to 256 bytes): versions, project, a random nonce and the client's ephemeral
+   X25519 public key `ce`.
+2. **Challenge** (server → client, 75 bytes, no state kept): the token `HMAC-SHA-256(per-run key, address, nonce,
+   5-second bucket, ce)` and the server's identity public key `ss`. A client that pins a key (`--server-key`) and
+   sees another stops here: `ServerKeyMismatch`.
+3. **Response** (client → server): the token back, the request's fields and, sealed with a key derived from
+   `X25519(ce, ss)` and the transcript hash (versions, project, nonce, `ce`, `ss`): the resume id with its proof
+   `HMAC(resume secret, transcript)` and the password proof `HMAC(BLAKE2b(password), transcript)`. Only the holder
+   of the server's identity secret can open it; the password itself never travels, not even encrypted.
+4. **Accept** (server → client): a fresh server ephemeral key `se` and, sealed with the session's accept key, the
+   client id. The session keys come from both agreements (`X25519(ce, ss)` and `X25519(ce, se)`) and the whole
+   transcript: one key per direction, an accept key, a 64-bit connection id and the **resume secret**. A client that
+   can open the accept talks to the server whose key the challenge named.
+5. **Data / Disconnect**: `magic, type, 64-bit counter` in clear (authenticated), the body encrypted with
+   ChaCha20-Poly1305 under the direction's key with the nonce `(direction, counter)`, then a 16-byte tag. A packet
+   whose tag does not check out is dropped *before* it is counted against the client's rate budget or malformed
+   limit (a spoofed source cannot get a client kicked); a counter seen already or more than 1024 behind the highest
+   is dropped as a replay; within that window packets may arrive in any order (the conditioner's reordering).
+
+What this protects now:
+
+- **Confidentiality and integrity** of everything after the handshake: snapshots, inputs, RPCs, goodbyes. Tampered,
+  forged, truncated or extended packets are refused (`ServerCounters::AuthFailed`), replayed ones too (`Replayed`).
+- **Forward secrecy**: the session keys need the server's ephemeral secret, which is never stored; a stolen identity
+  key does not open recorded sessions (it does let the thief impersonate the server from then on).
+- **Server authentication** when the client pins the key: a man in the middle cannot show the pinned key, and cannot
+  open the response or make the accept without its secret. **Without pinning it is trust on first use**: the first
+  connection takes whatever key the server shows (a man in the middle *at that moment* is not detected), and the
+  transport then holds every reconnect of that client to the same key. The key is not remembered across client
+  restarts (there is no known-servers file): pin it with `--server-key` for that. The server logs its key; the editor's
+  client processes pin the host's key by default.
+- **Session resume without a bearer token on the wire**: the resume secret is derived on both sides from the
+  session's keys and never sent; a resume proves it with an HMAC bound to the new handshake. Each session derives its
+  own, so an old one (or a guessed one, or another client's) gets a new client id instead (`ResumeRefused`). The
+  session file holds it (mode 0600).
+- **An optional password** (`--password` / `--password-file`, `TransportSettings::Password`): checked in the
+  handshake before any state is created; a wrong one is denied with `WrongPassword`.
+- **Old clients are refused clearly**: the versions sit where version 1 had them and the denial has the version 1
+  layout, so a v1 client reads `wrong protocol version` (and a v2 client hears the same from a v1 server).
+- As before: bounds-checked decoding everywhere (fuzz tests of the decoders, of a server and of the sealed path),
+  no state before the challenge, padded requests, rate limits, `MaxClients`, the malformed kick, at most 60 RPCs a
+  second, and **server authority** (clients send only input and server RPCs; one input a tick; RPCs only for owned
+  entities with arguments of the declared types). Game code still validates what an RPC asks for.
+
+What is **still not** protected:
+
+- **Denial of service**: Deny packets and the handshake's first two packets are not authenticated (an on-path
+  attacker can refuse a connection for you, as it could by dropping packets); a flood of valid-looking requests costs
+  the server an HMAC each and a client that passes the challenge two X25519 agreements; there is no protection
+  against a volumetric DDoS beyond the kernel, the rate limits and the challenge.
+- **Passwords are only as strong as they are**: an attacker who is the server (or a man in the middle of an unpinned
+  first connection) gets an HMAC proof it can try a dictionary against offline. Use a long random password, and pin.
+  `--password` is visible in the process list (use `--password-file`); the editor passes the host's password to its
+  client processes on the command line.
+- **Cheating beyond server authority**: a modified client can still send any input and any allowed RPC (aimbots,
+  automation); every entity in a client's interest is sent with all its replicated values (wall hacks see them).
+- No accounts, bans or per-player identities (a password is shared), no key rotation within a session (2^64 packets
+  per direction are far beyond a session), no certificate chains (a pinned key is the trust anchor), no protection of
+  the traffic's size and timing (an observer still sees how much is sent, and when).
 
 ## 8. Monitoring
 
@@ -237,7 +296,8 @@ behind a VPN until a secure transport exists.
 
 ## 9. What is not done
 
-- Encryption, authentication, NAT traversal / relays, IPv6, host migration, matchmaking, voice.
+- Accounts / per-player authentication, a remembered list of known server keys (trust on first use lasts one client
+  run), NAT traversal / relays, IPv6, host migration, matchmaking, voice (security limits: [section 7](#7-security)).
 - Lag compensation (rewinding the world for hit checks), prediction of anything but a Network Transform's movement
   (no physics rollback; networked rigid bodies are not synchronised on clients), extrapolation.
 - Entity arguments and `EntityRef` values carry UUIDs: they mean the same entity on both sides for the scene's own
@@ -256,7 +316,9 @@ On a 4 vCPU Intel Xeon @ 2.10 GHz VM (Linux, no GPU), localhost:
 |---|---|
 | `Tests/network_integration_test.py` (Debug): a dedicated server + 2 headless bot clients of NetArena for 30 s, every side through 50 ± 10 ms and 5% loss | RTT 151 / 153 ms, loss 2.7–6.2%; per client 1.9 KB/s down, 1.6 KB/s up; server tick 0.37 ms on average (max 4.6 ms); 82 coins collected, the bursts on both clients; 28 ticks compared on all sides, 0 different; a killed client resumed with its id |
 | Dedicated server (Debug) with 2 windowed clients through 50 ± 10 ms one way | RTT 83–102 ms; server out 4–5 KB/s in all, tick 0.2–0.3 ms |
-| `ZaminBench --net` (Release, 64 clients, 1000 moving entities, 30 m interest, 900-byte budget) | session tick 5.7 ms (p95 7.0), server frame 6.0 ms, client frame 1.1 ms, 27.1 KB/s per client (the budget), 105 entities per client (`Tests/Baselines/net-release.json`); Debug: 31 ms a tick |
+| `ZaminBench --net` (Release, 64 clients, 1000 moving entities, 30 m interest, 900-byte budget) | session tick 6.1 ms (p95 7.6), server frame 6.4 ms, client frame 1.1 ms, 27.6 KB/s per client (the budget), 105 entities per client (`Tests/Baselines/net-release.json`); Debug: 31 ms a tick |
+| The cost of the packet protection (same computer, same day, best of 3) | +16 bytes a packet (1.7% of a snapshot stream at 30 packets a second); seal + open 2.5 µs a 941-byte packet, 2.6 µs a full one; session tick 5.92 → 6.11 ms with 64 clients (+3%, near the run-to-run spread); a handshake's key work 0.23 ms for both sides together ([Benchmarks.md](Benchmarks.md#network-replication-zaminbench---net)) |
+| `Tests/network_integration_test.py` with encryption, a pinned server key and a password (Debug) | 25/25 checks; RTT 150 / 153 ms, 2.2–2.6 KB/s down, 2.0–2.2 KB/s up per client; the wrong password and a wrong pinned key refused with their reasons |
 
 The measured RTT is above the conditioner's 100 ms because acknowledgements ride on the next packet each way (the
 server sends at its 30 Hz tick) and a conditioner releases a held packet when its socket is next polled (a 30 Hz
@@ -266,8 +328,8 @@ server polls every 33 ms).
 
 | Test | What |
 |---|---|
-| `ZaminTests --filter Net` (14 tests in `Tests/NetworkTests.cpp`) | codec round trips and bounds; a fuzz of every decoder and of a server; 600 reliable messages each way (4 B – 3.5 KB, fragmented ones too) arrive exactly once and in order under 20% loss, 10% duplication, 10% reordering and jitter; fragmentation up to the cap and expiry; handshake rejections (wrong version, wrong project, full server, a forged token, a short request, no server); rate-limit kick; resume after a timeout, from a new process, a wrong token, expiry; snapshot replication with delta compression (an idle snapshot under 12 bytes); interest with hysteresis and hidden scene objects; prediction and reconciliation converging under 80 ± 20 ms and 10% loss, the clamp, a cheating input refused; RPC kinds, ownership, argument types, forged messages, AnyClient, rate limit, no session; a client reconnecting and a killed one resuming its player; graph RPCs, replicated variables with Event.Rep, connection events; format 7 validation, migration and the bytecode |
-| `ctest -R NetworkIntegration` | `Tests/network_integration_test.py` (above): real processes, the conditioner, a SIGKILL and a resume, state agreement, RPC effects, RTT and bandwidth in `build/NetworkIntegration/summary.json` |
+| `ZaminTests --filter Net` (18 tests in `Tests/NetworkTests.cpp`) | codec round trips and bounds; a fuzz of every decoder and of a server; the crypto wrappers (seal / open with another key, nonce, aad, a changed byte; X25519 with a low-order key; the replay window; identity key files); every packet encrypted (a marker and the resume secret never on the wire), replayed packets dropped, every byte of a held packet tampered in turn and refused (the untouched original still accepted), truncated / extended / forged goodbyes refused without a kick, reordered packets accepted, a packet older than the window refused, a fuzz of 20 000 mutated sealed packets both ways (nothing delivered, the session goes on); a pinned key that does not match, the wrong password or none, a man in the middle who swaps the server key, trust on first use holding a reconnect to the first key, an old (version 1) client refused with the reason; 600 reliable messages each way (4 B – 3.5 KB, fragmented ones too) arrive exactly once and in order under 20% loss, 10% duplication, 10% reordering and jitter; fragmentation up to the cap and expiry; handshake rejections (wrong version, wrong project, full server, a forged token, a short request, no server); rate-limit kick; resume after a timeout, from a new process, a random or stale secret (a new client, not that one), expiry; snapshot replication with delta compression (an idle snapshot under 12 bytes); interest with hysteresis and hidden scene objects; prediction and reconciliation converging under 80 ± 20 ms and 10% loss, the clamp, a cheating input refused; RPC kinds, ownership, argument types, forged messages, AnyClient, rate limit, no session; a client reconnecting and a killed one resuming its player; graph RPCs, replicated variables with Event.Rep, connection events; format 7 validation, migration and the bytecode |
+| `ctest -R NetworkIntegration` | `Tests/network_integration_test.py` (above): real processes, the conditioner, a SIGKILL and a resume, state agreement, RPC effects, RTT and bandwidth in `build/NetworkIntegration/summary.json`; the server's identity file and password, the clients pinning its key, a wrong password and a wrong pinned key refused, the session file's secret owner-only |
 | `ctest -R BenchNetSmoke` | `ZaminBench --net` small: every client connected, a snapshot every tick, interest, positions equal to the server's |
 | `ctest -R SampleNetArena` | NetArena alone in the Player: the bot collects coins through its server RPC and multicast |
-| `Tests/network_editor_test.py` | the real editor under xvfb: a graph RPC call node from the node library, a new RPC with a parameter, then Play with 3 players through the 100 ms / 5% loss preset — the Network panel lists both clients with their RTT, the graph spawned a player for each, Stop ends everything |
+| `Tests/network_editor_test.py` | the real editor under xvfb: a graph RPC call node from the node library, a new RPC with a parameter, then Play with 3 players through the 100 ms / 5% loss preset and a password — the Network panel lists both clients with their RTT, the graph spawned a player for each, the Security section says encrypted with the host's key, a test client with the wrong password is refused with that reason, Stop ends everything |

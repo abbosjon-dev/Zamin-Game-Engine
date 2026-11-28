@@ -7,8 +7,10 @@ Phase 1 - graph RPCs: in the Visual Script window the node library's "Network RP
 a Call Server RPC node; the Network RPCs section creates an RPC (Wave), gives it a parameter and the graph is saved:
 the file has the RPC, its handler (Event.Rpc) and the call node, and it validates in the engine's format 7.
 Phase 2 - Play with clients: the Network panel turns on "Play: the editor hosts" with 3 players (2 client processes,
-without windows here) and the 100 ms / 5% loss link preset; Play: the panel lists both clients connected (RTT measured),
-the graph spawned a player for each (the host's too); Stop ends the session and the client processes.
+without windows here), the 100 ms / 5% loss link preset and a password; Play: the panel lists both clients connected (RTT
+measured; they pinned the host's key and gave the password), the graph spawned a player for each (the host's too); the
+Security section says the session is encrypted with the host's key, and a test client with the wrong password is
+refused with that reason; Stop ends the session and the client processes.
 
     xvfb-run -a -s '-screen 0 1600x1000x24 -nolisten tcp' python3 Tests/network_editor_test.py
 Requires xdotool and ImageMagick (import). ZAMIN_BUILD_DIR chooses the build (default build). Screenshots and the
@@ -196,6 +198,7 @@ try:
     press("network/Headless clients")
     press("network/Preset bad link")
     assert value("network/conditioner").startswith("50 ms"), value("network/conditioner")
+    typed("network/Password", "arena night")
     press("toolbar/Play")
     wait_value("network/role", lambda v: v == "host", 30)
     clients = wait_value("network/clients", lambda v: v >= 2, 90)
@@ -213,6 +216,19 @@ try:
     passed.append(f"Play with 3 players: {int(clients)} clients connected through the 100 ms / 5% link, RTT {', '.join(f'{v:.0f} ms' for v in rtts.values())}; "
                   f"the graph spawned a player for the host and each client")
     shot("network-editor-play.png")
+    # Security: encrypted, the host's identity (the one its key file holds), the clients pinned it and gave the password.
+    assert value("network/encrypted") == 1, value("network/encrypted")
+    key = value("network/serverKey")
+    pub = work / "home/.local/share/zamin/NetArena/server-identity.pub"
+    assert pub.exists() and pub.read_text().strip() == key and len(key) == 64, (key, pub)
+    press("network/Probe wrong password")
+    probe = wait_value("network/probe", lambda v: v != "...", 60)
+    assert probe == "wrong password", probe
+    assert value("network/deniedWrongPassword") >= 1, value("network/deniedWrongPassword")
+    assert value("network/clients") >= 2
+    passed.append(f"Security: encrypted under the host key {key[:16]}..., pinned by the clients with the password; a test client with "
+                  f"the wrong password refused: '{probe}'")
+    shot("network-editor-security.png")
     press("toolbar/Play")
     wait_value("network/role", lambda v: v == "none", 30)
     time.sleep(2)
@@ -228,4 +244,4 @@ finally:
 
 for line in passed:
     print("PASS", line)
-print(f"network editor test: {len(passed)}/4 passed; screenshots in {out}")
+print(f"network editor test: {len(passed)}/5 passed; screenshots in {out}")

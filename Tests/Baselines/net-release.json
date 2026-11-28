@@ -6,13 +6,18 @@
   "RelevanceRadius": 30,
   "SnapshotBudget": 900,
   "Results": {
-    "ServerFrameMs": { "Ms": 5.9654 },
-    "ServerFrameP95Ms": { "Ms": 7.2596 },
-    "SessionTickMs": { "Ms": 5.7118 },
-    "SessionTickP95Ms": { "Ms": 6.9611 },
-    "ClientFrameMs": { "Ms": 1.0809 },
-    "BytesPerClientPerSecond": { "Value": 27756, "Unit": "B" },
-    "EntitiesPerClient": { "Value": 105.2, "Unit": "entities" }
+    "ServerFrameMs": { "Ms": 6.3852 },
+    "ServerFrameP95Ms": { "Ms": 7.8549 },
+    "SessionTickMs": { "Ms": 6.1078 },
+    "SessionTickP95Ms": { "Ms": 7.5785 },
+    "ClientFrameMs": { "Ms": 1.1166 },
+    "BytesPerClientPerSecond": { "Value": 28236, "Unit": "B" },
+    "EntitiesPerClient": { "Value": 105.2, "Unit": "entities" },
+    "PacketsPerClientPerSecond": { "Value": 30.0, "Unit": "packets" },
+    "SealOverheadPerPacket": { "Value": 16, "Unit": "B" },
+    "SealOpenSnapshotPacketNs": { "Value": 2514, "Unit": "ns" },
+    "SealOpenFullPacketNs": { "Value": 2609, "Unit": "ns" },
+    "HandshakeKeysNs": { "Value": 228716, "Unit": "ns" }
   },
   "Invariants": { "Connected": true, "Interest": true, "SnapshotsEveryTick": true, "PositionsMatch": true }
 }

@@ -92,12 +92,12 @@ a tour of the code):*
 ## 🚀 Quick start
 
 Requirements: a C++20 compiler (GCC 13+ or Clang 17+), CMake 3.20+, Ninja (optional), an OpenGL 4.1+ driver, the X11 /
-Wayland dev packages. Ubuntu / Debian:
+Wayland dev packages, libsodium (networking encryption). Ubuntu / Debian:
 
 ```bash
 sudo apt install build-essential cmake ninja-build git \
     libgl-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
-    libwayland-dev libxkbcommon-dev wayland-protocols zenity
+    libwayland-dev libxkbcommon-dev wayland-protocols libsodium-dev pkg-config zenity
 ```
 
 Fedora, Arch, the CMake options, presets and exporting a game: [BuildAndExport.md](docs/BuildAndExport.md).

@@ -1,6 +1,7 @@
 #include "Zamin/Network/NetGame.h"
 
 #include "Zamin/Core/GameState.h"
+#include "Zamin/Core/SaveData.h"
 #include "Zamin/Core/Input.h"
 #include "Zamin/Network/NetCodec.h"
 #include "Zamin/Project/Project.h"
@@ -39,8 +40,38 @@ namespace Zamin::Net {
             // Always through a conditioner (off unless asked): the editor's Network panel turns it on later.
             return std::make_unique<LinkConditioner>(std::move(socket), conditioner);
         };
+        std::string password = options.Password;
+        if (!options.PasswordFile.empty())
+        {
+            std::error_code ec;
+            if (!std::filesystem::is_regular_file(options.PasswordFile, ec))
+            {
+                if (error) *error = "no password file " + options.PasswordFile.string();
+                return false;
+            }
+            std::istringstream in(FileSystem::ReadTextFile(options.PasswordFile));
+            std::getline(in, password);
+            while (!password.empty() && (password.back() == '\r' || password.back() == ' ')) password.pop_back();
+        }
+        if (!password.empty()) settings.Transport.Password = password;
         if (options.Server)
         {
+            if (!options.ServerIdentity.empty())
+            {
+                bool created = false;
+                std::string reason;
+                if (!Crypto::LoadOrCreateSecretKey(options.ServerIdentity, settings.Transport.ServerSecretKey, &created, &reason))
+                {
+                    if (error) *error = "server identity: " + reason;
+                    return false;
+                }
+                const std::string pub = Crypto::ToHex(Crypto::KeyPair::FromSecret(settings.Transport.ServerSecretKey).Public);
+                std::filesystem::path pubFile = options.ServerIdentity;
+                pubFile.replace_extension(".pub");
+                std::error_code ec;
+                if (!std::filesystem::is_regular_file(pubFile, ec) || FileSystem::ReadTextFile(pubFile) != pub + "\n") FileSystem::WriteTextFile(pubFile, pub + "\n");
+                ZM_CORE_INFO("[Network] Server identity {} ({}); clients pin it with --server-key {}", options.ServerIdentity.string(), created ? "new" : "loaded", pub);
+            }
             auto socket = UdpSocket::Open(options.Port, false, error);
             if (!socket) return false;
             return session.StartServer(scene, wrap(std::move(socket)), settings, error);
@@ -49,31 +80,47 @@ namespace Zamin::Net {
         if (!Address::Parse(options.Connect, server, error)) return false;
         auto socket = UdpSocket::Open(0, false, error);
         if (!socket) return false;
+        if (!options.ServerKey.empty() && !ParseServerKey(options.ServerKey, settings.Transport.PinnedServerKey, error)) return false;
         uint32_t id = 0;
-        uint64_t token = 0;
-        if (!options.SessionFile.empty() && LoadSessionFile(options.SessionFile, id, token))
+        Crypto::Key secret{};
+        if (!options.SessionFile.empty() && LoadSessionFile(options.SessionFile, id, secret))
             ZM_CORE_INFO("[Network] Resuming session {} from {}", id, options.SessionFile.string());
-        return session.StartClient(scene, wrap(std::move(socket)), server, settings, id, token, error);
+        return session.StartClient(scene, wrap(std::move(socket)), server, settings, id, secret, error);
     }
 
-    bool LoadSessionFile(const std::filesystem::path& file, uint32_t& client, uint64_t& token)
+    std::filesystem::path DefaultServerIdentity(const ProjectConfig& config) { return SaveData::GetDirectoryForProject(config.Name) / "server-identity.key"; }
+
+    bool ParseServerKey(const std::string& text, Crypto::Key& key, std::string* error)
+    {
+        if (Crypto::FromHex(text, key) && !Crypto::IsZero(key)) return true;
+        std::error_code ec;
+        if (std::filesystem::is_regular_file(text, ec) && Crypto::FromHex(FileSystem::ReadTextFile(text), key) && !Crypto::IsZero(key)) return true;
+        if (error) *error = "--server-key " + text + ": 64 hex digits (the server's public key) or a file that holds them are needed";
+        return false;
+    }
+
+    bool LoadSessionFile(const std::filesystem::path& file, uint32_t& client, Crypto::Key& secret)
     {
         std::error_code ec;
         if (!std::filesystem::is_regular_file(file, ec)) return false;
         std::istringstream in(FileSystem::ReadTextFile(file));
         uint64_t id = 0;
-        if (!(in >> id >> token) || id == 0 || id > UINT32_MAX || token == 0) return false;
+        std::string hex;
+        Crypto::Key k;
+        if (!(in >> id >> hex) || id == 0 || id > UINT32_MAX || !Crypto::FromHex(hex, k) || Crypto::IsZero(k)) return false;
         client = uint32_t(id);
+        secret = k;
         return true;
     }
 
     void SaveSessionFile(Session& session, const std::filesystem::path& file)
     {
         if (file.empty() || !session.IsClient() || !session.IsConnected()) return;
-        const std::string text = std::format("{} {}\n", session.GetLocalClient(), session.GetResumeToken());
+        const std::string text = std::format("{} {}\n", session.GetLocalClient(), Crypto::ToHex(session.GetResumeSecret()));
         std::error_code ec;
         if (std::filesystem::is_regular_file(file, ec) && FileSystem::ReadTextFile(file) == text) return;
         FileSystem::WriteTextFile(file, text);
+        std::filesystem::permissions(file, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write, ec); // a secret
     }
 
     void Bot::Attach(Session& session, std::string action, double period)

@@ -8,6 +8,7 @@
 #include <Zamin/Scene/Scene.h>
 #include <Zamin/Utils/FileSystem.h>
 #include <imgui.h>
+#include <imgui_stdlib.h>
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
@@ -31,6 +32,13 @@ namespace Zamin {
             // Play with clients: the editor hosts; Players - 1 client processes join it.
             bool Enabled = false, Headless = false;
             int Players = 2, Port = 7777;
+            // Security: the host's password (the client processes get it too), the clients pin the host's key.
+            std::string Password;
+            bool PinKey = true;
+            // A test client that should be refused (the wrong password / key): its log, and what it said.
+            pid_t Probe = 0;
+            std::filesystem::path ProbeLog;
+            std::string ProbeResult;
             Net::ConditionerSettings Conditioner;
             std::unique_ptr<Net::Session> Session;
             std::vector<pid_t> Processes;
@@ -38,15 +46,20 @@ namespace Zamin {
             std::string Error;
         } s;
 
-        // A client process: ZaminPlayer <project> --connect 127.0.0.1:<port> --scene <scene> (--headless, conditioner).
-        pid_t Launch(int index, const std::filesystem::path& scenePath)
+        // A client process: ZaminPlayer <project> --connect 127.0.0.1:<port> --scene <scene> (--headless, conditioner,
+        // the host's password and key). `extra`: more options (a test client's wrong password or key).
+        pid_t Launch(int index, const std::filesystem::path& scenePath, const std::vector<std::string>& extra = {})
         {
             const auto player = FileSystem::GetExecutableDirectory() / "ZaminPlayer";
             const auto log = std::filesystem::temp_directory_path() / std::format("zamin-net-client-{}-{}.log", ::getpid(), index);
             std::vector<std::string> args = { player.string(), Project::GetProjectFilePath().string(), "--connect", std::format("127.0.0.1:{}", s.Port),
                                               "--no-splash", "--log-file", log.string() };
             if (!scenePath.empty()) args.insert(args.end(), { "--scene", Project::GetAssetRelativePath(scenePath) });
-            if (s.Headless) args.push_back("--headless");
+            const auto security = s.Session ? s.Session->GetSecurity() : Net::SessionSecurity{};
+            if (s.PinKey && !Net::Crypto::IsZero(security.ServerKey)) args.insert(args.end(), { "--server-key", Net::Crypto::ToHex(security.ServerKey) });
+            if (!s.Password.empty()) args.insert(args.end(), { "--password", s.Password });
+            args.insert(args.end(), extra.begin(), extra.end());
+            if (s.Headless || !extra.empty()) args.push_back("--headless");
             else args.insert(args.end(), { "--windowed", "--resolution", "800x450" });
             if (s.Conditioner.Enabled)
                 args.insert(args.end(), { "--net-conditioner", std::format("latency={:.0f},jitter={:.0f},loss={:.1f},dup={:.1f},reorder={:.1f},seed={}", s.Conditioner.LatencyMs,
@@ -82,6 +95,27 @@ namespace Zamin {
             s.Processes.clear();
         }
 
+        // The test client's verdict: the "Could not connect: ..." line of its log once it has exited.
+        void PollProbe()
+        {
+            if (!s.Probe) return;
+            int status = 0;
+            if (::waitpid(s.Probe, &status, WNOHANG) == 0) return;
+            s.Probe = 0;
+            const std::string log = FileSystem::ReadTextFile(s.ProbeLog);
+            const size_t at = log.find("Could not connect: ");
+            s.ProbeResult = at == std::string::npos ? std::string("connected (not refused)") : log.substr(at + 19, log.find('\n', at) - at - 19);
+            ZM_INFO("Network: the test client was refused: {}", s.ProbeResult);
+        }
+
+        void StartProbe(const std::vector<std::string>& extra)
+        {
+            if (s.Probe || !s.Session) return;
+            s.ProbeResult = "...";
+            s.Probe = Launch(90, {}, extra);
+            if (s.Probe) s.ProbeLog = s.Logs.back();
+        }
+
         double KB(double bytes) { return bytes / 1024.0; }
     }
 
@@ -95,6 +129,8 @@ namespace Zamin {
         Net::LaunchOptions options;
         options.Server = options.Host = true;
         options.Port = uint16_t(std::clamp(s.Port, 1, 65535));
+        options.Password = s.Password;
+        options.ServerIdentity = Net::DefaultServerIdentity(Project::GetActive()->GetConfig());
         std::string error;
         if (!Net::Launch(*s.Session, scene, Net::SettingsFor(Project::GetActive()->GetConfig()), options, &error))
         {
@@ -117,6 +153,8 @@ namespace Zamin {
             s.Session->Stop();
             s.Session.reset();
         }
+        if (s.Probe) s.Processes.push_back(s.Probe);
+        s.Probe = 0;
         StopProcesses();
     }
 
@@ -179,6 +217,37 @@ namespace Zamin {
                 ImGui::EndTable();
             }
             ImGui::TextDisabled("%s", TrFormat("Mijoz jarayonlari: {}", s.Processes.size()).c_str());
+
+            // ---- Security
+            PollProbe();
+            const auto security = s.Session->GetSecurity();
+            ImGui::SeparatorText(Tr("Xavfsizlik###Security"));
+            ImGui::TextColored({ 0.45f, 0.85f, 0.5f, 1.0f }, "%s", (ICON_FA_LOCK "  " + TrFormat("Shifrlangan: {}", security.Cipher)).c_str());
+            const std::string key = Net::Crypto::ToHex(security.ServerKey);
+            ImGui::Text("%s", TrFormat("Server kaliti: {}", Net::Crypto::Fingerprint(security.ServerKey)).c_str());
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", key.c_str());
+            ImGui::SameLine();
+            if (GraphLayout::SmallButton(Tr("Nusxalash###Copy server key"))) ImGui::SetClipboardText(key.c_str());
+            ImGui::Text("%s", TrFormat("Mijozlar kalitni tekshiradi: {} | parol: {}", s.PinKey ? Tr("ha (--server-key)") : Tr("yo'q (birinchi ulanishda ishonadi)"),
+                                       security.Password ? Tr("kerak") : Tr("yo'q")).c_str());
+            const uint64_t wrongPassword = security.Denied[size_t(Net::DisconnectReason::WrongPassword)];
+            const uint64_t wrongVersion = security.Denied[size_t(Net::DisconnectReason::WrongVersion)];
+            ImGui::TextWrapped("%s", TrFormat("Rad etildi: {} buzilgan/soxta, {} takroriy paket, {} noto'g'ri parol, {} eski versiya, {} resume", security.AuthFailed, security.Replayed,
+                                       wrongPassword, wrongVersion, security.ResumeRefused).c_str());
+            GraphLayout::RecordValue("network/encrypted", security.Encrypted ? 1.0 : 0.0);
+            GraphLayout::RecordValue("network/serverKey", key);
+            GraphLayout::RecordValue("network/deniedWrongPassword", double(wrongPassword));
+            ImGui::BeginDisabled(s.Probe != 0);
+            if (GraphLayout::SmallButton(Tr("Sinov: noto'g'ri parol###Probe wrong password"))) StartProbe({ "--password", s.Password + "-wrong" });
+            ImGui::SameLine();
+            if (GraphLayout::SmallButton(Tr("Sinov: boshqa server kaliti###Probe wrong key")))
+                StartProbe({ "--server-key", Net::Crypto::ToHex(Net::Crypto::KeyPair::Generate().Public) });
+            ImGui::EndDisabled();
+            if (!s.ProbeResult.empty())
+            {
+                ImGui::TextColored({ 1.0f, 0.55f, 0.35f, 1.0f }, "%s", (ICON_FA_CIRCLE_XMARK "  " + TrFormat("Sinov mijozi: {}", s.ProbeResult)).c_str());
+                GraphLayout::RecordValue("network/probe", s.ProbeResult);
+            }
         }
         // ---- Play with clients
         ImGui::SeparatorText(Tr("Mijozlar bilan o'ynash###Play with clients"));
@@ -198,6 +267,11 @@ namespace Zamin {
         s.Port = std::clamp(s.Port, 1, 65535);
         ImGui::Checkbox(Tr("Mijozlar oynasiz (testlar)###Headless clients"), &s.Headless);
         GraphLayout::Record(Tr("Mijozlar oynasiz (testlar)###Headless clients"));
+        ImGui::SetNextItemWidth(160);
+        ImGui::InputText(Tr("Parol###Password"), &s.Password, ImGuiInputTextFlags_Password);
+        GraphLayout::Record(Tr("Parol###Password"));
+        ImGui::Checkbox(Tr("Mijozlar xost kalitini tekshiradi###Pin host key"), &s.PinKey);
+        GraphLayout::Record(Tr("Mijozlar xost kalitini tekshiradi###Pin host key"));
         ImGui::EndDisabled();
         ImGui::TextDisabled("%s", Tr("Play bosilganda editor xost bo'ladi (mijoz 0), qolgan o'yinchilar ZaminPlayer jarayonlari"));
         if (!s.Error.empty()) ImGui::TextColored({ 1.0f, 0.45f, 0.4f, 1.0f }, "%s", s.Error.c_str());

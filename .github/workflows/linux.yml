@@ -23,7 +23,7 @@ jobs:
       - name: Install dependencies
         run: |
           Tests/install_linux_dependencies.sh ninja-build libgl-dev libx11-dev libxrandr-dev libxinerama-dev \
-            libxcursor-dev libxi-dev libwayland-dev libxkbcommon-dev wayland-protocols xvfb mesa-utils \
+            libxcursor-dev libxi-dev libwayland-dev libxkbcommon-dev wayland-protocols libsodium-dev pkg-config xvfb mesa-utils \
             libgl1-mesa-dri libglx-mesa0 xdotool imagemagick clangd
 
       - name: Configure
@@ -328,7 +328,7 @@ jobs:
       - name: Install dependencies
         run: |
           Tests/install_linux_dependencies.sh ninja-build libgl-dev libx11-dev libxrandr-dev libxinerama-dev \
-            libxcursor-dev libxi-dev libwayland-dev libxkbcommon-dev wayland-protocols xvfb mesa-utils \
+            libxcursor-dev libxi-dev libwayland-dev libxkbcommon-dev wayland-protocols libsodium-dev pkg-config xvfb mesa-utils \
             libgl1-mesa-dri libglx-mesa0 libclang-rt-18-dev
 
       - name: Sanitizer (${{ matrix.name }})
@@ -376,7 +376,7 @@ jobs:
       - name: Install dependencies
         run: |
           Tests/install_linux_dependencies.sh ninja-build libgl-dev libx11-dev libxrandr-dev libxinerama-dev \
-            libxcursor-dev libxi-dev libwayland-dev libxkbcommon-dev wayland-protocols
+            libxcursor-dev libxi-dev libwayland-dev libxkbcommon-dev wayland-protocols libsodium-dev pkg-config
           # gcovr (the HTML report per file) with pipx: the runner's Python is externally managed (PEP 668), a plain
           # pip install is refused there. Without gcovr Tests/coverage.sh still writes the Markdown / JSON report.
           pipx install gcovr || sudo apt-get install -y gcovr || echo "::warning::gcovr was not installed: no HTML report"

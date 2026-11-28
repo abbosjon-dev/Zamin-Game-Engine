@@ -17,15 +17,20 @@ namespace Zamin::Net {
 
     /// Every datagram starts with this (and the packet type): anything else is dropped at once.
     constexpr uint16_t PacketMagic = 0x4D5A; // "ZM"
+    /// What the transport's packet protection adds to a data packet Connection writes: the 8-byte key field is
+    /// replaced by the 8-byte packet counter and a 16-byte authentication tag follows (NetTransport.cpp). Connection
+    /// keeps its packets this much below MaxPacketSize and counts its traffic with it (the bytes on the wire).
+    constexpr size_t SealOverhead = 16;
     enum class PacketType : uint8_t
     {
-        ConnectRequest = 1, ///< client -> server: versions, project, nonce, resume token (padded, see Transport)
-        Challenge,          ///< server -> client: a stateless token the client must echo
-        ChallengeResponse,  ///< client -> server: the token back with the request's data
-        Accept,             ///< server -> client: the client id and the session's key and resume token
-        Deny,               ///< server -> client: why not (DisconnectReason)
-        Data,               ///< either way: acks and messages (Connection)
-        Disconnect,         ///< either way: a graceful goodbye (sent three times)
+        ConnectRequest = 1, ///< client -> server: versions, project, nonce, the client's ephemeral key (padded)
+        Challenge,          ///< server -> client: a stateless HMAC token the client must echo, the server's key
+        ChallengeResponse,  ///< client -> server: the token back with the request's data, the resume / password
+                            ///< proofs sealed with the first key agreement
+        Accept,             ///< server -> client: the server's ephemeral key, the client id sealed with the session key
+        Deny,               ///< server -> client: why not (DisconnectReason; clear text, as in version 1)
+        Data,               ///< either way: acks and messages (Connection), sealed
+        Disconnect,         ///< either way: a graceful goodbye (sent three times), sealed
     };
 
     /// A delivered message.
@@ -57,7 +62,8 @@ namespace Zamin::Net {
         /// Reliable messages (fragments counted one each) that may wait for their ack at once.
         static constexpr size_t MaxPendingReliable = 1024;
 
-        /// key: the session key every data packet of this connection carries (packets with another are not ours).
+        /// key: the connection's id in the header of the packets it writes and reads (packets with another are not
+        /// ours). The transport derives it on both sides; since transport version 2 it is not on the wire.
         Connection(uint64_t key, double now);
 
         /// Queues a message. False when it is empty, larger than MaxMessageSize, or the reliable queue is full.

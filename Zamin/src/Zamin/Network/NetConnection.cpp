@@ -116,7 +116,7 @@ namespace Zamin::Net {
         SentPacket record;
         record.Seq = m_LocalSeq;
         bool included = false;
-        auto room = [&](size_t chunk) { return w.Size() + chunk <= MaxPacketSize; };
+        auto room = [&](size_t chunk) { return w.Size() + chunk + SealOverhead <= MaxPacketSize; };
         const double delay = ResendDelay();
         for (auto& p : m_Pending)
         {
@@ -168,7 +168,7 @@ namespace Zamin::Net {
         ++m_LocalSeq;
         m_AckOwed = false;
         m_LastSent = now;
-        Count(now, true, w.Size());
+        Count(now, true, w.Size() + SealOverhead);
         out = std::move(w.Data());
         return true;
     }
@@ -319,7 +319,7 @@ namespace Zamin::Net {
         m_HaveRemote = true;
         m_AckOwed = true;
         m_LastReceived = now;
-        Count(now, false, size);
+        Count(now, false, size + SealOverhead);
         if (flags & HeaderHasAck)
         {
             OnAck(now, ack);

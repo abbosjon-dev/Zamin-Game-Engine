@@ -22,6 +22,13 @@ milestone starts, add a section for it ([CONTRIBUTING.md](CONTRIBUTING.md#9-the-
   C++ and graph RPCs with argument checks, `.zgraph` format 7 (graph RPCs, replicated variables, `Net.*` nodes),
   `ZaminPlayer --server` / `--connect`, the editor's Play with clients and Network panel, the NetArena sample,
   `ZaminBench --net`, a multi-process integration test and a GUI test.
+- **Networking security** (transport version 2, [docs/Networking.md](docs/Networking.md#7-security)): an X25519
+  handshake and ChaCha20-Poly1305 on every later packet (libsodium) with a replay window, an HMAC challenge token, a
+  resume secret derived on both sides (never sent), an optional pinned server key (`--server-key`, trust on first use
+  otherwise), server identity files and a password; the Network panel's Security section; old clients refused with the
+  reason. +16 bytes and about 2.5 µs of seal + open per packet.
+- **Key chords** read the modifiers held when their key went down (`Zamin/ImGui/KeyChordPress.h`): a Ctrl released in the
+  same frame right after the S (xdotool, a quick chord) no longer loses Ctrl+S in the code editor or the other panels.
 
 - **2D batch order** (`BatchOrder`): sprites / circles / texts that do not overlap on the screen are moved next to
   the batch of their own kind (the picture is the same), rows of sprites with many textures are grouped by texture;

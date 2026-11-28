@@ -201,20 +201,26 @@ entities than exist per client, and with the world standing still every entity a
 build-release/bin/ZaminBench --net [--clients 64] [--entities 1000] [--seconds 5] [--radius 30] [--budget 900] [--json net.json]
 ```
 
-### Baseline (2026-11-28)
+### Baseline (2026-11-28, transport version 2: encrypted)
 
 Release, 4 vCPU Intel Xeon @ 2.10 GHz, 64 clients, 1000 entities, 30 m interest, 900-byte snapshot budget, 30 Hz, 5 s
-(`Tests/Baselines/net-release.json`):
+(`Tests/Baselines/net-release.json`, the best of 3 runs). Before / after the packet protection, both measured the same day
+on the same computer (3 runs each, best):
 
-| Measure | Result |
-|---|---|
-| Session tick (server) | 5.71 ms average, 6.96 ms p95 |
-| Server frame (the scene with the session) | 5.97 ms average, 7.26 ms p95 |
-| Client frame | 1.08 ms |
-| Sent per client | 27.1 KB/s (925 B a snapshot: the budget - the 105 moving entities in view go round-robin) |
-| Entities per client | 105.2 of 1000 |
+| Measure | v1 (clear text) | v2 (sealed) |
+|---|---|---|
+| Session tick (server) | 5.92 ms average, 7.38 ms p95 | 6.11 ms average, 7.58 ms p95 (+3%) |
+| Server frame (the scene with the session) | 6.19 ms average, 7.71 ms p95 | 6.39 ms average, 7.85 ms p95 (+3%) |
+| Client frame | 1.13 ms | 1.12 ms |
+| Sent per client | 27 756 B/s (925 B a snapshot) | 28 236 B/s (941 B): +16 B a packet x 30 packets a second (+1.7%) |
+| Entities per client | 105.2 of 1000 | 105.2 of 1000 |
+| Seal + open one packet (ChaCha20-Poly1305) | - | 2.5 us for a 941-byte snapshot packet, 2.6 us for a full 1184-byte one |
+| A handshake's key work (2 X25519 key pairs, 4 agreements, both sides) | - | 229 us |
 
-The same in a Debug build: 30.8 ms a tick. The smoke test (`BenchNetSmoke`: 8 clients, 200 entities, 1 s) checks the invariants only.
+What the server pays for 64 clients is 64 seals a tick (and as many opens of their input packets): about 0.08 ms of the
+6.1 ms tick, within the run-to-run spread. The baseline numbers moved because of that and because every packet now carries
+the 16 bytes (the 8-byte key field is replaced by the 8-byte counter, the 16-byte tag is added). The same in a Debug build:
+30.8 ms a tick. The smoke test (`BenchNetSmoke`: 8 clients, 200 entities, 1 s) checks the invariants only.
 
 ## ECS: creating, iterating, deleting (`ZaminBench --ecs`)
 

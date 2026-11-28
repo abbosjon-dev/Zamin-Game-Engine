@@ -7,6 +7,7 @@
 #include "Zamin/Network/Net.h"
 #include "Zamin/Network/NetCodec.h"
 #include "Zamin/Network/NetConnection.h"
+#include "Zamin/Network/NetCrypto.h"
 #include "Zamin/Network/NetSession.h"
 #include "Zamin/Network/NetSocket.h"
 #include "Zamin/Network/NetTransport.h"
@@ -20,7 +21,10 @@
 #include "Zamin/Scripting/Visual/VisualGraphHost.h"
 #include "Zamin/Utils/FileSystem.h"
 
+#include <algorithm>
 #include <filesystem>
+#include <functional>
+#include <set>
 #include <memory>
 #include <random>
 
@@ -72,7 +76,7 @@ namespace {
             if (c.Enabled) socket = std::make_unique<LinkConditioner>(std::move(socket), c);
             server.Start(std::move(socket), s);
         }
-        ClientTransport& Add(const TransportSettings& s = Settings(), const ConditionerSettings& c = {}, uint32_t resumeId = 0, uint64_t token = 0)
+        ClientTransport& Add(const TransportSettings& s = Settings(), const ConditionerSettings& c = {}, uint32_t resumeId = 0, const Crypto::Key& token = {})
         {
             std::unique_ptr<Socket> socket = net->Open();
             if (c.Enabled) socket = std::make_unique<LinkConditioner>(std::move(socket), c);
@@ -289,7 +293,9 @@ TEST(NetReliableMessagesArriveExactlyOnceInOrderUnderLossReorderAndDuplication)
     CHECK(toServer == expected);
     CHECK(toClient == expected);
     const auto stats = link.server.GetConnection(id)->GetStats();
-    CHECK(stats.ReliableResent > 50 && stats.DuplicatePackets > 10 && stats.LossPercent > 5 && stats.RttMs > 50);
+    // The conditioner's duplicates never reach the connection: the replay window drops a counter seen already.
+    CHECK(stats.ReliableResent > 50 && link.server.GetCounters().Replayed > 10 && client.GetCounters().Replayed > 10 && stats.LossPercent > 5 && stats.RttMs > 50);
+    CHECK(link.server.GetCounters().AuthFailed == 0 && client.GetCounters().AuthFailed == 0);
     CHECK(client.GetConnection()->AllReliableAcked() && link.server.GetConnection(id)->AllReliableAcked());
 }
 
@@ -344,18 +350,19 @@ TEST(NetHandshakeRejectsWrongVersionProjectFullServerAndForgedChallenges)
     link.Step(20);
     CHECK(a.IsConnected() && b.IsConnected() && !c.IsConnected() && c.GetLastReason() == DisconnectReason::ServerFull);
     CHECK(link.server.GetCounters().Denied[size_t(DisconnectReason::ServerFull)] >= 1);
-    // A challenge response with a made-up token gets no answer and makes no state.
+    // A challenge response with a made-up token (the right layout and size) gets no answer and makes no state.
     auto spoof = link.net->Open(7200);
     Writer w;
     w.U16(PacketMagic);
     w.U8(uint8_t(PacketType::ChallengeResponse));
     w.U64(1);
-    w.U64(0xBADC0FFEE);
+    const Crypto::Key madeUp = Crypto::RandomKey(), someKey = Crypto::KeyPair::Generate().Public;
+    w.Bytes(madeUp.data(), madeUp.size());
     w.U16(TransportVersion);
     w.U16(1);
     w.U64(Settings().ProjectId);
-    w.U32(0);
-    w.U64(0);
+    w.Bytes(someKey.data(), someKey.size());
+    w.Data().resize(w.Size() + 4 + 64 + Crypto::TagSize);
     const uint64_t bad = link.server.GetCounters().BadDatagrams;
     spoof->Send(Address::Loopback(7000), w.Data().data(), w.Size());
     link.Step();
@@ -415,8 +422,8 @@ TEST(NetReconnectResumesTheSessionAndExpiresItLater)
     auto& client = link.Add();
     link.Step(10);
     const uint32_t id = client.GetClientId();
-    const uint64_t token = client.GetResumeToken();
-    CHECK(id && token);
+    const Crypto::Key token = client.GetResumeSecret();
+    CHECK(id && !Crypto::IsZero(token));
     // The cable is pulled: both sides time out; the server keeps the session for ResumeSeconds.
     const uint16_t port = client.GetSocket()->GetLocalAddress().Port;
     link.net->SetBlocked(port, true);
@@ -432,7 +439,8 @@ TEST(NetReconnectResumesTheSessionAndExpiresItLater)
     CHECK(back != link.serverEvents.end() && back->Client == id);
     // A new process (another socket) resumes with the saved id and token while the old connection still lives:
     // the old one is replaced, without a departure event.
-    const uint64_t token2 = client.GetResumeToken();
+    const Crypto::Key token2 = client.GetResumeSecret();
+    CHECK(!Crypto::Equal(token, token2)); // every session derives its own
     link.serverEvents.clear();
     auto& restarted = link.Add(Settings(), {}, id, token2);
     link.Step(20);
@@ -440,14 +448,436 @@ TEST(NetReconnectResumesTheSessionAndExpiresItLater)
     CHECK(link.Count(TransportEvent::Kind::Disconnected) == 0);
     link.Step(5);
     CHECK(!client.IsConnected() && client.GetLastReason() == DisconnectReason::Replaced);
-    // A wrong token is a new client; a session that does not come back within ResumeSeconds expires.
-    auto& stranger = link.Add(Settings(), {}, id, 12345);
+    // A wrong secret (or the last session's, or another client's) is a new client; a session that does not come
+    // back within ResumeSeconds expires.
+    auto& stranger = link.Add(Settings(), {}, id, Crypto::RandomKey());
+    auto& stale = link.Add(Settings(), {}, id, token);
     link.Step(20);
-    CHECK(stranger.IsConnected() && stranger.GetClientId() != id);
+    CHECK(stranger.IsConnected() && stranger.GetClientId() != id && stale.IsConnected() && stale.GetClientId() != id);
+    CHECK(link.server.GetCounters().ResumeRefused == 2 && restarted.IsConnected());
     link.net->SetBlocked(restarted.GetSocket()->GetLocalAddress().Port, true);
     link.serverEvents.clear();
     link.Step(150 + 6 * 60);
     CHECK(link.Count(TransportEvent::Kind::Expired) == 1);
+}
+
+// ------------------------------------------------------------------ security (transport version 2)
+namespace {
+    // A socket that records what goes through it (both ways) and may hold, change or drop what it sends: an
+    // on-path observer / attacker in the tests.
+    struct Tap final : Socket
+    {
+        std::unique_ptr<Socket> Inner;
+        std::vector<std::vector<uint8_t>> Sent, Received;
+        bool Hold = false;
+        std::vector<std::pair<Address, std::vector<uint8_t>>> Held;
+        std::function<void(std::vector<uint8_t>&)> Rewrite;
+        explicit Tap(std::unique_ptr<Socket> inner) : Inner(std::move(inner)) {}
+        bool Send(const Address& to, const uint8_t* data, size_t size) override
+        {
+            std::vector<uint8_t> packet(data, data + size);
+            if (Rewrite) Rewrite(packet);
+            Sent.push_back(packet);
+            if (Hold)
+            {
+                Held.push_back({ to, std::move(packet) });
+                return true;
+            }
+            return Inner->Send(to, packet.data(), packet.size());
+        }
+        bool Receive(Address& from, std::vector<uint8_t>& data) override
+        {
+            if (!Inner->Receive(from, data)) return false;
+            Received.push_back(data);
+            return true;
+        }
+        Address GetLocalAddress() const override { return Inner->GetLocalAddress(); }
+        /// Sends raw bytes from this socket's address (an attacker injecting with the client's source).
+        void Inject(const Address& to, const std::vector<uint8_t>& data) { Inner->Send(to, data.data(), data.size()); }
+        std::vector<std::vector<uint8_t>> OfType(PacketType type) const
+        {
+            std::vector<std::vector<uint8_t>> out;
+            for (const auto& p : Sent)
+                if (p.size() > 3 && p[2] == uint8_t(type)) out.push_back(p);
+            return out;
+        }
+    };
+
+    bool Contains(const std::vector<uint8_t>& haystack, const uint8_t* needle, size_t size)
+    {
+        return std::search(haystack.begin(), haystack.end(), needle, needle + size) != haystack.end();
+    }
+
+    // A server and one client whose sockets are both tapped.
+    struct TappedLink
+    {
+        Clock clock;
+        std::shared_ptr<LoopbackNetwork> net = LoopbackNetwork::Create();
+        ServerTransport server;
+        ClientTransport client;
+        Tap* serverTap = nullptr;
+        Tap* clientTap = nullptr;
+        std::vector<TransportEvent> serverEvents, clientEvents;
+        explicit TappedLink(const TransportSettings& s = Settings(), const TransportSettings& c = Settings())
+        {
+            auto st = std::make_unique<Tap>(net->Open(7000));
+            serverTap = st.get();
+            server.Start(std::move(st), s);
+            auto ct = std::make_unique<Tap>(net->Open());
+            clientTap = ct.get();
+            client.Connect(std::move(ct), Address::Loopback(7000), c);
+        }
+        void Step(int frames = 1)
+        {
+            for (int f = 0; f < frames; ++f)
+            {
+                clock.T += 1.0 / 60.0;
+                client.Update(clock.T);
+                for (TransportEvent e; client.Poll(e);) clientEvents.push_back(std::move(e));
+                client.Flush(clock.T);
+                server.Update(clock.T);
+                for (TransportEvent e; server.Poll(e);) serverEvents.push_back(std::move(e));
+                server.Flush(clock.T);
+            }
+        }
+        size_t Messages(const std::vector<TransportEvent>& events) const
+        {
+            return size_t(std::count_if(events.begin(), events.end(), [](const TransportEvent& e) { return e.Type == TransportEvent::Kind::Message; }));
+        }
+    };
+}
+
+TEST(NetCryptoSealsAgreesAndKeepsAReplayWindow)
+{
+    CHECK(Crypto::Init());
+    const Crypto::Key key = Crypto::RandomKey(), other = Crypto::RandomKey();
+    const std::vector<uint8_t> aad = { 1, 2, 3 }, plain = Bytes(300, 9);
+    std::vector<uint8_t> sealed(plain.size() + Crypto::TagSize), opened(plain.size());
+    Crypto::Seal(key, 1, 42, aad, plain.data(), plain.size(), sealed.data());
+    CHECK(!std::equal(plain.begin(), plain.end(), sealed.begin()));
+    CHECK(Crypto::Open(key, 1, 42, aad, sealed.data(), sealed.size(), opened.data()) && opened == plain);
+    // Another key, nonce (counter or direction) or aad, a changed byte anywhere, a cut tag: refused.
+    CHECK(!Crypto::Open(other, 1, 42, aad, sealed.data(), sealed.size(), opened.data()));
+    CHECK(!Crypto::Open(key, 1, 43, aad, sealed.data(), sealed.size(), opened.data()));
+    CHECK(!Crypto::Open(key, 2, 42, aad, sealed.data(), sealed.size(), opened.data()));
+    CHECK(!Crypto::Open(key, 1, 42, std::vector<uint8_t>{ 1, 2, 4 }, sealed.data(), sealed.size(), opened.data()));
+    for (size_t i = 0; i < sealed.size(); i += 37)
+    {
+        auto bad = sealed;
+        bad[i] ^= 0x20;
+        CHECK(!Crypto::Open(key, 1, 42, aad, bad.data(), bad.size(), opened.data()));
+    }
+    CHECK(!Crypto::Open(key, 1, 42, aad, sealed.data(), Crypto::TagSize - 1, opened.data()));
+    // X25519: both sides agree; a low-order public key (all zero) is refused.
+    const auto a = Crypto::KeyPair::Generate(), b = Crypto::KeyPair::Generate();
+    Crypto::Key ab, ba, zero{};
+    CHECK(Crypto::Agree(a.Secret, b.Public, ab) && Crypto::Agree(b.Secret, a.Public, ba) && Crypto::Equal(ab, ba));
+    CHECK(!Crypto::Agree(a.Secret, zero, ab));
+    CHECK(Crypto::Equal(Crypto::KeyPair::FromSecret(a.Secret).Public, a.Public));
+    // Keys as text; derivation separates purposes.
+    Crypto::Key parsed;
+    CHECK(Crypto::FromHex("  " + Crypto::ToHex(a.Public) + "\n", parsed) && Crypto::Equal(parsed, a.Public));
+    CHECK(!Crypto::FromHex(Crypto::ToHex(a.Public).substr(1), parsed) && !Crypto::FromHex(std::string(64, 'g'), parsed));
+    CHECK(!Crypto::Equal(Crypto::Derive(key, "to server"), Crypto::Derive(key, "to client")));
+    CHECK(Crypto::Fingerprint(a.Public).size() == 17);
+    // The replay window: new counters pass, a repeat does not, reordering within the window is fine, older is not.
+    ReplayWindow window;
+    CHECK(window.Fresh(1));
+    window.Accept(1);
+    CHECK(!window.Fresh(1) && window.Fresh(3) && window.Fresh(2));
+    window.Accept(3);
+    window.Accept(2);
+    CHECK(!window.Fresh(2) && !window.Fresh(3) && window.Fresh(4));
+    window.Accept(1000);
+    CHECK(window.Fresh(500) && window.Fresh(999) && !window.Fresh(1000));
+    window.Accept(1030);
+    CHECK(!window.Fresh(3) && window.Fresh(1029) && window.Fresh(10)); // 10 is 1020 behind: still inside
+    window.Accept(5000);
+    CHECK(!window.Fresh(1030) && !window.Fresh(3976) && window.Fresh(3977) && window.Highest() == 5000);
+    // A server identity file: made once (owner only), read back the same.
+    const auto dir = std::filesystem::temp_directory_path() / ("zamin-net-key-" + std::to_string(uint64_t(UUID())));
+    Crypto::Key first, second;
+    bool created = false;
+    CHECK(Crypto::LoadOrCreateSecretKey(dir / "id.key", first, &created) && created);
+    CHECK(Crypto::LoadOrCreateSecretKey(dir / "id.key", second, &created) && !created && Crypto::Equal(first, second));
+    CHECK((std::filesystem::status(dir / "id.key").permissions() & std::filesystem::perms::group_read) == std::filesystem::perms::none);
+    FileSystem::WriteTextFile(dir / "bad.key", "not a key\n");
+    std::string error;
+    CHECK(!Crypto::LoadSecretKey(dir / "bad.key", first, &error) && error.find("64 hex") != std::string::npos);
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+}
+
+TEST(NetPacketsAreEncryptedAndTamperedReplayedOrForgedOnesRefused)
+{
+    TappedLink link;
+    link.Step(10);
+    CHECK(link.client.IsConnected() && link.server.GetClientCount() == 1);
+    const uint32_t id = link.client.GetClientId();
+    const Address serverAddress = Address::Loopback(7000), clientAddress = link.clientTap->GetLocalAddress();
+    // What a message says never shows on the wire, nor does the resume secret (it is derived, not sent).
+    const std::string marker = "PLAIN-TEXT-MARKER-0123456789";
+    std::vector<uint8_t> text(marker.begin(), marker.end());
+    CHECK(link.client.Send(text, true) && link.server.Send(id, text, false));
+    link.Step(5);
+    CHECK(link.Messages(link.serverEvents) == 1 && link.Messages(link.clientEvents) == 1);
+    const Crypto::Key secret = link.client.GetResumeSecret();
+    for (const auto* list : { &link.clientTap->Sent, &link.serverTap->Sent })
+        for (const auto& p : *list)
+        {
+            CHECK(!Contains(p, text.data(), text.size()));
+            CHECK(!Contains(p, secret.data(), 8));
+        }
+    // Every data packet of the session is a sealed one: counter + tag on top of what Connection wrote.
+    for (const auto& p : link.clientTap->OfType(PacketType::Data)) CHECK(p.size() >= 11 + Crypto::TagSize);
+    // An unreliable message in a packet of its own, captured.
+    link.client.Send(Bytes(24, 77), false);
+    const size_t before = link.clientTap->Sent.size();
+    link.client.Flush(link.clock.T);
+    CHECK(link.clientTap->Sent.size() == before + 1);
+    const std::vector<uint8_t> captured = link.clientTap->Sent.back();
+    link.serverEvents.clear();
+    link.Step(2);
+    CHECK(link.Messages(link.serverEvents) == 1);
+    // Replayed (the same bytes again, from the client's address): dropped by the window, nothing delivered twice.
+    link.serverEvents.clear();
+    const uint64_t replayed = link.server.GetCounters().Replayed;
+    for (int i = 0; i < 3; ++i) link.clientTap->Inject(serverAddress, captured);
+    link.Step(2);
+    CHECK(link.Messages(link.serverEvents) == 0 && link.server.GetCounters().Replayed == replayed + 3);
+    // Tampered: a packet held back on the way, every byte after the type changed in turn (counter, ciphertext,
+    // tag) - the tag never checks out; the counter is only taken once a packet authenticates, so the untouched
+    // original still arrives after its tampered copies.
+    link.clientTap->Hold = true;
+    link.client.Send(Bytes(24, 78), false);
+    link.client.Flush(link.clock.T);
+    link.clientTap->Hold = false;
+    CHECK(link.clientTap->Held.size() == 1);
+    const std::vector<uint8_t> fresh = link.clientTap->Held.front().second;
+    link.clientTap->Held.clear();
+    const uint64_t failed = link.server.GetCounters().AuthFailed + link.server.GetCounters().Replayed;
+    size_t tampered = 0;
+    for (size_t i = 3; i < fresh.size(); ++i)
+    {
+        auto bad = fresh;
+        bad[i] ^= 0x01;
+        link.clientTap->Inject(serverAddress, bad);
+        ++tampered;
+    }
+    link.Step(2);
+    // (a changed counter may name one seen already: dropped as a replay before the tag is even checked)
+    CHECK(link.Messages(link.serverEvents) == 0 && link.server.GetCounters().AuthFailed + link.server.GetCounters().Replayed == failed + tampered);
+    CHECK(link.server.GetCounters().AuthFailed > tampered / 2);
+    link.clientTap->Inject(serverAddress, fresh);
+    link.Step(2);
+    CHECK(link.Messages(link.serverEvents) == 1 && link.serverEvents.back().Payload.Data == Bytes(24, 78));
+    link.serverEvents.clear();
+    // Truncated / extended / a forged goodbye: refused too, and none of it costs the client its connection (a
+    // spoofed source must not get a client kicked for malformed packets).
+    auto cut = captured;
+    cut.resize(cut.size() - 1);
+    auto longer = captured;
+    longer.push_back(0);
+    longer[3] ^= 0x40;
+    link.clientTap->Inject(serverAddress, cut);
+    link.clientTap->Inject(serverAddress, longer);
+    Writer bye;
+    bye.U16(PacketMagic);
+    bye.U8(uint8_t(PacketType::Disconnect));
+    bye.U64(1u << 30);
+    bye.Data().resize(bye.Size() + 1 + Crypto::TagSize, 0x55);
+    for (int i = 0; i < 200; ++i) link.clientTap->Inject(serverAddress, bye.Data());
+    link.Step(3);
+    CHECK(link.server.HasClient(id) && link.client.IsConnected() && link.server.GetClients().front().AuthFailed >= tampered);
+    // The same toward the client: a replayed / forged packet from the server's address is dropped there.
+    const auto fromServer = link.serverTap->OfType(PacketType::Data).back();
+    link.serverTap->Inject(clientAddress, fromServer);
+    auto forged = fromServer;
+    forged.back() ^= 0xFF;
+    forged[3] ^= 0x80;
+    link.serverTap->Inject(clientAddress, forged);
+    link.Step(2);
+    CHECK(link.client.GetCounters().Replayed >= 1 && link.client.GetCounters().AuthFailed >= 1 && link.client.IsConnected());
+    // Reordered: three packets held and delivered last-first - all three arrive (inside the window).
+    link.serverEvents.clear();
+    link.clientTap->Hold = true;
+    for (uint32_t i = 0; i < 3; ++i)
+    {
+        link.client.Send(Bytes(16, 500 + i), false);
+        link.client.Flush(link.clock.T);
+    }
+    link.clientTap->Hold = false;
+    for (auto it = link.clientTap->Held.rbegin(); it != link.clientTap->Held.rend(); ++it) link.clientTap->Inject(it->first, it->second);
+    link.clientTap->Held.clear();
+    link.Step(2);
+    std::set<uint32_t> got;
+    for (const auto& e : link.serverEvents)
+        if (e.Type == TransportEvent::Kind::Message) got.insert(IdOf(e.Payload.Data));
+    CHECK(got.contains(500) && got.contains(501) && got.contains(502));
+    // A packet from long ago (more than the window behind) is refused even though Connection's 16-bit sequence
+    // could have wrapped around to it.
+    for (int i = 0; i < int(ReplayWindow::Size) + 10; ++i)
+    {
+        link.client.Send(Bytes(8, uint32_t(i)), false);
+        link.client.Flush(link.clock.T);
+        if (i % 50 == 0) link.Step();
+    }
+    link.Step(2);
+    link.serverEvents.clear();
+    link.clientTap->Inject(serverAddress, captured);
+    link.Step(2);
+    CHECK(link.Messages(link.serverEvents) == 0 && link.server.HasClient(id));
+    // A real goodbye still works (sealed, it checks out).
+    link.client.Disconnect();
+    link.Step(2);
+    CHECK(link.server.GetClientCount() == 0);
+}
+
+TEST(NetSealedPacketsSurviveRandomAndMutatedInput)
+{
+    // The encrypted decode path fuzzed: 20000 mutated copies of real sealed packets (data and goodbyes, both ways)
+    // and random ones with the right header, from the peers' own addresses. Nothing is delivered, nothing crashes
+    // or reads out of bounds (ASan in the sanitizer job), and the session still works afterwards.
+    TappedLink link;
+    link.Step(10);
+    const uint32_t id = link.client.GetClientId();
+    for (uint32_t i = 0; i < 20; ++i)
+    {
+        link.client.Send(Bytes(10 + i * 40, i), i % 2);
+        link.server.Send(id, Bytes(10 + i * 40, 100 + i), i % 2);
+        link.Step();
+    }
+    link.Step(30); // everything delivered and acked: what arrives from here on is the fuzz
+    const auto toServer = link.clientTap->OfType(PacketType::Data), toClient = link.serverTap->OfType(PacketType::Data);
+    CHECK(toServer.size() > 10 && toClient.size() > 10);
+    const Address serverAddress = Address::Loopback(7000), clientAddress = link.clientTap->GetLocalAddress();
+    std::mt19937 random(4321);
+    link.serverEvents.clear();
+    link.clientEvents.clear();
+    for (int i = 0; i < 20000; ++i)
+    {
+        const bool up = i % 2 == 0;
+        const auto& pool = up ? toServer : toClient;
+        std::vector<uint8_t> data = pool[random() % pool.size()];
+        switch (random() % 5)
+        {
+            case 0: data[3 + random() % 8] = uint8_t(random()); break;                 // another counter
+            case 1: data[random() % data.size()] ^= uint8_t(1 + random() % 255); break; // a flipped byte
+            case 2: data.resize(random() % data.size()); break;                         // cut
+            case 3: data.resize(data.size() + 1 + random() % 64, uint8_t(random())); break;
+            default:
+                data.resize(random() % 1300);
+                for (auto& b : data) b = uint8_t(random());
+                if (data.size() > 3)
+                {
+                    data[0] = 0x5A;
+                    data[1] = 0x4D;
+                    data[2] = uint8_t(random() % 2 ? PacketType::Data : PacketType::Disconnect);
+                }
+        }
+        (up ? link.clientTap : link.serverTap)->Inject(up ? serverAddress : clientAddress, data);
+        if (i % 200 == 0) link.Step();
+    }
+    link.Step(2);
+    CHECK(link.Messages(link.serverEvents) == 0 && link.Messages(link.clientEvents) == 0);
+    CHECK(link.server.GetCounters().AuthFailed + link.server.GetCounters().Replayed > 5000);
+    CHECK(link.client.GetCounters().AuthFailed + link.client.GetCounters().Replayed > 5000);
+    CHECK(link.server.HasClient(id) && link.client.IsConnected());
+    CHECK(link.client.Send(Bytes(64, 1), true) && link.server.Send(id, Bytes(64, 2), true));
+    link.Step(5);
+    CHECK(link.Messages(link.serverEvents) == 1 && link.Messages(link.clientEvents) == 1);
+}
+
+TEST(NetHandshakePinsTheServerKeyChecksThePasswordAndRefusesOldClients)
+{
+    auto serverSettings = Settings();
+    const auto identity = Crypto::KeyPair::Generate();
+    serverSettings.ServerSecretKey = identity.Secret;
+    serverSettings.Password = "open sesame";
+    auto good = Settings();
+    good.PinnedServerKey = identity.Public;
+    good.Password = "open sesame";
+    {
+        // The right key and password: connected, the key is the server's.
+        TappedLink link(serverSettings, good);
+        link.Step(10);
+        CHECK(link.client.IsConnected() && link.client.IsServerKeyPinned() && Crypto::Equal(link.client.GetServerKey(), identity.Public));
+        CHECK(Crypto::Equal(link.server.GetPublicKey(), identity.Public) && link.server.RequiresPassword());
+        // The password never travels, not even sealed (only an HMAC proof does).
+        for (const auto& p : link.clientTap->Sent) CHECK(!Contains(p, reinterpret_cast<const uint8_t*>("open sesame"), 11));
+    }
+    {
+        // Another pinned key (a man in the middle, or the wrong server): refused before anything is sent sealed.
+        auto pinned = good;
+        pinned.PinnedServerKey = Crypto::KeyPair::Generate().Public;
+        TappedLink link(serverSettings, pinned);
+        link.Step(10);
+        CHECK(!link.client.IsConnected() && link.client.GetLastReason() == DisconnectReason::ServerKeyMismatch);
+        CHECK(link.clientTap->OfType(PacketType::ChallengeResponse).empty() && link.server.GetClientCount() == 0);
+        CHECK(std::string(DisconnectReasonName(DisconnectReason::ServerKeyMismatch)).find("pinned") != std::string::npos);
+    }
+    for (const char* password : { "open sesame!", "" })
+    {
+        // The wrong password, or none: denied with the reason.
+        auto wrong = good;
+        wrong.Password = password;
+        TappedLink link(serverSettings, wrong);
+        link.Step(10);
+        CHECK(!link.client.IsConnected() && link.client.GetLastReason() == DisconnectReason::WrongPassword);
+        CHECK(link.server.GetClientCount() == 0 && link.server.GetCounters().Denied[size_t(DisconnectReason::WrongPassword)] >= 1);
+    }
+    {
+        // A man in the middle who swaps the server key in the challenge but cannot make the server's answers: the
+        // client's sealed response does not open at the server (no session), the client gives up.
+        auto tofu = good;
+        tofu.PinnedServerKey = {};
+        TappedLink link(serverSettings, tofu);
+        const Crypto::Key fake = Crypto::KeyPair::Generate().Public;
+        link.serverTap->Rewrite = [&](std::vector<uint8_t>& p) {
+            if (p.size() == 3 + 8 + 32 + 32 && p[2] == uint8_t(PacketType::Challenge)) std::copy(fake.begin(), fake.end(), p.end() - 32);
+        };
+        link.Step(90);
+        CHECK(!link.client.IsConnected() && link.client.GetLastReason() == DisconnectReason::HandshakeFailed);
+        CHECK(link.server.GetClientCount() == 0 && link.server.GetCounters().AuthFailed >= 1);
+    }
+    {
+        // Trust on first use: an unpinned client takes the first key and holds a reconnect to it - a server that
+        // comes back with another identity (a man in the middle on the second attempt) is refused.
+        auto tofu = good;
+        tofu.PinnedServerKey = {};
+        TappedLink link(serverSettings, tofu);
+        link.Step(10);
+        CHECK(link.client.IsConnected() && !link.client.IsServerKeyPinned() && Crypto::Equal(link.client.GetServerKey(), identity.Public));
+        link.server.Stop();
+        link.Step(2);
+        CHECK(!link.client.IsConnected() && link.client.GetLastReason() == DisconnectReason::Shutdown);
+        auto impostor = serverSettings;
+        impostor.ServerSecretKey = Crypto::KeyPair::Generate().Secret;
+        link.server.Start(link.net->Open(7000), impostor);
+        CHECK(link.client.Reconnect());
+        link.Step(10);
+        CHECK(!link.client.IsConnected() && link.client.GetLastReason() == DisconnectReason::ServerKeyMismatch);
+    }
+    {
+        // An old client (transport version 1: the clear-text layer) is told why, in the reply layout it reads.
+        TappedLink link(serverSettings, good);
+        auto old = link.net->Open(7300);
+        Writer w;
+        w.U16(PacketMagic);
+        w.U8(uint8_t(PacketType::ConnectRequest));
+        w.U16(1);
+        w.U16(Settings().ProtocolVersion);
+        w.U64(Settings().ProjectId);
+        w.U64(0xABCDEF);
+        w.Data().resize(256, 0);
+        old->Send(Address::Loopback(7000), w.Data().data(), w.Size());
+        link.Step();
+        Address from;
+        std::vector<uint8_t> reply;
+        CHECK(old->Receive(from, reply) && reply.size() == 12);
+        Reader r(reply);
+        CHECK(r.U16() == PacketMagic && r.U8() == uint8_t(PacketType::Deny) && r.U64() == 0xABCDEF && r.U8() == uint8_t(DisconnectReason::WrongVersion));
+    }
 }
 
 // ------------------------------------------------------------------ the session
@@ -559,7 +989,7 @@ namespace {
             scene->OnRuntimeStart();
             return scene;
         }
-        Session& AddClient(const ConditionerSettings& c = {}, uint32_t resumeId = 0, uint64_t token = 0)
+        Session& AddClient(const ConditionerSettings& c = {}, uint32_t resumeId = 0, const Crypto::Key& token = {})
         {
             ClientScenes.push_back(Make());
             Clients.push_back(std::make_unique<Session>());
@@ -833,7 +1263,7 @@ TEST(NetClientReconnectsAndResumesItsPlayer)
     CHECK(a.OwnedEntity(id) && Probe(a.OwnedEntity(id))->Score == 11);
     // A new process resumes with the saved token: the same client id and player; leaving for good despawns it.
     // (killed: its goodbye never leaves - the port is blocked while it stops)
-    const uint64_t token = a.GetResumeToken();
+    const Crypto::Key token = a.GetResumeSecret();
     w.Net->SetBlocked(port, true);
     w.Clients.front()->Stop();
     w.Net->SetBlocked(port, false);

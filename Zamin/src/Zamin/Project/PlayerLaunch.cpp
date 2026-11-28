@@ -74,7 +74,8 @@ namespace Zamin {
                                                       "--crash-dialog", "--gamma", "--brightness", "--benchmark", "--benchmark-warmup",
                                                       "--benchmark-out", "--benchmark-max-avg", "--benchmark-max-p95", "--port", "--connect",
                                                       "--max-clients", "--tick-rate", "--net-conditioner", "--net-session-file",
-                                                      "--net-report", "--quit-after" };
+                                                      "--net-report", "--quit-after", "--server-key", "--password",
+                                                      "--password-file", "--server-identity" };
         for (size_t i = 0; i < args.size(); i++)
         {
             const std::string& arg = args[i];
@@ -159,6 +160,14 @@ namespace Zamin {
                     c.Network.SessionFile = value;
                 else if (name == "--net-report")
                     c.Network.Report = value;
+                else if (name == "--server-key")
+                    c.Network.ServerKey = value;
+                else if (name == "--password")
+                    c.Network.Password = value;
+                else if (name == "--password-file")
+                    c.Network.PasswordFile = value;
+                else if (name == "--server-identity")
+                    c.Network.ServerIdentity = value;
                 else if (name == "--quit-after")
                 {
                     char* end = nullptr;
@@ -384,7 +393,13 @@ namespace Zamin {
             "  --max-clients N               the server's client limit (default 16)\n"
             "  --tick-rate N                 the server's ticks a second (default 30)\n"
             "  --net-conditioner <spec>      delay / lose this side's packets: latency=100,jitter=20,loss=5,dup=1,reorder=2\n"
-            "  --net-session-file <file>     keep the client's session id and resume token there (a restart resumes it)\n"
+            "  --net-session-file <file>     keep the client's session id and resume secret there (a restart resumes it)\n"
+            "  --server-key <hex|file>       client: pin the server's public key (64 hex digits, or its .pub file); without\n"
+            "                                it the key is trusted on first use\n"
+            "  --password <text>             the server's password (a server with one refuses clients without it)\n"
+            "  --password-file <file>        the same from the file's first line (not in the process list)\n"
+            "  --server-identity <file>      server: its identity key (made when missing, the public key next to it as\n"
+            "                                .pub; default: the game's data folder)\n"
             "  --net-bot                     a bot plays: moves the own entity and presses Collect now and then\n"
             "  --net-report <file.json>      the session's state and statistics at exit\n"
             "  --quit-after S                stop after S seconds\n"

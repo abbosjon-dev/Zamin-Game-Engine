@@ -97,6 +97,18 @@ namespace Zamin::Net {
         uint64_t RpcsRejected = 0, InputsRejected = 0;
     };
 
+    /// How this side's connection(s) are protected (the Network panel, reports).
+    struct SessionSecurity
+    {
+        bool Encrypted = false;           ///< a session is running (every packet after the handshake is sealed)
+        const char* Cipher = CipherSuite;
+        Crypto::Key ServerKey{};          ///< server: its identity; client: the key the server showed (zero: none yet)
+        bool Pinned = false;              ///< client: the settings pin the server key (else trust on first use)
+        bool Password = false;            ///< server: it wants a password; client: it gives one
+        uint64_t AuthFailed = 0, Replayed = 0, ResumeRefused = 0, BadDatagrams = 0; ///< refused packets / attempts
+        uint64_t Denied[16]{};            ///< server: handshakes denied, by DisconnectReason
+    };
+
     /// A replicated script field or graph variable of an entity: its name and value.
     using FieldValues = std::vector<nlohmann::json>;
 
@@ -115,10 +127,10 @@ namespace Zamin::Net {
         /// LoopbackNetwork's, optionally inside a LinkConditioner. Entities of the scene with a Network Identity
         /// become scene objects (both sides have them; matched by UUID).
         bool StartServer(Scene& scene, std::unique_ptr<Socket> socket, const SessionSettings& settings, std::string* error = nullptr);
-        /// Connects the scene to a server (the same project and scene). resumeId / resumeToken: a session of an
-        /// earlier run to resume (GetResumeToken), 0 for a new one.
+        /// Connects the scene to a server (the same project and scene). resumeId / resumeSecret: a session of an
+        /// earlier run to resume (GetResumeSecret), 0 / all zero for a new one.
         bool StartClient(Scene& scene, std::unique_ptr<Socket> socket, const Address& server, const SessionSettings& settings, uint32_t resumeId = 0,
-                         uint64_t resumeToken = 0, std::string* error = nullptr);
+                         const Crypto::Key& resumeSecret = {}, std::string* error = nullptr);
         /// Says goodbye (clients) or stops serving (every client gets Shutdown); the scene is detached.
         void Stop();
 
@@ -132,7 +144,9 @@ namespace Zamin::Net {
         uint32_t GetLocalClient() const { return m_LocalClient; }
         /// Client: trying to resume a lost connection.
         bool IsReconnecting() const { return m_Reconnecting; }
-        uint64_t GetResumeToken() const;
+        /// Client: the secret that resumes this session (ClientTransport::GetResumeSecret; zero before connected).
+        Crypto::Key GetResumeSecret() const;
+        SessionSecurity GetSecurity() const;
         DisconnectReason GetLastDisconnectReason() const { return m_LastReason; }
         Scene* GetScene() const { return m_Scene; }
         const SessionSettings& GetSettings() const { return m_Settings; }

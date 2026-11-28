@@ -574,7 +574,34 @@ namespace Zamin::Net {
         Stop();
     }
 
-    uint64_t Session::GetResumeToken() const { return m_Impl->Client ? m_Impl->Client->GetResumeToken() : 0; }
+    Crypto::Key Session::GetResumeSecret() const { return m_Impl->Client ? m_Impl->Client->GetResumeSecret() : Crypto::Key{}; }
+
+    SessionSecurity Session::GetSecurity() const
+    {
+        SessionSecurity s;
+        if (m_Impl->Server)
+        {
+            const ServerCounters& c = m_Impl->Server->GetCounters();
+            s.Encrypted = m_Impl->Server->IsRunning();
+            s.ServerKey = m_Impl->Server->GetPublicKey();
+            s.Password = m_Impl->Server->RequiresPassword();
+            s.AuthFailed = c.AuthFailed;
+            s.Replayed = c.Replayed;
+            s.ResumeRefused = c.ResumeRefused;
+            s.BadDatagrams = c.BadDatagrams;
+            std::copy(std::begin(c.Denied), std::end(c.Denied), std::begin(s.Denied));
+        }
+        else if (m_Impl->Client)
+        {
+            s.Encrypted = m_Impl->Client->IsConnected();
+            s.ServerKey = m_Impl->Client->GetServerKey();
+            s.Pinned = m_Impl->Client->IsServerKeyPinned();
+            s.Password = !m_Settings.Transport.Password.empty();
+            s.AuthFailed = m_Impl->Client->GetCounters().AuthFailed;
+            s.Replayed = m_Impl->Client->GetCounters().Replayed;
+        }
+        return s;
+    }
 
     Address Session::GetLocalAddress() const
     {
@@ -671,7 +698,13 @@ namespace Zamin::Net {
         *m_Impl = Impl();
         m_Impl->Server = std::make_unique<ServerTransport>();
         const Address local = socket->GetLocalAddress();
-        m_Impl->Server->Start(std::move(socket), m_Settings.Transport);
+        if (!m_Impl->Server->Start(std::move(socket), m_Settings.Transport))
+        {
+            m_Impl->Server.reset();
+            Detach();
+            if (error) *error = "the network's crypto library (libsodium) could not start";
+            return false;
+        }
         m_Impl->TickRate = m_Settings.TickRate;
         m_Role = Role::Server;
         m_LocalClient = 0;
@@ -690,12 +723,15 @@ namespace Zamin::Net {
         }
         Log(std::format("Server started on port {} ({} Hz, up to {} clients, {} scene objects{})", local.Port, m_Settings.TickRate, m_Settings.Transport.MaxClients,
                         found.size(), m_Settings.Host ? ", host plays as client 0" : ""));
+        Log(std::format("Encrypted ({}); server key {}{}{}", CipherSuite, Crypto::ToHex(m_Impl->Server->GetPublicKey()),
+                        Crypto::IsZero(settings.Transport.ServerSecretKey) ? " (a new one this run: clients cannot pin it)" : "",
+                        m_Settings.Transport.Password.empty() ? "" : "; a password is required"));
         if (m_Settings.Host) Broadcast(scene, "Net.ClientConnected", 0);
         return true;
     }
 
     bool Session::StartClient(Scene& scene, std::unique_ptr<Socket> socket, const Address& server, const SessionSettings& settings, uint32_t resumeId,
-                              uint64_t resumeToken, std::string* error)
+                              const Crypto::Key& resumeSecret, std::string* error)
     {
         Stop();
         if (!socket || !server.IsValid())
@@ -710,7 +746,13 @@ namespace Zamin::Net {
         m_Conditioner = dynamic_cast<LinkConditioner*>(socket.get());
         *m_Impl = Impl();
         m_Impl->Client = std::make_unique<ClientTransport>();
-        m_Impl->Client->Connect(std::move(socket), server, m_Settings.Transport, resumeId, resumeToken);
+        if (!m_Impl->Client->Connect(std::move(socket), server, m_Settings.Transport, resumeId, resumeSecret))
+        {
+            m_Impl->Client.reset();
+            Detach();
+            if (error) *error = "the network's crypto library (libsodium) could not start";
+            return false;
+        }
         m_Role = Role::Client;
         m_LocalClient = 0;
         m_Reconnecting = false;
@@ -721,7 +763,9 @@ namespace Zamin::Net {
             id.SceneObject = true;
             id.NetId = 0; // the server's state names it
         }
-        Log(std::format("Connecting to {}{}", server.ToString(), resumeId ? std::format(" (resuming client {})", resumeId) : std::string()));
+        Log(std::format("Connecting to {}{} - {}", server.ToString(), resumeId ? std::format(" (resuming client {})", resumeId) : std::string(),
+                        Crypto::IsZero(m_Settings.Transport.PinnedServerKey) ? "the server's key is trusted on first use"
+                                                                            : "server key pinned: " + Crypto::Fingerprint(m_Settings.Transport.PinnedServerKey)));
         return true;
     }
 

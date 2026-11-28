@@ -5,7 +5,9 @@ A real dedicated server and two headless bot clients of Projects/NetArena run as
 localhost, every side's packets through the link conditioner (latency 50 +- 10 ms each way: about 100 +- 20 ms of
 round trip, 5% loss each way). The bots collect coins (a server RPC the server checks; the server multicasts a burst
 effect back). Midway one client is killed with SIGKILL and started again with its saved session file: it must resume
-its session (the same client id, its player and score kept). Checks:
+its session (the same client id, its player and score kept). The session is encrypted (transport version 2): the
+server has an identity key file and a password, the clients pin its public key (--server-key <server.pub>) and give
+the password; two more clients are refused - one with the wrong password, one pinning another key. Checks:
 
   - every process exits 0, no crash, no ERROR line;
   - state agreement: the server and both clients log the server's state every 30 ticks (ZAMIN_NET_STATE_LOG): every
@@ -14,7 +16,9 @@ its session (the same client id, its player and score kept). Checks:
   - RPC effects: coins were collected (server), and the multicast bursts reached both clients;
   - the graph: the replicated Joins counter's Event.Rep ran on the clients (BLUEPRINT_NET joins=...);
   - reconnect: the restarted client resumed the same client id;
-  - RTT 60..250 ms and a bandwidth figure per client are reported (summary.json).
+  - RTT 60..250 ms and a bandwidth figure per client are reported (summary.json);
+  - security: the server says its packets are encrypted and names the key the clients pinned; the wrong password and
+    the wrong pinned key are refused with their reasons (exit code 4).
 
     Tests/network_integration_test.py [--build build] [--out <dir>] [--seconds 30]
 Exit code 0 when every check holds, 1 otherwise, 2 when the player or the sample module is missing.
@@ -71,14 +75,28 @@ def main():
         procs[name] = (subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, env=env, cwd=out), log)
         return procs[name][0]
 
-    def client(name, seed, quit_after):
+    identity = os.path.join(out, "server.key")
+    public = os.path.join(out, "server.pub")
+    password = os.path.join(out, "password")
+    for name in (identity, public):
+        if os.path.exists(name):
+            os.remove(name)
+    with open(password, "w") as f:
+        f.write("arena night\n")
+
+    def client(name, seed, quit_after, security=None):
         return start(name, ["--headless", "--connect", f"127.0.0.1:{port}", "--net-bot",
                             "--net-conditioner", f"{conditioner},seed={seed}",
-                            "--net-session-file", os.path.join(out, f"{name[0]}.session")], quit_after)
+                            "--net-session-file", os.path.join(out, f"{name[0]}.session")] +
+                     (security if security is not None else ["--server-key", public, "--password-file", password]), quit_after)
 
     began = time.time()
-    start("server", ["--server", "--port", str(port), "--net-conditioner", f"{conditioner},seed=1"], seconds + 8)
-    time.sleep(1.0)
+    start("server", ["--server", "--port", str(port), "--net-conditioner", f"{conditioner},seed=1",
+                     "--server-identity", identity, "--password-file", password], seconds + 8)
+    until = time.time() + 20
+    while not os.path.exists(public) and time.time() < until:
+        time.sleep(0.2)
+    time.sleep(0.5)
     client("A", 11, seconds)
     client("B1", 22, seconds)
     # Midway: B is killed (no goodbye) and comes back with its session file.
@@ -87,6 +105,9 @@ def main():
     procs["B1"][0].wait()
     time.sleep(2.0)
     client("B2", 23, seconds * 0.5)
+    # Refused: the wrong password; a client that pins another server's key (as a man in the middle would show).
+    client("WrongPassword", 31, 10, ["--server-key", public, "--password", "not the password"])
+    client("WrongKey", 32, 10, ["--server-key", "ab" * 32, "--password-file", password])
     codes = {}
     for name, (proc, log) in list(procs.items()):
         try:
@@ -113,6 +134,8 @@ def main():
     print(f"NetArena: server and 2 clients on 127.0.0.1:{port}, {conditioner} on every side, {elapsed:.0f} s")
     check("the server and the clients exit 0", all(codes[n] == 0 for n in ("server", "A", "B2")), str(codes))
     for name, text in logs.items():
+        if name.startswith("Wrong"):
+            continue
         bad = re.findall(r".*(?:ERROR|CRITICAL|CRASH).*", text)
         check(f"{name}: no error or crash in the log", not bad, bad[0][:160] if bad else "")
         check(f"{name}: the game's C++ module loaded", "Script module loaded: libNetArena.so" in text)
@@ -156,6 +179,17 @@ def main():
                                      "Corrections": r["Stats"]["Corrections"], "SnapshotsReceived": r["Stats"]["SnapshotsReceived"]}
         check(f"{name}: RTT through the conditioner is 60..250 ms", 60 <= c["RttMs"] <= 250, f"{c['RttMs']:.0f} ms, loss {c['LossPercent']:.1f}%, "
               f"down {c['ReceivedBytesPerSecond'] / 1024:.2f} KB/s, up {c['SentBytesPerSecond'] / 1024:.2f} KB/s")
+    pub = open(public).read().strip() if os.path.exists(public) else ""
+    check("security: the server's packets are encrypted, under the identity the clients pinned",
+          "Encrypted (X25519 + ChaCha20-Poly1305); server key " + pub in logs["server"] and len(pub) == 64, pub[:16])
+    check("security: the clients pinned the server key", all("server key pinned: " + pub[:8] in logs[n] for n in ("A", "B1", "B2")) and pub != "")
+    check("security: the wrong password is refused", codes.get("WrongPassword") == 4 and "Could not connect: wrong password" in logs["WrongPassword"],
+          str(codes.get("WrongPassword")))
+    check("security: a pinned key that is not the server's is refused", codes.get("WrongKey") == 4 and "the server's key is not the pinned one" in logs["WrongKey"],
+          str(codes.get("WrongKey")))
+    session = open(os.path.join(out, "B.session")).read().split() if os.path.exists(os.path.join(out, "B.session")) else []
+    check("security: the session file holds a 256-bit resume secret, readable by its owner only",
+          len(session) == 2 and len(session[1]) == 64 and (os.stat(os.path.join(out, "B.session")).st_mode & 0o077) == 0)
     if reports.get("server"):
         s = reports["server"]["Stats"]
         summary["Server"] = {"AverageTickMs": round(s["AverageTickMs"], 3), "MaxTickMs": round(s["MaxTickMs"], 3), "SnapshotsSent": s["SnapshotsSent"]}

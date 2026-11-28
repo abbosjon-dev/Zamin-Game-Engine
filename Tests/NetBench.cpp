@@ -8,8 +8,12 @@
 // Reports the server's work a tick (snapshot building, delta encoding, interest: the session's own timer) and the
 // whole server frame, a client frame, bytes sent per client a second, entities per client snapshot, and the
 // invariants (exit code 3 when one fails): every client connected, got snapshots every tick, sees fewer entities
-// than exist (interest works) and has every entity of its snapshot at the server's position of that tick.
+// than exist (interest works) and has every entity of its snapshot at the server's position of that tick. The cost of
+// the packet protection (transport version 2): the bytes it adds to a packet (counted in the bytes sent), the packets a
+// client gets a second, and sealing + opening one packet (a snapshot-sized and a full one) and a handshake's key
+// agreements, timed on their own.
 #include "Zamin/Core/Base.h"
+#include "Zamin/Network/NetCrypto.h"
 #include "Zamin/Network/NetSession.h"
 #include "Zamin/Network/NetSocket.h"
 #include "Zamin/Scene/Components.h"
@@ -39,6 +43,52 @@ namespace {
     };
 
     double Ms(std::chrono::steady_clock::duration d) { return std::chrono::duration<double, std::milli>(d).count(); }
+
+    // ns to seal and open one packet of `size` bytes (ChaCha20-Poly1305, as the transport does), the best of 5 runs.
+    double SealOpenNs(size_t size)
+    {
+        using namespace Zamin::Net;
+        const Crypto::Key key = Crypto::RandomKey();
+        std::vector<uint8_t> plain(size, 0x5A), sealed(size + Crypto::TagSize), opened(size);
+        const uint8_t aad[11] = {};
+        double best = 1e30;
+        bool ok = true;
+        for (int run = 0; run < 5; ++run)
+        {
+            const int n = 20000;
+            const auto t0 = std::chrono::steady_clock::now();
+            for (int i = 0; i < n; ++i)
+            {
+                Crypto::Seal(key, 1, uint64_t(i), aad, plain.data(), plain.size(), sealed.data());
+                ok &= Crypto::Open(key, 1, uint64_t(i), aad, sealed.data(), sealed.size(), opened.data());
+            }
+            best = std::min(best, Ms(std::chrono::steady_clock::now() - t0) * 1e6 / n);
+        }
+        return ok ? best : -1;
+    }
+
+    // µs of a handshake's public-key work on both sides: 2 key pairs, 4 X25519 agreements (the hashing is noise).
+    double HandshakeUs()
+    {
+        using namespace Zamin::Net;
+        double best = 1e30;
+        for (int run = 0; run < 5; ++run)
+        {
+            const int n = 300;
+            const auto t0 = std::chrono::steady_clock::now();
+            for (int i = 0; i < n; ++i)
+            {
+                const auto client = Crypto::KeyPair::Generate(), server = Crypto::KeyPair::Generate();
+                Crypto::Key a, b, c, d;
+                Crypto::Agree(client.Secret, server.Public, a);
+                Crypto::Agree(server.Secret, client.Public, b);
+                Crypto::Agree(client.Secret, server.Public, c);
+                Crypto::Agree(server.Secret, client.Public, d);
+            }
+            best = std::min(best, Ms(std::chrono::steady_clock::now() - t0) * 1e3 / n);
+        }
+        return best;
+    }
 
     double Percentile(std::vector<double> v, double p)
     {
@@ -160,8 +210,12 @@ int RunNetBench(int argc, char** argv)
     for (int i = 0; i < 60; ++i) step(nullptr, nullptr);
     // The measured run.
     const auto before = host.GetStats();
-    std::vector<uint64_t> sentBefore;
-    for (const auto& c : host.GetClients()) sentBefore.push_back(c.Stats.BytesSent);
+    std::vector<uint64_t> sentBefore, packetsBefore;
+    for (const auto& c : host.GetClients())
+    {
+        sentBefore.push_back(c.Stats.BytesSent);
+        packetsBefore.push_back(c.Stats.PacketsSent);
+    }
     std::vector<double> serverMs, clientMs, tickMs;
     const int frames = int(seconds * settings.TickRate);
     for (int i = 0; i < frames; ++i)
@@ -171,13 +225,17 @@ int RunNetBench(int argc, char** argv)
     }
     const auto after = host.GetStats();
     const auto infos = host.GetClients();
-    double bytes = 0, relevant = 0;
+    double bytes = 0, relevant = 0, packets = 0;
     for (size_t i = 0; i < infos.size(); ++i)
     {
         bytes += double(infos[i].Stats.BytesSent - (i < sentBefore.size() ? sentBefore[i] : 0));
+        packets += double(infos[i].Stats.PacketsSent - (i < packetsBefore.size() ? packetsBefore[i] : 0));
         relevant += double(infos[i].Relevant);
     }
     const double perClientBps = bytes / double(std::max<size_t>(1, infos.size())) / seconds;
+    const double perClientPps = packets / double(std::max<size_t>(1, infos.size())) / seconds;
+    const double sealSmall = SealOpenNs(size_t(perClientBps / std::max(1.0, perClientPps))), sealFull = SealOpenNs(Net::MaxPacketSize - Net::SealOverhead);
+    const double handshake = HandshakeUs();
     relevant /= double(std::max<size_t>(1, infos.size()));
     const uint64_t snapshots = after.SnapshotsSent - before.SnapshotsSent;
     // Correctness: a client shows the entities interpolated (InterpolationDelay behind the server). With the world
@@ -214,6 +272,11 @@ int RunNetBench(int argc, char** argv)
                 Percentile(tickMs, 0.95));
     std::printf("  client frame        %8.3f ms avg  (decode, apply, interpolate; per client)\n", std::accumulate(clientMs.begin(), clientMs.end(), 0.0) / double(clientMs.size()));
     std::printf("  sent per client     %8.2f KB/s   (%.0f B a snapshot)\n", perClientBps / 1024.0, perClientBps / double(settings.TickRate));
+    std::printf("  packets per client  %8.1f /s   (+%zu B each for the counter and tag: %.1f%% of the bytes)\n", perClientPps, Net::SealOverhead,
+                100.0 * double(Net::SealOverhead) * perClientPps / std::max(1.0, perClientBps));
+    std::printf("  seal + open         %8.0f ns a packet of %.0f B, %.0f ns of %zu B   (ChaCha20-Poly1305; %.2f ms a tick for every client's packets)\n", sealSmall,
+                perClientBps / std::max(1.0, perClientPps), sealFull, Net::MaxPacketSize - Net::SealOverhead, sealSmall * perClientPps * clients / settings.TickRate / 1e6);
+    std::printf("  handshake keys      %8.1f us   (both sides: 2 X25519 key pairs, 4 agreements)\n", handshake);
     std::printf("  entities per client %8.1f of %d   (interest)\n", relevant, entities);
     std::printf("  snapshots           %8llu sent   (%d frames x %d clients)\n", (unsigned long long)snapshots, frames, clients);
     std::printf("  invariants: connected %d/%d %s, interest %s, snapshots every tick %s, positions match (%zu checked) %s\n", connected, clients, allConnected ? "ok" : "FAIL",
@@ -228,10 +291,13 @@ int RunNetBench(int argc, char** argv)
             "  \"Results\": {{\n"
             "    \"ServerFrameMs\": {{ \"Ms\": {:.4f} }},\n    \"ServerFrameP95Ms\": {{ \"Ms\": {:.4f} }},\n    \"SessionTickMs\": {{ \"Ms\": {:.4f} }},\n"
             "    \"SessionTickP95Ms\": {{ \"Ms\": {:.4f} }},\n    \"ClientFrameMs\": {{ \"Ms\": {:.4f} }},\n"
-            "    \"BytesPerClientPerSecond\": {{ \"Value\": {:.0f}, \"Unit\": \"B\" }},\n    \"EntitiesPerClient\": {{ \"Value\": {:.1f}, \"Unit\": \"entities\" }}\n  }},\n"
+            "    \"BytesPerClientPerSecond\": {{ \"Value\": {:.0f}, \"Unit\": \"B\" }},\n    \"EntitiesPerClient\": {{ \"Value\": {:.1f}, \"Unit\": \"entities\" }},\n"
+            "    \"PacketsPerClientPerSecond\": {{ \"Value\": {:.1f}, \"Unit\": \"packets\" }},\n    \"SealOverheadPerPacket\": {{ \"Value\": {}, \"Unit\": \"B\" }},\n"
+            "    \"SealOpenSnapshotPacketNs\": {{ \"Value\": {:.0f}, \"Unit\": \"ns\" }},\n    \"SealOpenFullPacketNs\": {{ \"Value\": {:.0f}, \"Unit\": \"ns\" }},\n"
+            "    \"HandshakeKeysNs\": {{ \"Value\": {:.0f}, \"Unit\": \"ns\" }}\n  }},\n"
             "  \"Invariants\": {{ \"Connected\": {}, \"Interest\": {}, \"SnapshotsEveryTick\": {}, \"PositionsMatch\": {} }}\n}}\n",
             build, clients, entities, seconds, radius, budget, serverAvg, Percentile(serverMs, 0.95), tickAvg, Percentile(tickMs, 0.95), clientAvg, perClientBps, relevant,
-            allConnected, interest, snapshotsOk, positionsOk);
+            perClientPps, Net::SealOverhead, sealSmall, sealFull, handshake * 1000.0, allConnected, interest, snapshotsOk, positionsOk);
         FileSystem::WriteTextFile(json, text);
         std::printf("\nJSON: %s\n", json.c_str());
     }

@@ -31,6 +31,9 @@ The player itself (the command line, the log, crash reports) - [Runtime.md](Runt
   (optional); `git` (the dependencies are downloaded on the first configure).
 - An **OpenGL 4.1+** driver, the X11 or Wayland dev packages.
 - `zenity` (or `kdialog`) for the file dialogs.
+- **libsodium** 1.0.18+ with `pkg-config` (the network layer's encryption, [Networking.md](Networking.md#7-security)):
+  its static archive is linked into `libZamin.so` when the package has one (Ubuntu / Debian, Fedora's
+  `libsodium-static`), so an exported game needs no libsodium on the player's computer; otherwise the shared library.
 - Optional: `xvfb-run` (tests and screenshots without a display), `clang-format` 17+ (the formatting check),
   `doxygen` + `graphviz` (the API reference), `strip` (binutils: making the exported binaries smaller).
 
@@ -38,16 +41,16 @@ Ubuntu / Debian:
 ```bash
 sudo apt install build-essential cmake ninja-build git \
     libgl-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
-    libwayland-dev libxkbcommon-dev wayland-protocols zenity
+    libwayland-dev libxkbcommon-dev wayland-protocols libsodium-dev pkg-config zenity
 ```
 Fedora:
 ```bash
 sudo dnf install gcc-c++ cmake ninja-build mesa-libGL-devel libX11-devel libXrandr-devel \
-    libXinerama-devel libXcursor-devel libXi-devel wayland-devel libxkbcommon-devel zenity
+    libXinerama-devel libXcursor-devel libXi-devel wayland-devel libxkbcommon-devel libsodium-devel zenity
 ```
 Arch:
 ```bash
-sudo pacman -S base-devel cmake ninja mesa libx11 libxrandr libxinerama libxcursor libxi wayland libxkbcommon zenity
+sudo pacman -S base-devel cmake ninja mesa libx11 libxrandr libxinerama libxcursor libxi wayland libxkbcommon libsodium zenity
 ```
 
 The third-party libraries are downloaded at fixed versions with CMake `FetchContent`

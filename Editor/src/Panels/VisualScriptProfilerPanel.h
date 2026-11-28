@@ -3,6 +3,7 @@
 #include "Zamin/Core/Base.h"
 #include <functional>
 #include <string>
+#include <vector>
 namespace Zamin {
     class Scene;
     // The merged VM profile of every running instance of a graph in a scene (graph: its Assets-relative path) and
@@ -31,9 +32,12 @@ namespace Zamin {
         Visual::Graph m_Loaded;
         size_t m_Instances = 0;
         int m_Sort = 2; // 0 node, 1 calls, 2 exclusive, 3 inclusive
-        // The node rows' order, kept while the mouse is over the table so a row doesn't move away under the cursor.
+        // The node rows' order: refreshed at most every ResortSeconds, never while the mouse is over the table, so a
+        // row doesn't move away under the cursor.
+        static constexpr size_t MaxNodeRows = 200;
+        static constexpr double ResortSeconds = 1.0;
         std::vector<uint32_t> m_RowOrder;
-        bool m_HoldOrder = false;
+        double m_SortedAt = 0.0;
         std::string NodeName(uint32_t id) const;
     };
 }

@@ -372,7 +372,9 @@ parameter is no node run.
 In the editor, while the game plays: **Window → Visual Script profiler** (or **Profiler** in the Visual Script window) shows the open
 graph's profile merged over all its running instances — the instances, runs and VM time; the nodes sortable by calls, self and total
 time with their share; the typed functions; and the **hot path**, the most taken execution path from the entry with the most time
-after it. A row selects its node in the graph. The **Heat** overlay (on by default) colours each node of the canvas from blue (cold)
+after it. A row selects its node in the graph. While the game plays the node rows are re-sorted at most once a second (at once
+when the sort or the listed nodes change) and not at all while the mouse is over the table, so a row stays where it is
+until it is clicked. The **Heat** overlay (on by default) colours each node of the canvas from blue (cold)
 through yellow to red (the hottest node's exclusive time) with its time and calls. The profiler runs only while the profiler panel
 records or the overlay is shown; the last profile stays after Play stops. The Player and the editor also have a `Visual Script`
 scope in the CPU profiler (every event and the delayed work of the graph hosts).

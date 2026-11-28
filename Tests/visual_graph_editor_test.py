@@ -540,10 +540,25 @@ def profile_flow(project,env,build,out,scene):
   items_=items()['Items'];assert 'profiler/hot/0' in items_ and f'profiler/node/{hottest}' in items_
   print(f'UI: large graph ({len(nodes)} nodes) playing: {v["canvas/drawnNodes"]:.0f} nodes drawn, canvas {v["canvas/ms"]:.1f} ms; hottest node #{hottest} heat 1.0; profiler: {v["profiler/nodes"]:.0f} nodes, hot path {v["profiler/hotPath"]:.0f}',flush=True)
   shot('heat-overlay-large-graph.png')
-  press(f'profiler/node/{hot}')
-  for i in range(20):
-   if items()['Values'].get('graph/selected')==hot:break
-   time.sleep(.3)
+  # The rows re-sort while the game plays (at most once a second; the loop's nodes cost nearly the same, so they trade
+  # places). The panel holds the order while the mouse is over the table: the pointer goes onto the table's header
+  # first, and the row's rectangle is read from a frame drawn with the order held - the rectangle then stays where the
+  # row is. A click that did not reach the editor (selection unchanged) is retried; one that selected another node fails.
+  before=items()['Values'].get('graph/selected');assert before!=hot,before
+  for attempt in range(3):
+   table=items()['Items']['profiler/nodesTable']['Rect'];x('mousemove',int(table[0]+60),int(table[1]+8))
+   for i in range(40):
+    data=items();rect=data['Items'].get(f'profiler/node/{hot}',{}).get('Rect')
+    if data['Values'].get('profiler/holdOrder')==1 and rect:break
+    time.sleep(.3)
+   else:raise RuntimeError(f'The profiler table did not hold its order under the mouse, or node {hot} has no visible row')
+   click(int((rect[0]+rect[2])/2),int((rect[1]+rect[3])/2))
+   for i in range(20):
+    selected=items()['Values'].get('graph/selected')
+    if selected!=before:break
+    time.sleep(.3)
+   if selected==hot:break
+   if selected!=before:raise RuntimeError(f'The profiler row of node {hot} selected node {selected}')
   else:raise RuntimeError('A profiler row did not select its node')
   shot('visual-script-profiler.png');print('UI: a profiler row selects its node in the graph',flush=True)
   assert "Visual graph '" not in (work/'editor-profile.log').read_text()

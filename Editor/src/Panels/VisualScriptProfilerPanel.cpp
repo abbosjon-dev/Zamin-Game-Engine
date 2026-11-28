@@ -123,12 +123,22 @@ namespace Zamin {
                 ImGui::EndCombo();
             }
             const auto& nodes = m_Profile.Nodes;
-            // While playing, the times change every frame; re-sorting then would move the row under the cursor
-            // before it is clicked, so the order is held while the mouse is over the table.
-            bool reorder = !m_HoldOrder || m_RowOrder.empty();
-            for (uint32_t id : m_RowOrder)
-                if (!nodes.contains(id)) reorder = true;
-            if (reorder)
+            // While playing, the times change every frame: nodes of nearly the same cost would swap places on every
+            // frame and a row could move away between aiming at it and clicking it. So the order is refreshed at
+            // most once a second (at once when the sort or the listed nodes change), and never while the mouse is
+            // over the table - checked before the order is decided, so the frame the mouse comes in does not move
+            // the rows under it either.
+            const size_t rows = std::min<size_t>(nodes.size(), MaxNodeRows);
+            const float tableHeight = std::min(12.0f, float(rows) + 1.5f) * ImGui::GetFrameHeight();
+            const ImVec2 tableMin = ImGui::GetCursorScreenPos();
+            const ImVec2 tableMax = { tableMin.x + ImGui::GetContentRegionAvail().x, tableMin.y + tableHeight };
+            // (The scrolling table is a child window of this one: plain IsWindowHovered is false over it.)
+            const bool hovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) && ImGui::IsMouseHoveringRect(tableMin, tableMax);
+            // A node that is gone (the profile was cleared) leaves its row at once; the others stay where they are.
+            std::erase_if(m_RowOrder, [&](uint32_t id) { return !nodes.contains(id); });
+            const double now = ImGui::GetTime();
+            const bool due = m_RowOrder.empty() || m_RowOrder.size() != rows || now - m_SortedAt >= ResortSeconds;
+            if (due && (!hovered || m_RowOrder.empty()))
             {
                 m_RowOrder.clear();
                 for (const auto& [id, n] : nodes) m_RowOrder.push_back(id);
@@ -139,13 +149,13 @@ namespace Zamin {
                     if (m_Sort == 3 && x.Inclusive != y.Inclusive) return x.Inclusive > y.Inclusive;
                     return a < b;
                 });
-                if (m_RowOrder.size() > 200) m_RowOrder.resize(200);
+                if (m_RowOrder.size() > MaxNodeRows) m_RowOrder.resize(MaxNodeRows);
+                m_SortedAt = now;
             }
             const std::vector<uint32_t>& ids = m_RowOrder;
-            const float tableHeight = std::min(12.0f, float(ids.size()) + 1.5f) * ImGui::GetFrameHeight();
-            const ImVec2 tableMin = ImGui::GetCursorScreenPos();
-            const ImVec2 tableMax = { tableMin.x + ImGui::GetContentRegionAvail().x, tableMin.y + tableHeight };
-            m_HoldOrder = ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(tableMin, tableMax);
+            // For the UI tests: the table, and whether its order is held (the mouse is over it).
+            GraphLayout::RecordRect("profiler/nodesTable", tableMin, tableMax);
+            GraphLayout::RecordValue("profiler/holdOrder", hovered ? 1.0 : 0.0);
             if (ImGui::BeginTable("##profileNodes", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit,
                                   { 0, tableHeight }))
             {

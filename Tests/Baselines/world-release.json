@@ -1,0 +1,108 @@
+{
+  "Build": "Release",
+  "Renderer": "llvmpipe (LLVM 20.1.2, 256 bits)",
+  "Size": [
+    640,
+    360
+  ],
+  "World": "WorldScale",
+  "Cells": 1040,
+  "Frames": 1665,
+  "Speed": 4,
+  "Sources": 1,
+  "Results": {
+    "world.FrameMs": {
+      "Ms": 31.262,
+      "PerFrame": true
+    },
+    "world.StreamCpuP50": {
+      "Ms": 1.4315,
+      "PerFrame": true
+    },
+    "world.StreamCpuP99": {
+      "Ms": 4.7179,
+      "PerFrame": true
+    },
+    "world.StreamCpuMax": {
+      "Ms": 5.9195,
+      "PerFrame": true
+    },
+    "world.PeakAccountedCPUMiB": {
+      "Value": 23.95,
+      "Unit": "MiB"
+    },
+    "world.PeakAccountedGPUMiB": {
+      "Value": 7.06,
+      "Unit": "MiB"
+    },
+    "world.PeakRequestedGPUMiB": {
+      "Value": 84.75,
+      "Unit": "MiB"
+    },
+    "world.PeakRSSMiB": {
+      "Value": 276.07,
+      "Unit": "MiB"
+    }
+  },
+  "Loads": 510,
+  "Unloads": 511,
+  "Cancellations": 16,
+  "PriorityEvictions": 510,
+  "PeakActive": 43,
+  "Failed": 0,
+  "Hitches": 0,
+  "HitchMs": 16.7,
+  "WorstHitchMs": 0.0,
+  "BudgetOvershootFrames": 0,
+  "BudgetCPUBytes": 25165824,
+  "BudgetGPUBytes": 16777216,
+  "PeakHeapBytes": 254848416,
+  "PhysicsChecks": 56,
+  "PhysicsMismatches": 0,
+  "Persisted": true,
+  "CheckFailures": 0,
+  "Note": "ZaminBench --world --project <gen_world_scale.py --size 32>/WorldScale --size 640x360 --check; Release, GCC 13.3, 4 vCPU Intel Xeon @ 2.10 GHz, Mesa llvmpipe; 2026-11-29. TwoSources: the same flight with --sources 2.",
+  "TwoSources": {
+    "Loads": 637,
+    "Unloads": 656,
+    "Cancellations": 10,
+    "PriorityEvictions": 656,
+    "PeakActive": 54,
+    "Hitches": 0,
+    "BudgetOvershootFrames": 0,
+    "Results": {
+      "world.FrameMs": {
+        "Ms": 25.568,
+        "PerFrame": true
+      },
+      "world.StreamCpuP50": {
+        "Ms": 1.8967,
+        "PerFrame": true
+      },
+      "world.StreamCpuP99": {
+        "Ms": 5.2661,
+        "PerFrame": true
+      },
+      "world.StreamCpuMax": {
+        "Ms": 5.8005,
+        "PerFrame": true
+      },
+      "world.PeakAccountedCPUMiB": {
+        "Value": 23.99,
+        "Unit": "MiB"
+      },
+      "world.PeakAccountedGPUMiB": {
+        "Value": 10.31,
+        "Unit": "MiB"
+      },
+      "world.PeakRequestedGPUMiB": {
+        "Value": 85.68,
+        "Unit": "MiB"
+      },
+      "world.PeakRSSMiB": {
+        "Value": 283.07,
+        "Unit": "MiB"
+      }
+    }
+  }
+}

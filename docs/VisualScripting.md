@@ -248,7 +248,7 @@ An error stops that graph instance and is printed to the console/debug panel.
 
 ## Saving, C++ and export
 
-`.zgraph` files are format version 8: version 2 added the `Enums` section and the `Enum` key of enum-typed pins, variables and locals;
+`.zgraph` files are format version 9: version 2 added the `Enums` section and the `Enum` key of enum-typed pins, variables and locals;
 version 3 added the `Structs` section (each struct's `Fields`: name, type, default and, for an enum field, `Enum`) and the `Struct` key
 of struct-typed pins, variables and locals; version 4 added the `Macros` section (each macro's `Inputs`/`Outputs`, `Exec` pins
 included), the `Macro` key of a macro's body nodes, the `ArrayEnum` type and struct fields of struct type; version 5 added the `Curve`
@@ -257,13 +257,14 @@ Parent.Call/Parent.Event nodes; version 6 added the `Natives` section (the signa
 `Native.Call`/`Native.Pure` nodes call: `Static`, `Pure`, `Inputs`, `Outputs`, `Tooltip`; only the ones in use are saved); version 7
 added networking (the `Rpcs` section - each RPC's `Kind`, `Reliable`, `AnyClient`, `Params` -, the `Replicated` key of a variable and
 the [networking nodes](#networking)); version 8 added networked scene changes and lag compensation (the `Net.ServerLoadScene`,
-`Event.NetworkSceneLoaded` and `Net.RewoundRaycast` nodes). A child's file holds only its own members. Version 1-7 files load
-unchanged, including legacy Function/Call nodes, typed functions, enums, structs, macros, curves, parents, native calls and
-networking; the window header says `(format 7: saving writes format 8)` until the graph is saved. An enum
+`Event.NetworkSceneLoaded` and `Net.RewoundRaycast` nodes); version 9 added [world streaming](#world-streaming) (the
+`Event.WorldCellLoaded`, `Event.WorldCellUnloaded`, `World.IsCellLoaded` and `World.SetStreamingSource` nodes). A child's file
+holds only its own members. Version 1-8 files load unchanged, including legacy Function/Call nodes, typed functions, enums, structs, macros, curves, parents, native calls and
+networking; the window header says `(format 8: saving writes format 9)` until the graph is saved. An enum
 type in a version 1 file, a struct type in a version 1 or 2 file, macros, enum arrays or nested struct fields in a version 1-3 file,
 curves, a parent, renames or Parent nodes in a version 1-4 file, native method calls in a version 1-5 file, RPCs, replicated
-variables or networking nodes in a version 1-6 file, the scene change / lag compensation nodes in a version 1-7 file, or a newer
-version is rejected.
+variables or networking nodes in a version 1-6 file, the scene change / lag compensation nodes in a version 1-7 file, the world
+streaming nodes in a version 1-8 file, or a newer version is rejected.
 
 A graph runs in the engine's existing `NativeScriptComponent` lifecycle through the built-in `Zamin.VisualGraph` host.
 That is why either C++ or a visual graph is attached to an entity's single script slot. On an entity with a C++ script the attach button says clearly that it replaces it.
@@ -372,6 +373,22 @@ replicated variables. NetArena's `ArenaRules.zgraph` spawns a player for every c
 from the lobby (`Event.NetworkSceneLoaded`), counts the joins in a
 replicated variable (its `Event.Rep` prints `BLUEPRINT_NET joins=N` on the clients), and has a server RPC `Horn` any client may
 call (H) that multicasts `Honk`. Tests: `ZaminTests --filter NetGraph`, `Tests/network_editor_test.py`.
+
+## World streaming
+
+Graph format 9 reaches a streamed world (the project's `.zworld`, [world partition v2](Terrain.md#world-partition-v2)):
+
+| Node | What it does |
+|---|---|
+| **Event.WorldCellLoaded** | A cell became active (its entities, bodies and scripts are in the anchor scene): `Cell` (its 16-digit hex id), `Coordinate` (its grid coordinate), `Scene` (its file) |
+| **Event.WorldCellUnloaded** | A cell left (the same outputs); its entities are gone |
+| **World.IsCellLoaded** (pure) | Whether the cell holding `Position` (in the selected or always-loaded layers) is active, and its `Cell` id ("" outside the grid) |
+| **World.SetStreamingSource** | Adds or changes the target's Streaming Source: `Enabled`, `RadiusScale` (0.1 .. 16), `Weight` (0.01 .. 100) |
+
+The events reach every graph of the running scenes (the scene manager's bus); they come from the world's update at the
+end of a frame, after the scripts ran. Without a streamed world no cell is loaded and the events never come.
+`Projects/WorldScale/Assets/Scripts/Flythrough.zgraph` flies its camera around the world and counts the cells that come
+and go with these nodes.
 
 ## Profiling large graphs
 

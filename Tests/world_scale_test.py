@@ -8,11 +8,11 @@ ZaminBench --world --check flies its camera out along two edges, turns back half
 diagonally to the start, at 4 m a frame, once with the camera alone and once with a second streaming source (a
 server's second player). --check gates (exit code 3 otherwise): a prop moved and one removed in the start cell are
 there as left after the cell was unloaded and loaded again; no frame ended over the CPU / GPU budget; the streaming
-update never took more than --hitch-ms of main-thread CPU time (ThreadClock - not wall time, which a preempted VM
-inflates); the 3D physics world held exactly one body per Rigidbody3D of the loaded cells; no cell failed; a cell was
-cancelled when the camera turned back. A real GL context: run under xvfb (Mesa llvmpipe).
+update never took more than --hitch-ms (30) of main-thread CPU time and its 99th percentile stayed within --p99-ms
+(16.7) (ThreadClock - not wall time, which a preempted VM inflates); the 3D physics world held exactly one body per
+Rigidbody3D of the loaded cells; no cell failed; cells were cancelled when the camera jumped away and back. A real GL context: run under xvfb (Mesa llvmpipe).
 
-    python3 Tests/world_scale_test.py --build build --out build/WorldScale [--hitch-ms 16.7]
+    python3 Tests/world_scale_test.py --build build --out build/WorldScale [--hitch-ms 30] [--p99-ms 16.7]
 """
 import argparse
 import json
@@ -27,7 +27,11 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--build", default=str(repo / "build"))
 ap.add_argument("--out", default=None)
 ap.add_argument("--size", type=int, default=32)
-ap.add_argument("--hitch-ms", default="16.7")
+# A Debug build's gates (the ctest's): no streaming update over 30 ms of main-thread CPU time - the hard gate of the
+# world asset streaming test too - and its 99th percentile within a 60 Hz frame. A Release build measured a 5.5-8 ms
+# maximum on the same flight (docs/Benchmarks.md).
+ap.add_argument("--hitch-ms", default="30")
+ap.add_argument("--p99-ms", default="16.7")
 args = ap.parse_args()
 build = Path(args.build).resolve()
 out = Path(args.out or build / "WorldScale").resolve()
@@ -41,7 +45,7 @@ failures = 0
 for sources in (1, 2):
     report = out / f"flythrough-{sources}.json"
     command = ["xvfb-run", "-a", "-s", "-screen 0 1600x900x24 -nolisten tcp", str(build / "bin/ZaminBench"), "--world", "--project",
-               str(out / "WorldScale"), "--size", "320x180", "--check", "--sources", str(sources), "--hitch-ms", args.hitch_ms, "--json", str(report)]
+               str(out / "WorldScale"), "--size", "320x180", "--check", "--sources", str(sources), "--hitch-ms", args.hitch_ms, "--p99-ms", args.p99_ms, "--json", str(report)]
     run = subprocess.run(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     (out / f"flythrough-{sources}.log").write_text(run.stdout)
     for line in run.stdout.splitlines():

@@ -231,7 +231,7 @@ Within one layer coordinates do not repeat; other layers can sit on top of each 
 
 `Deserialize` and `Load` keep the previous manifest on an error; `Serialize` does not replace the output text on an error either. `Save` checks first, then replaces the file atomically. Parsing can run on a separate worker thread into an independent object; writing to the same object in parallel needs outside synchronization. Limits: an 8 MiB file, 32 levels of JSON nesting, 4096 cells, 64 dependencies per cell, ±1 000 000 on the coordinate axes, 1 TiB per CPU/GPU estimate. A repeated JSON key is refused as well.
 
-`ResolveScene(assets, cell)` checks for traversal, absolute paths and escaping the root through a symlink on disk. For a missing scene a safe path can be returned: the later loader must report the IO error separately. This check does not block the disk from changing between it and a later file open. Loading a manifest creates no entities, colliders, scripts or GPU resources. For now the editor panel, the AssetRegistry/export link, a runtime activation/unload budget and residency management are queued; a `.zworld` does not stream existing scenes automatically.
+`ResolveScene(assets, cell)` checks for traversal, absolute paths and escaping the root through a symlink on disk. For a missing scene a safe path can be returned: the later loader must report the IO error separately. This check does not block the disk from changing between it and a later file open. Loading a manifest creates no entities, colliders, scripts or GPU resources. The runtime streaming, its budgets and the editor's World panel are below ([world partition v2](#world-partition-v2)).
 
 
 ## WorldCellLoader — CPU staging on a worker
@@ -506,3 +506,114 @@ and per-cell runtime entity transform/delete controls. Switching the disk slot i
 `Tests/world_checkpoint_test.py` checks, in isolated projects, the edit/delete/spawn, unload/return and disk restore
 oracles in both Players, then the editor wizard, the config link, Play of a generated world and actor restore, with real
 GL. `build-review/CheckpointPackage/` keeps this session's evidence.
+
+## World partition v2
+
+World partition v2 builds on the pieces above (the manifest, the worker loader, `WorldStreaming`, the asset budget, the
+checkpoints): what changed is *where* cells stream around, *in which order*, *what they cost*, what survives them and
+how a world is authored. A `.zworld` is now written as **version 2**: the manifest is the same, its `Streaming` policy
+may carry the keys below; a version 1 file loads unchanged with all of them off (and a checkpoint saved for it still
+belongs to it).
+
+**Streaming sources.** Cells stream around every enabled, active entity with a
+[`StreamingSourceComponent`](Components.md#streamingsourcecomponent) in the anchor scene, plus the points a host
+passes with `WorldStreaming::SetSources` (a dedicated server: one per connected player); with none, around the primary
+camera (as before), and `SetViewerOverride` (camera tours, tools) still replaces them all. A source's `RadiusScale`
+multiplies the load / unload radii, at most `MaxSources` (16) are used, the heaviest first. `GetSources()` returns
+the ones the last tick used.
+
+**Priority.** Every cell gets `CellInfo::Priority`: the distance to the nearest source (its radius scale applied)
+divided by its `Weight`, multiplied by up to `1 + ViewDirectionWeight` (0 .. 8) for a cell behind the source's forward
+axis (−Z in 3D, +X in an XY world; `UseViewDirection`). Lower goes first everywhere: the admission, the worker reads
+(`WorldCellLoader::SetPriority`), the builds and imports - a dependency takes the best priority of what needs it, so
+the order stays valid - and, under a budget, the evictions (the lowest priority leaves). An admitted cell holds its place
+against a candidate up to 10 % better, so a source turning at the edge of a budget does not swap cells back and forth.
+
+**Cancellation.** A cell that stops being wanted before it is active - the source turned back - has its read, build,
+staging and uploads stopped (`Stats::Cancellations`, `CellInfo::Cancellations`); hysteresis between `LoadRadius` and
+`UnloadRadius` keeps a cell that is merely brushed.
+
+**Budgets and eviction.** With `MeasuredBudgets: true` the `DeclaredCPUBytes` / `DeclaredGPUBytes` budgets count a cell at
+the larger of its declared estimate and what it was **measured** at: the heap its entities freed when it last unloaded
+(`MemoryStats::GetHeapInUse`, glibc `mallinfo2` - unlike RSS it falls at once) and the tracked mesh / texture bytes it
+freed then (or the GPU growth while it built, one build at a time). A cell not measured yet counts at the median of the
+measured ones. A cell is **charged** at admission and keeps that charge while admitted, so a later measurement never
+pushes the admitted set over a budget (`Stats::BudgetOvershootFrames` stays 0); the next selection uses it. When the
+cells in reach do not all fit, the lowest-priority ones are left out and, if loaded, unloaded
+(`Stats::PriorityEvictions`). `AccountedCPU` / `AccountedGPU` and their peaks are the budgets' view; `HeapBytes` /
+`PeakHeapBytes`, `Residency.Process.Resident` (RSS) and `Residency.RequestedGPUBytes` are the process's. The earlier
+`ObservedRSSLimitBytes` / `RequestedGPULimitBytes` / `EvictOnPressure` limits work as before, now evicting by priority.
+
+**Always-loaded layers.** Cells of `AlwaysLoadedLayers` (they need not be in `Layers`) are wanted wherever the sources
+are, ranked first (`Priority` −1) and never evicted: a level's persistent part (roads, waystones, quest givers).
+
+**Cell state persistence.** `PersistCellState: true` turns on the capture at unload: a cell's changes - a prop moved,
+an entity removed with `RemoveCellEntity`, one adopted with `AdoptEntity` - are kept in RAM as it leaves and it comes back
+from that snapshot ([checkpoint state](#checkpoint-state)); `SaveCheckpoint` / a queued `Save` writes them to disk. An
+entity that moves into another cell's area stays owned by its cell (ownership is not spatial).
+
+**Physics and navigation follow the cells.** A cell's colliders are created when it is imported and destroyed with its
+entities (`PhysicsWorld3D::GetBodyCount` equals the loaded cells' Rigidbody3D count after every step of the large world
+test); the navigation mosaic is rebuilt from the active cells' grids as before.
+
+**No hitch over the budget.** The main-thread work is sliced by `MainThreadMilliseconds`: unloads after the first wait
+for a frame with time left, builds and imports wait when unloads spent the frame's budget, and an import (one piece: the
+cell's entities, bodies, scripts) starts only in a frame with budget left - after 8 frames of waiting in any frame. A
+leaving cell is destroyed in one `Scene::DestroyEntities` pass (not one reordering of the scene per entity) and its
+capture builds the JSON tree directly (`WorldCheckpoint::Put(json)`, no text round trip). The update's own main-thread
+CPU time is `Stats::LastCpuMilliseconds` (ThreadClock - preemption and stolen time are not counted, as in the asset
+streaming gates).
+
+**Events.** `WorldCellLoaded` / `WorldCellUnloaded` on the bus (`Subscribe` in C++, payload `WorldStreaming::CellEvent`),
+the graph events **Event.WorldCellLoaded / Unloaded** and **World.IsCellLoaded** ([Visual Scripting](VisualScripting.md#world-streaming)),
+`WorldStreaming::IsCellLoaded(id)` and `CellAt(position)` for code.
+
+### Editing a partitioned world
+
+**Window → World (cells)** (`Editor/src/Panels/WorldPartitionPanel.cpp`, the engine side `Scene/WorldPartition.h`) opens
+the project's `StreamingWorld`. The edit scene is the world's **anchor** (always loaded: cameras, lights, the player);
+a cell's root entities and their subtrees live in the cell's own `.zscene`, root transforms local to the cell.
+
+- **Create world from scene** (cell size, XY 2D / XZ 3D): a new `.zworld` (partition v2 policy on) and every root
+  entity split into the cell its position falls in - cameras, directional lights, streaming sources, UI canvases,
+  audio listeners, sub-scenes and tiled terrains stay in the anchor - each cell written to `Scenes/Cells/Cell_x_z.zscene`,
+  the world linked to the project.
+- **Load all / Unload all / Load around camera** (the policy's `LoadRadius` around the editor camera) / a click on a
+  cell's row: the cell's file is imported into the edit scene (world space) or written back (only when it changed) and
+  removed. Loading and unloading start a new Undo baseline.
+- **Assign selection / Assign all**: anchor roots move into the cells they stand in (cells are created as needed).
+- **Save cells** and **Ctrl+S**: every changed loaded cell is written, each file atomically (a temporary file renamed
+  over it); a member that moved into another cell's area migrates there (that cell is loaded first, a missing one is
+  added to the manifest); the anchor file is written without the cells. **Play** starts from a copy without them - the
+  runtime streams them from their files (unsaved cell changes are not in Play: the viewport says so).
+- The **cell overlay** draws every cell's outline in the viewport: loaded (green), changed (orange), on disk (grey); in
+  Play by runtime stage. In Play the panel lists the sources, active / wanted / loading cells, loads / unloads /
+  cancellations / evictions, the CPU and GPU budgets with their peaks, the heap, RSS-side numbers and the update's CPU
+  time, a minimap (cells by stage, sources in white) and every busy cell's stage, priority, CPU / GPU cost and history.
+
+![The World panel in Play: WorldScale streamed around its flying camera, the budgets and the minimap](images/world-partition-play.jpg)
+
+*Projects/WorldScale in Play: the camera (a Streaming Source with the flythrough graph) circles the map; the always-loaded
+waystone cell is first (priority −1).*
+
+### The large world: WorldScale, the flythrough and its gates
+
+[`Projects/WorldScale`](../Projects/WorldScale/README.md) is written by `Tools/samples/gen_world_scale.py`: 64 m cells
+of a 17 × 17 terrain tile with a static mesh collider (heights from one continuous field, so shared edges are equal),
+a packed foliage patch (96 cones / cubes with HLOD) and 32 props (a third with static box colliders), plus an
+always-loaded `landmarks` layer (a waystone every 8 cells). The committed copy is the 8 × 8 seed (65 cells, ~2 200
+entities, 1.4 MB); `--size 32` writes 1 040 cells and ~35 000 entities (~21 MB) where it is needed. The anchor's camera is
+a Streaming Source running `Scripts/Flythrough.zgraph` (format 9).
+
+`ZaminBench --world` flies that camera out along two edges (turning back half way along the first), and diagonally
+back, measuring the streaming update's CPU time, loads / unloads / cancellations / evictions, the budgets, RSS, heap
+and requested GPU bytes, physics consistency and persistence ([Benchmarks.md](Benchmarks.md#world-streaming-zaminbench---world)).
+ctests: `BenchWorldSmoke` (the 8 × 8 seed) and `WorldScaleFlythrough` (the 32 × 32 world, with one and two sources),
+both with `--check`.
+
+V2 limits: the measured CPU cost is what the cell's entities free on the main thread - shared caches, pool capacity
+and worker allocations are outside it, and a cell is only measured after its first unload; requested GPU bytes are
+tracked allocations, not physical VRAM; persistence is in RAM until a checkpoint is saved, and an entity that walks
+into another cell stays its first cell's; edit mode loads the cells' files synchronously (the whole 32 × 32 world takes
+seconds), and loading / unloading resets the Undo history; there is no HLOD for unloaded cells (the always-loaded layer
+is the stand-in) and no floating origin beyond ±1 000 000 units.

@@ -388,9 +388,11 @@ if(ZAMIN_FOLIAGE_XVFB_RUN)
         ${ZAMIN_FOLIAGE_XVFB_RUN} -a -s "-screen 0 1600x900x24 -nolisten tcp" $<TARGET_FILE:ZaminBench> --terrain-tiles --tiles 6 --resolution 65 --frames 20 --size 640x360)
     set_tests_properties(BenchTerrainTilesSmoke PROPERTIES LABELS "gui;bench" TIMEOUT 600)
     # World partition v2 (ZaminBench --world, Tests/WorldBench.cpp) on the committed 8 x 8 WorldScale seed: the camera's
-    # flythrough with every --check gate (persistence, budgets, the CPU-time hitch gate, physics, a cancellation).
+    # flythrough with every --check gate (persistence, budgets, physics, a cancellation; the streaming update's
+    # main-thread CPU time: none over 30 ms - a Debug build's hard gate, as in world_asset_streaming_test.py - and its
+    # 99th percentile within 16.7 ms).
     add_test(NAME BenchWorldSmoke COMMAND ${CMAKE_COMMAND} -E env LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
-        ${ZAMIN_FOLIAGE_XVFB_RUN} -a -s "-screen 0 1600x900x24 -nolisten tcp" $<TARGET_FILE:ZaminBench> --world --size 320x180 --check)
+        ${ZAMIN_FOLIAGE_XVFB_RUN} -a -s "-screen 0 1600x900x24 -nolisten tcp" $<TARGET_FILE:ZaminBench> --world --size 320x180 --check --hitch-ms 30)
     set_tests_properties(BenchWorldSmoke PROPERTIES LABELS "gui;bench;world" TIMEOUT 600)
 endif()
 

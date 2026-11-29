@@ -374,6 +374,15 @@ ZAMIN_EDITOR_SELECT=Player ZAMIN_EDITOR_INSPECTOR_BOTTOM=1 ZAMIN_MAX_FRAMES=60 Z
 The variables for the player: [Runtime.md](Runtime.md#14-environment-variables-for-automation); the tests:
 [Testing.md](Testing.md).
 
+### The World panel: cells in the edit scene
+
+**Window → World (cells)** edits a partitioned world ([world partition v2](Terrain.md#editing-a-partitioned-world)): it
+splits the open scene into cell files by position (**Create world from scene**), loads cells into the edit scene (all,
+around the camera, one by its row) and writes the changed ones back (each file atomically; Ctrl+S too, the anchor scene
+without them), assigns the selection or every anchor root to cells, and draws the cell grid in the viewport (loaded
+green, changed orange, on disk grey; in Play by stage). In Play it shows the runtime streaming: sources, cells by stage
+and priority, loads / unloads / cancellations / evictions, the CPU / GPU budgets, the heap and a minimap.
+
 ### World navigation route and portal authoring
 
 **Sparse navigation / route** in the World Streaming panel shows the number of loaded atlas cells/memory/links and

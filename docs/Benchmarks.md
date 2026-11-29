@@ -138,6 +138,57 @@ How to read it:
   frames. No case went over its budget or showed a crack between tiles (0 shared-sample difference at the end).
 - The far edge beyond the load radius is empty (no impostor or horizon mesh beyond the streamed tiles in this version).
 
+## World streaming (`ZaminBench --world`)
+
+`Tests/WorldBench.cpp` ([world partition v2](Terrain.md#world-partition-v2)): a flythrough of a streamed world started
+as the Player starts it - the project's anchor scene in a `SceneManager`, its `StreamingWorld` streamed around the
+anchor's camera (a Streaming Source). Default project: the committed 8 x 8 `Projects/WorldScale` seed (smoke:
+`ctest -R BenchWorldSmoke`); the large one comes from `python3 Tools/samples/gen_world_scale.py --size 32 --out DIR`
+(1024 cells of 64 m - a terrain tile with a mesh collider, 96 foliage instances, 32 props - plus 16 always-loaded
+waystones; ~35 000 entities; `ctest -R WorldScaleFlythrough` runs it with one and two sources). The camera flies 50 m up
+east along the south edge (turning back for 2.5 cells half way: the cells ahead are cancelled), north along the east
+edge and diagonally back to the start at `--speed` (4) m a frame; `--sources 2` adds a second source (`SetSources`, as
+a server passes a second player) flying the mirrored path. Before the flight a prop of the start cell is moved 7 m up
+and another removed; after it the start cell, unloaded in between, must have both changes. Before that, a jump to the
+far corner for three frames and back cancels the cells it admitted.
+
+Per frame: the world update's **main-thread CPU time** (ThreadClock: a preempted or stolen CPU does not count - the
+gate of a shared VM) p50 / p99 / max and the frames over `--hitch-ms` (16.7; the Debug ctests use 30 and gate the
+p99 at `--p99-ms` 16.7), the frame's wall time (llvmpipe: a software
+rasteriser's), the budgets' accounting against the policy (24 MiB CPU, 16 MiB GPU, measured per cell), the requested
+GPU bytes, RSS and heap peaks, and every 30 frames that the 3D physics world holds exactly one body per Rigidbody3D of
+the loaded cells. `--check` fails the run (exit code 3) on a lost change, a frame over a budget, a hitch, a physics
+mismatch, a failed cell or no cancellation; `--json` writes the results (`Tests/Baselines/world-release.json`),
+`--shots DIR` two frames.
+
+### Baseline (2026-11-29)
+
+Environment: 4 vCPU Intel Xeon @ 2.10 GHz, Mesa llvmpipe (LLVM 20.1.2, 256 bit), xvfb 1600x900x24, a 640x360 window,
+GCC 13.3, a **Release** build; the 32 x 32 WorldScale, 1665 frames (`Tests/Baselines/world-release.json`).
+
+| Sources | Streaming CPU ms p50 / p99 / max | Hitches > 16.7 ms | Loads / unloads | Cancelled (jump + flight) | Evicted by priority | Peak active | CPU budget peak | GPU budget peak | Requested GPU / RSS / heap peak | Frame ms (p50, llvmpipe) |
+|---|---|---:|---|---:|---:|---:|---|---|---|---:|
+| 1 | 1.43 / 4.72 / 5.92 | 0 | 510 / 511 | 16 | 510 | 43 | 23.95 / 24 MiB | 7.06 / 16 MiB | 84.8 / 276 / 243 MiB | 31.3 |
+| 2 | 1.90 / 5.27 / 5.80 | 0 | 637 / 656 | 10 | 656 | 54 | 23.99 / 24 MiB | 10.31 / 16 MiB | 85.7 / 283 / 251 MiB | 25.6 |
+
+The Debug build (the ctests) on the same machine: p50 / p99 about 5 / 10 ms with one source and 6-7 / 10.5 ms with two;
+the maximum is usually 11-15 ms; one of five one-source runs had a single 25.7 ms update - inside the ctests' 30 ms hard
+gate, not inside a 60 Hz frame. How to read it:
+
+- **The CPU budget binds**: the cells within 160 m of the camera would be ~55; at their measured cost (~0.5 MiB of heap
+  each: the terrain tile's heights and collider, the foliage batch, the props) 24 MiB holds ~43-46, so the lowest-priority
+  ones (behind the camera, farthest) are left out - nearly every unload is such a budget eviction. No frame ended over a
+  budget (cells are charged at admission).
+- **The main thread stays inside a frame**: the heaviest frames are a cell's import (its 34 entities, the mesh
+  collider, the static bodies) or a cell's unload with its state capture (~1-2 ms each in Release); `MainThreadMilliseconds`
+  (3 ms) keeps them in different frames. Before v2's one-pass destroy and tree capture a Debug frame with an unload and
+  a capture took up to 30 ms.
+- **Requested GPU bytes are mostly the renderer's**: ~80 MiB are the frame's render targets and shadow maps; the cells'
+  own meshes are small (the GPU budget counts each cell at its declared 256 KiB).
+- **Cancellation**: before the flight the camera jumps to the far corner for three frames and straight back - the
+  cells admitted there are cancelled before they become active (the `--check` gate counts these); on the flight itself
+  the 2.5-cell turn-back at 4 m a frame mostly reaches cells that were already loaded.
+
 ## Large Visual Script graphs (`ZaminBench --graphs`)
 
 `Tests/GraphBench.cpp`, headless (no GL); `Tests/bench.sh --only graphs` saves and compares it
@@ -771,6 +822,7 @@ working (and `--serialize` its own check); the numbers are not compared there.
 | `ZaminBench --nav` | navigation (bake, path finding, Nav Agents) |
 | `ZaminBench --fonts` | the font atlas: rasterizing and the disk cache, glyph lookup, text layout with kerning |
 | `ZaminBench --foliage` | ~1M packed foliage instances: CPU against GPU compute culling, with and without HLOD (above, `Tests/foliage_bench.sh`) |
+| `ZaminBench --world` | a large streamed world flown through out and back: streaming CPU p50 / p99 / max, hitches, loads / unloads / cancellations / evictions, budgets, RSS, persistence (above) |
 | `ZaminBench --terrain-tiles` | a 16 x 16 tiled terrain streamed around a circling camera: background vs main-thread reads, a tight budget (above, `Tests/terrain_tiles_bench.sh`) |
 | `ZaminBench --combat` | gameplay projectiles (2D rays / 3D sphere casts) and effect books, `TickCombat` ms / frame and allocations (above) |
 | `ZaminBench --physics` / `--animation` / `--slice-stress` | the vertical slice stress gates: Box2D/Jolt + motors/Character Controllers, crowds of human and sprite animators, game code with the slice levels packed full (above) |

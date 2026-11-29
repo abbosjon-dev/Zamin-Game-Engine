@@ -2301,6 +2301,28 @@ _In the inspector: **Network Transform**; add with: **+ Component → Other → 
 | `InterpolationDelay` | `float` | `0.1f` |
 <!-- /gen:NetworkTransformComponent -->
 
+### StreamingSourceComponent
+
+A point a streamed world (`WorldStreaming`, the project's `.zworld`) loads its cells around: the player, a vehicle, a
+dedicated server's players (a server can also pass sources with `WorldStreaming::SetSources`). Every enabled, active
+entity with this component in the world's anchor scene is a source; with none, the primary camera is. A cell is wanted
+within the policy's `LoadRadius` × `RadiusScale` of any source and kept until `UnloadRadius` × `RadiusScale`; the
+nearest cells load first, those ahead of the source's forward axis (−Z in 3D, +X in an XY world) before those behind it
+when `UseViewDirection` is on, and a source with a larger `Weight` before one with a smaller. The graph node
+`World.SetStreamingSource` adds / changes it. See [world partition v2](Terrain.md#world-partition-v2). **Streaming
+Source** in the inspector.
+
+<!-- gen:StreamingSourceComponent -->
+_In the inspector: **Streaming Source**; add with: **+ Component → Other → Streaming Source (world cells load around it)**; in the scene file: `"StreamingSource"`._
+
+| Field | Type | Default |
+|---|---|---|
+| `Enabled` | `bool` | `true` |
+| `RadiusScale` | `float` | `1.0f` |
+| `Weight` | `float` | `1.0f` |
+| `UseViewDirection` | `bool` | `true` |
+<!-- /gen:StreamingSourceComponent -->
+
 ### EditorMetadataComponent
 
 For the editor only: the eye of the hierarchy (`Hidden` — not drawn in the editor) and the lock (`Locked` — cannot be

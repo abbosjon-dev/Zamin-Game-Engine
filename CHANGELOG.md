@@ -39,6 +39,17 @@ milestone starts, add a section for it ([CONTRIBUTING.md](CONTRIBUTING.md#9-the-
   0.0005 rad; the change from the baseline in steps): half the bytes per entity update. `.zgraph` format 8 (format 1-7
   files load unchanged); the dedicated server runs a `SceneManager` (headless); NetArena has a lobby, rounds and
   lag-compensated hitscan shots; the Network panel shows scene generations, readiness, snapshot sizes and rewinds.
+- **World partition v2** (2026-11-29, [docs/Terrain.md](docs/Terrain.md#world-partition-v2)): streaming sources (the
+  `StreamingSourceComponent`, `WorldStreaming::SetSources` for a server's players), a priority by distance, source
+  weight and view direction that orders admission, worker reads, builds and evictions, cancellation counted per cell,
+  measured CPU / GPU budgets (heap and mesh bytes freed at a cell's unload, the median before its own) charged at
+  admission with eviction by priority, always-loaded layers, cell-state persistence on unload, one-pass cell destroy
+  and a tree capture that keep the main thread inside its budget; `.zworld` version 2 and `.zgraph` format 9
+  (`Event.WorldCellLoaded/Unloaded`, `World.IsCellLoaded`, `World.SetStreamingSource`; older files load unchanged); the
+  editor's World panel (a scene split into cell files, cells loaded / unloaded / saved atomically in the edit scene,
+  the cell overlay, the runtime view in Play); the WorldScale sample and its generator, `ZaminBench --world`, the
+  `BenchWorldSmoke` / `WorldScaleFlythrough` ctests (a 32 x 32 world, persistence, budgets, CPU-time hitch gate) and
+  `Tests/world_editor_test.py`.
 - **Key chords** read the modifiers held when their key went down (`Zamin/ImGui/KeyChordPress.h`): a Ctrl released in the
   same frame right after the S (xdotool, a quick chord) no longer loses Ctrl+S in the code editor or the other panels.
 

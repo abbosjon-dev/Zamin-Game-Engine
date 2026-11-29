@@ -162,6 +162,24 @@ Tests: `ctest -R SampleNetArena` (alone, the bot collects coins), `ctest -R Netw
 processes: lobby -> arena and the rounds on every side, compensated hits, one client killed and resumed into the changed scene),
 `Tests/network_editor_test.py` (the editor's Play with 3 players: the lobby loads the arena on every side, the panel loads it again).
 
+## WorldScale (world partition v2)
+
+`Projects/WorldScale` ([Terrain.md](Terrain.md#world-partition-v2), generator `Tools/samples/gen_world_scale.py`, no C++):
+a streamed 3D world of 64 m cells, each its own scene - a terrain tile with a mesh collider, a packed foliage patch and
+32 props - with an always-loaded `landmarks` layer (a blue waystone every 8 cells). The anchor scene is a camera and the
+sun; the camera is a **Streaming Source** and runs `Scripts/Flythrough.zgraph` (graph format 9): it circles the map at
+40 m/s and counts the cells that load and unload (`Event.WorldCellLoaded` / `Unloaded`). The committed copy is the 8 x 8
+seed (65 cells, ~2 200 entities, 1.4 MB); the large world is generated where it is needed:
+
+```bash
+./build/bin/ZaminPlayer Projects/WorldScale                                   # the seed, streamed around the flying camera
+python3 Tools/samples/gen_world_scale.py --size 32 --out /tmp/w             # 1 040 cells, ~35 000 entities, ~21 MB
+./build/bin/ZaminBench --world --project /tmp/w/WorldScale --check          # the flythrough benchmark and its gates
+```
+
+In the editor, **Window → World (cells)** loads cells around the camera, saves edited cells and shows the runtime
+streaming in Play. Tests: `ctest -R 'BenchWorldSmoke|WorldScaleFlythrough'`, `Tests/world_editor_test.py`.
+
 ## The older samples
 
 | Platformer2D | Showcase3D | Adventure3D |

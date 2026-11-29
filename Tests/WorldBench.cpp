@@ -3,14 +3,15 @@
 // a software rasteriser's).
 //
 //   ZaminBench --world [--project <folder or .zproject>] [--speed M] [--size WxH] [--sources N] [--hitch-ms MS]
-//                      [--check] [--json <file>] [--shots <folder>]
+//                      [--p99-ms MS] [--check] [--json <file>] [--shots <folder>]
 //
 // The project (Projects/WorldScale by default; Tools/samples/gen_world_scale.py --size 32 makes the large one) is
 // started as the Player does - its anchor scene in a SceneManager, its StreamingWorld streamed - and the anchor's
 // camera (a Streaming Source) flies a fixed path: east along the south edge (turning back for a moment half way: the
 // cells ahead are cancelled), north along the east edge and diagonally back to the start, at --speed metres a frame
 // (4). --sources 2 adds a second source (SetSources, as a server passes its players) flying the mirrored path.
-// Before the flight a prop of the start cell is moved and another removed; when the camera is back, the start cell
+// Before the flight the camera jumps to the far corner for three frames and back (the cells it admitted are cancelled),
+// then a prop of the start cell is moved and another removed; when the camera is back, the start cell
 // (unloaded in between) must have both changes (cell-state persistence).
 //
 // Measured per frame: the world streaming update's main-thread CPU time (ThreadClock: preemption and stolen time
@@ -18,8 +19,8 @@
 // time, loads / unloads / cancellations / evictions by priority, the budgets' accounting (max of declared and measured
 // per admitted cell) against the policy's CPU / GPU budgets, the requested GPU bytes, RSS and heap peaks, and every 30
 // frames that the 3D physics world has exactly one body per Rigidbody3D of the loaded cells. --check (exit code 3):
-// the path finished, persistence held, no frame over a budget, no hitch, physics consistent, no failed cell, and at
-// least one cancellation.
+// the path finished, persistence held, no frame over a budget, no hitch, the 99th percentile within --p99-ms (16.7),
+// physics consistent, no failed cell, and at least one cancellation.
 #include <Zamin/Zamin.h>
 #include <Zamin/Scene/WorldStreaming.h>
 #include <Zamin/Asset/AssetResidency.h>
@@ -85,7 +86,7 @@ namespace {
 int RunWorldBench(int argc, char** argv)
 {
     std::filesystem::path projectPath = std::filesystem::path(ZAMIN_SOURCE_DIR) / "Projects/WorldScale";
-    double speed = 4, hitchMs = 16.7;
+    double speed = 4, hitchMs = 16.7, p99Ms = 16.7;
     uint32_t width = 640, height = 360;
     int sourceCount = 1;
     bool check = false;
@@ -97,6 +98,7 @@ int RunWorldBench(int argc, char** argv)
         else if (!std::strcmp(argv[i], "--project")) projectPath = next();
         else if (!std::strcmp(argv[i], "--speed")) speed = std::clamp(std::atof(next()), 0.25, 64.0);
         else if (!std::strcmp(argv[i], "--hitch-ms")) hitchMs = std::max(0.1, std::atof(next()));
+        else if (!std::strcmp(argv[i], "--p99-ms")) p99Ms = std::max(0.1, std::atof(next()));
         else if (!std::strcmp(argv[i], "--sources")) sourceCount = std::clamp(std::atoi(next()), 1, 2);
         else if (!std::strcmp(argv[i], "--check")) check = true;
         else if (!std::strcmp(argv[i], "--json")) json = next();
@@ -107,7 +109,7 @@ int RunWorldBench(int argc, char** argv)
         }
         else
         {
-            std::printf("ZaminBench --world [--project <folder or .zproject>] [--speed M] [--size WxH] [--sources N] [--hitch-ms MS] [--check] [--json <file>] [--shots <folder>]\n");
+            std::printf("ZaminBench --world [--project <folder or .zproject>] [--speed M] [--size WxH] [--sources N] [--hitch-ms MS] [--p99-ms MS] [--check] [--json <file>] [--shots <folder>]\n");
             return 1;
         }
     }
@@ -248,6 +250,17 @@ int RunWorldBench(int argc, char** argv)
     place(0);
     int warm = 0;
     for (; warm < 3000 && !(warm > 5 && settled()); ++warm) frame();
+    // The cancellation probe: a jump to the far end for three frames (its cells are admitted and start reading) and
+    // straight back - they are cancelled before they become active. Then the start is loaded again.
+    const auto beforeJump = world.GetStats();
+    {
+        auto& t = camera.GetTransform();
+        const glm::vec3 home = t.Translation;
+        t.Translation = glm::vec3(p2.x, 50, p2.y);
+        for (int i = 0; i < 3; ++i) frame();
+        t.Translation = home;
+        for (int i = 0; i < 3000 && !(i > 5 && settled()); ++i) frame();
+    }
     // The persistence probe: a prop of the start cell moved, another removed.
     const UUID startCell = world.CellAt({ p0.x, 0, p0.y });
     UUID moved{ 0 }, removed{ 0 };
@@ -283,6 +296,9 @@ int RunWorldBench(int argc, char** argv)
         stream.push_back(s.LastCpuMilliseconds);
         if (s.LastCpuMilliseconds > hitchMs)
         {
+            std::printf("Hitch at frame %d: %.2f ms CPU (%.2f wall, %llu waits, %llu preemptions) | %zu active, %zu building, activations %llu, unloads %llu, cancellations %llu\n",
+                        f, s.LastCpuMilliseconds, s.LastMilliseconds, (unsigned long long)s.LastWaits, (unsigned long long)s.LastPreemptions, s.Active, s.Building,
+                        (unsigned long long)s.Activations, (unsigned long long)s.Unloads, (unsigned long long)s.Cancellations);
             ++hitches;
             worstHitch = std::max(worstHitch, s.LastCpuMilliseconds);
         }
@@ -319,7 +335,7 @@ int RunWorldBench(int argc, char** argv)
         persisted = e && std::abs(e.GetTransform().Translation.y - movedY) < 1e-3f && !anchor.GetEntityByUUID(removed);
     }
     const uint64_t loads = stats.Activations - startStats.Activations, unloads = stats.Unloads - startStats.Unloads;
-    const uint64_t cancellations = stats.Cancellations - startStats.Cancellations, evictions = stats.PriorityEvictions;
+    const uint64_t cancellations = stats.Cancellations - beforeJump.Cancellations, evictions = stats.PriorityEvictions;
     const bool overBudget = stats.BudgetOvershootFrames > 0 || stats.PeakAccountedCPU > policy.DeclaredCPUBytes || stats.PeakAccountedGPU > policy.DeclaredGPUBytes;
     const double p50 = Percentile(stream, .5), p99 = Percentile(stream, .99), max = stream.empty() ? 0 : *std::max_element(stream.begin(), stream.end());
     std::printf("Flight: %d frames (+%d warm-up, +%d settle) | frame %.2f ms (p95 %.2f) wall\n", frames, warm, settle, Percentile(wall, .5), Percentile(wall, .95));
@@ -344,6 +360,7 @@ int RunWorldBench(int argc, char** argv)
         gate(persisted, "a moved / removed entity of the start cell did not survive its unload");
         gate(!overBudget, "a budget was exceeded");
         gate(hitches == 0, "the streaming update went over the hitch threshold (CPU time)");
+        gate(p99 <= p99Ms, "the streaming update's 99th percentile (CPU time) is over --p99-ms");
         gate(physicsMismatch == 0, "the physics bodies did not match the loaded cells");
         gate(stats.Failed == 0, "a cell failed");
         gate(cancellations > 0, "no cell was cancelled when the camera turned back");

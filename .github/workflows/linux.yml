@@ -249,6 +249,27 @@ jobs:
       - name: Script hot reload test
         run: Tests/hot_reload_test.sh
 
+      # World partition v2 (docs/Terrain.md#world-partition-v2): the flythrough benchmark's gates on the 8 x 8 WorldScale
+      # seed and on a 32 x 32 world generated at test time (one and two sources: persistence, budgets, CPU-time hitches,
+      # physics), and the editor's World panel (a scene split into cells, load / unload / save, Play).
+      - name: World partition tests
+        env:
+          ZAMIN_BUILD_DIR: build
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: |
+          ctest --test-dir build -R 'BenchWorldSmoke|WorldScaleFlythrough' --output-on-failure
+          xvfb-run -a -s '-screen 0 1600x1000x24 -nolisten tcp' python3 Tests/world_editor_test.py
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: world-partition-${{ matrix.compiler.cc }}
+          path: |
+            build/WorldScale/*.json
+            build/WorldScale/*.log
+            build/WorldEditorTest/
+          if-no-files-found: warn
+
       # Networking (docs/Networking.md): a dedicated server and two headless bot clients of NetArena as separate
       # processes through the link conditioner, one killed and resumed (state agreement, RPC effects, RTT and
       # bandwidth); the replication benchmark at a small size; the editor's Play with clients and the Network panel.

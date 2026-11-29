@@ -81,7 +81,20 @@ namespace Zamin::Net {
         /// round trip of 150-180 ms plus the 100 ms interpolation delay and a tick is compensated in full.
         double RewindHistorySeconds = 1.0;
         double MaxRewindSeconds = 0.3;
+        /// Snapshot quantization (server; the clients get it with the welcome): positions and scales in steps of
+        /// PositionPrecision / ScalePrecision, rotations (Euler radians) in steps of RotationPrecision - every side
+        /// then has exactly the same values (the error is at most half a step); a changed value goes as the change
+        /// from the client's baseline in steps (a zig-zag varint: one byte for up to 63 steps). 0: as 32-bit floats.
+        /// A predicted entity's position is kept on the grid on every side (prediction stays exact).
+        float PositionPrecision = 0.001f;
+        float RotationPrecision = 0.0005f;
+        float ScalePrecision = 0.001f;
     };
+
+    /// Quantization of one value (SessionSettings::PositionPrecision ...): its step count, and back. A step of 0: the
+    /// value's float bits are not touched (Quantize is then unused).
+    int64_t Quantize(float value, float step);
+    float Dequantize(int64_t steps, float step);
 
     /// A raycast against the networked hitboxes as a client saw them (Session::RewoundRaycast).
     struct RewoundHit

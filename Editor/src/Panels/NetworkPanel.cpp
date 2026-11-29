@@ -190,6 +190,18 @@ namespace Zamin {
             ImGui::Text("%s", TrFormat("Tick: {:.3f} ms (o'rtacha {:.3f}, eng ko'p {:.3f})", stats.TickMs, stats.AverageTickMs, stats.MaxTickMs).c_str());
             ImGui::Text("%s", TrFormat("Snapshotlar: {} ({:.1f} KB), RPC: {} yuborildi, {} keldi, {} rad etildi", stats.SnapshotsSent, KB(double(stats.SnapshotBytes)),
                                        stats.RpcsSent, stats.RpcsReceived, stats.RpcsRejected).c_str());
+            // Bandwidth: the snapshots' average size and how they are quantized.
+            const auto& settings = s.Session->GetSettings();
+            const double perSnapshot = stats.SnapshotsSent ? double(stats.SnapshotBytes) / double(stats.SnapshotsSent) : 0.0;
+            double down = 0;
+            for (const auto& client : clients) down += client.Stats.SentBytesPerSecond;
+            ImGui::Text("%s", (settings.PositionPrecision > 0
+                                   ? TrFormat("Snapshot: o'rtacha {:.0f} B | kvantlangan: {} mm, {:.2f} gradus | jami {:.2f} KB/s", perSnapshot, settings.PositionPrecision * 1000.0f,
+                                              settings.RotationPrecision * 57.29578f, KB(down))
+                                   : TrFormat("Snapshot: o'rtacha {:.0f} B | 32-bit float | jami {:.2f} KB/s", perSnapshot, KB(down)))
+                                  .c_str());
+            GraphLayout::RecordValue("network/bytesPerSnapshot", perSnapshot);
+            GraphLayout::RecordValue("network/precisionMm", double(settings.PositionPrecision) * 1000.0);
             GraphLayout::RecordValue("network/role", "host");
             GraphLayout::RecordValue("network/clients", double(connected));
             GraphLayout::RecordValue("network/entities", double(stats.NetworkedEntities));

@@ -233,7 +233,11 @@ try:
     for client in (1, 2):
         wait_value(f"network/client/{client}/ready", lambda v: v >= 2, 60)
     wait_value("network/clientsReady", lambda v: v >= 2, 30)
-    passed.append("Load on every side: the Arena again as generation 2, both client processes loaded it and are ready")
+    # The snapshots are quantized (1 mm, the panel says so) and the bandwidth is shown.
+    assert value("network/precisionMm") == 1.0, value("network/precisionMm")
+    assert 0 < value("network/bytesPerSnapshot") < 900, value("network/bytesPerSnapshot")
+    passed.append(f"Load on every side: the Arena again as generation 2, both client processes loaded it and are ready; snapshots quantized to 1 mm, "
+                  f"{value('network/bytesPerSnapshot'):.0f} B on average")
     # Security: encrypted, the host's identity (the one its key file holds), the clients pinned it and gave the password.
     assert value("network/encrypted") == 1, value("network/encrypted")
     key = value("network/serverKey")

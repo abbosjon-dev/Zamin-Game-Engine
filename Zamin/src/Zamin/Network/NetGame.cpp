@@ -32,6 +32,15 @@ namespace Zamin::Net {
         settings.Host = options.Host;
         // ZAMIN_NET_STATE_LOG=N (tests): the NETSTATE lines every N ticks.
         if (const char* every = std::getenv("ZAMIN_NET_STATE_LOG")) settings.StateLogEvery = uint32_t(std::clamp(std::atoi(every), 0, 100000));
+        // ZAMIN_NET_PRECISION=<metres> (measurements): the snapshot quantization's position step (0: 32-bit floats for
+        // every transform part, as before quantization).
+        if (const char* precision = std::getenv("ZAMIN_NET_PRECISION"))
+        {
+            const float step = float(std::atof(precision));
+            settings.PositionPrecision = step;
+            settings.ScalePrecision = step;
+            if (step <= 0) settings.RotationPrecision = 0;
+        }
         if (options.MaxClients) settings.Transport.MaxClients = options.MaxClients;
         if (options.TickRate) settings.TickRate = options.TickRate;
         ConditionerSettings conditioner;

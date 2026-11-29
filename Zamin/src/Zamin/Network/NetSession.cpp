@@ -64,12 +64,12 @@ namespace Zamin::Net {
         bool HasNetRef(const json& v) { return IsNetRef(v) || (v.is_array() && std::any_of(v.begin(), v.end(), IsNetRef)); }
 
         // A move input on the wire: two signed 16-bit fractions of 1.
-        std::pair<int16_t, int16_t> Quantize(glm::vec2 v)
+        std::pair<int16_t, int16_t> QuantizeInput(glm::vec2 v)
         {
             auto q = [](float f) { return int16_t(std::lround(std::clamp(f, -1.0f, 1.0f) * 32767.0f)); };
             return { q(v.x), q(v.y) };
         }
-        glm::vec2 Dequantize(int16_t x, int16_t y) { return { float(x) / 32767.0f, float(y) / 32767.0f }; }
+        glm::vec2 DequantizeInput(int16_t x, int16_t y) { return { float(x) / 32767.0f, float(y) / 32767.0f }; }
 
         double Seconds()
         {
@@ -418,6 +418,29 @@ namespace Zamin::Net {
     uint32_t RpcSender() { return s_RpcSender; }
 
     namespace {
+        // Steps per unit: a step whose reciprocal is (nearly) a whole number counts in exact decimals (0.001f: 1000 a
+        // metre, so 500 m is 500000 steps and back exactly 500).
+        double StepsPerUnit(float step)
+        {
+            const double inverse = 1.0 / double(step);
+            const double whole = std::round(inverse);
+            return std::abs(inverse - whole) <= 1e-4 * inverse ? whole : inverse;
+        }
+    }
+    int64_t Quantize(float value, float step) { return std::llround(std::clamp(double(value) * StepsPerUnit(step), -1.0e15, 1.0e15)); }
+    float Dequantize(int64_t steps, float step) { return float(double(steps) / StepsPerUnit(step)); }
+
+    namespace {
+        glm::i64vec3 QuantizeVec(const glm::vec3& v, float step)
+        {
+            return step > 0 ? glm::i64vec3(Quantize(v.x, step), Quantize(v.y, step), Quantize(v.z, step)) : glm::i64vec3(0);
+        }
+        glm::vec3 DequantizeVec(const glm::i64vec3& q, float step) { return { Dequantize(q.x, step), Dequantize(q.y, step), Dequantize(q.z, step) }; }
+        // A position on the precision's grid (0: unchanged).
+        glm::vec3 Snap(const glm::vec3& v, float step) { return step > 0 ? DequantizeVec(QuantizeVec(v, step), step) : v; }
+    }
+
+    namespace {
         // "NETSTATE tick=T id:owner:x,y,z:{fields}" (StateLogEvery): the same text on both sides for the same state.
         template<typename World>
         std::string StateLine(uint32_t tick, const World& world)
@@ -443,6 +466,7 @@ namespace Zamin::Net {
         glm::vec3 Position{ 0.0f }, Rotation{ 0.0f }, Scale{ 1.0f };
         FieldValues Fields;
         bool Persistent = false; ///< in the DontDestroyOnLoad scene (it survives scene changes on every side)
+        glm::i64vec3 QPosition{ 0 }, QRotation{ 0 }, QScale{ 0 }; ///< quantized (the steps of the session's precisions)
         bool operator==(const EntityState& o) const
         {
             return NetId == o.NetId && Owner == o.Owner && SceneId == o.SceneId && Prefab == o.Prefab && (Names == o.Names || (Names && o.Names && *Names == *o.Names)) &&
@@ -517,6 +541,8 @@ namespace Zamin::Net {
         double ServerOffset = 0;
         bool HaveOffset = false;
         uint32_t TickRate = 30;
+        // Quantization steps (the server's settings; a client takes them from the welcome); 0: floats.
+        glm::vec3 Precision{ 0.0f };
         struct Sample
         {
             double Time;
@@ -984,6 +1010,8 @@ namespace Zamin::Net {
             return false;
         }
         m_Impl->TickRate = m_Settings.TickRate;
+        auto step = [](float v) { return std::isfinite(v) && v > 0 ? std::clamp(v, 1e-6f, 100.0f) : 0.0f; };
+        m_Impl->Precision = { step(m_Settings.PositionPrecision), step(m_Settings.RotationPrecision), step(m_Settings.ScalePrecision) };
         m_Role = Role::Server;
         m_LocalClient = 0;
         // The scene's own networked entities: both sides have them (matched by UUID).
@@ -1634,6 +1662,9 @@ namespace Zamin::Net {
                     w.VarU(e.Client);
                     w.VarU(s.TickRate);
                     w.VarU(r.LastInput);
+                    w.F32(s.Precision.x);
+                    w.F32(s.Precision.y);
+                    w.F32(s.Precision.z);
                     s.Server->Send(e.Client, w.Data(), true);
                     Writer scenes;
                     WriteSceneSet(scenes, s.Generation, s.SceneSet);
@@ -1678,7 +1709,7 @@ namespace Zamin::Net {
                         for (size_t i = 0; i < count && in.Ok(); ++i)
                         {
                             const int16_t x = int16_t(in.U16()), y = int16_t(in.U16());
-                            inputs.push_back({ first + uint32_t(i), Dequantize(x, y) });
+                            inputs.push_back({ first + uint32_t(i), DequantizeInput(x, y) });
                         }
                         bad = bad || !in.AtEnd();
                         if (!bad)
@@ -1857,7 +1888,8 @@ namespace Zamin::Net {
                     for (Entity ent : list)
                     {
                         auto& t = ent.GetComponent<TransformComponent>();
-                        t.Translation = Move(ent.GetComponent<NetworkTransformComponent>(), t.Translation, input, float(tickDt));
+                        // (On the precision's grid: the owning client predicts exactly this.)
+                        t.Translation = Snap(Move(ent.GetComponent<NetworkTransformComponent>(), t.Translation, input, float(tickDt)), s.Precision.x);
                     }
                 };
                 for (auto& [client, r] : s.Clients)
@@ -1926,11 +1958,14 @@ namespace Zamin::Net {
                     const uint32_t id = uint32_t(in.VarU(32));
                     const uint32_t rate = uint32_t(in.VarU(8));
                     const uint32_t lastInput = uint32_t(in.VarU(32));
-                    if (!in.AtEnd() || rate == 0 || rate > 120 || id != m_LocalClient)
+                    glm::vec3 precision{ in.F32(), in.F32(), in.F32() };
+                    auto valid = [](float v) { return v == 0.0f || (v >= 1e-6f && v <= 100.0f); };
+                    if (!in.AtEnd() || rate == 0 || rate > 120 || id != m_LocalClient || !valid(precision.x) || !valid(precision.y) || !valid(precision.z))
                     {
                         ++s.Stats.MalformedMessages;
                         continue;
                     }
+                    s.Precision = precision;
                     s.TickRate = rate;
                     s.InputSeq = std::max(s.InputSeq, lastInput);
                     s.Welcomed = true;
@@ -1986,7 +2021,7 @@ namespace Zamin::Net {
                     const WorldState* baseline = nullptr;
                     static const WorldState empty;
                     // Only the snapshots of the scenes this side has loaded (an old one may still be on its way).
-                    bool drop = !in.Ok() || generation != s.HaveGen || s.HaveGen != s.WantGen || !s.Told;
+                    bool drop = !in.Ok() || generation != s.HaveGen || s.HaveGen != s.WantGen || !s.Told || !s.Welcomed;
                     if (!drop && base)
                     {
                         auto found = std::find_if(s.Received.begin(), s.Received.end(), [&](const auto& r) { return r.first == base; });
@@ -2037,9 +2072,27 @@ namespace Zamin::Net {
                         }
                         if (flags & 16) next->Owner = uint32_t(in.VarU(32));
                         if (flags & 64) next->Persistent = in.U8() != 0;
-                        if (flags & 1) next->Position = { in.F32(), in.F32(), in.F32() };
-                        if (flags & 2) next->Rotation = { in.F32(), in.F32(), in.F32() };
-                        if (flags & 4) next->Scale = { in.F32(), in.F32(), in.F32() };
+                        // A transform part: floats, or (quantized) its steps' change from the baseline (absolute when
+                        // the entity is new).
+                        auto part = [&](uint8_t bit, float step, glm::vec3& value, glm::i64vec3& steps) {
+                            if (!(flags & bit)) return;
+                            if (step <= 0)
+                            {
+                                value = { in.F32(), in.F32(), in.F32() };
+                                return;
+                            }
+                            const glm::i64vec3 from = (flags & 32) ? glm::i64vec3(0) : steps;
+                            for (int axis = 0; axis < 3; ++axis)
+                            {
+                                const int64_t delta = in.VarI();
+                                if (std::abs(delta) > (int64_t(1) << 50)) in.Fail();
+                                steps[axis] = from[axis] + delta;
+                            }
+                            value = DequantizeVec(steps, step);
+                        };
+                        part(1, s.Precision.x, next->Position, next->QPosition);
+                        part(2, s.Precision.y, next->Rotation, next->QRotation);
+                        part(4, s.Precision.z, next->Scale, next->QScale);
                         if (flags & 8)
                         {
                             const size_t changed = in.Count(MaxFields);
@@ -2134,7 +2187,7 @@ namespace Zamin::Net {
                             // Reconciliation: the server's position after the inputs it processed, then ours it has not.
                             while (!s.Pending.empty() && s.Pending.front().Seq <= lastInput) s.Pending.pop_front();
                             glm::vec3 p = st->Position;
-                            for (const auto& input : s.Pending) p = Move(*nt, p, input.Move, float(tickDt));
+                            for (const auto& input : s.Pending) p = Snap(Move(*nt, p, input.Move, float(tickDt)), s.Precision.x);
                             auto& t = ent.GetComponent<TransformComponent>();
                             const double error = glm::length(p - t.Translation);
                             if (error > 1e-3)
@@ -2292,13 +2345,13 @@ namespace Zamin::Net {
             if (!std::isfinite(input.x) || !std::isfinite(input.y)) input = glm::vec2(0.0f);
             if (glm::length(input) > 1.0f) input = glm::normalize(input);
             // Both sides move with exactly the value the server will get.
-            input = Dequantize(Quantize(input).first, Quantize(input).second);
+            input = DequantizeInput(QuantizeInput(input).first, QuantizeInput(input).second);
             s.Pending.push_back({ ++s.InputSeq, input });
             while (s.Pending.size() > MaxPendingInputs) s.Pending.pop_front();
             for (auto& ent : own)
             {
                 auto& t = ent.GetComponent<TransformComponent>();
-                t.Translation = Move(ent.GetComponent<NetworkTransformComponent>(), t.Translation, input, float(tickDt));
+                t.Translation = Snap(Move(ent.GetComponent<NetworkTransformComponent>(), t.Translation, input, float(tickDt)), s.Precision.x);
             }
         }
         // Interpolation: the others' entities as they were InterpolationDelay ago on the server.
@@ -2363,7 +2416,7 @@ namespace Zamin::Net {
                 if (count) w.VarU(s.Pending[s.Pending.size() - count].Seq);
                 for (size_t i = s.Pending.size() - count; i < s.Pending.size(); ++i)
                 {
-                    const auto [x, y] = Quantize(s.Pending[i].Move);
+                    const auto [x, y] = QuantizeInput(s.Pending[i].Move);
                     w.U16(uint16_t(x));
                     w.U16(uint16_t(y));
                 }
@@ -2427,6 +2480,10 @@ namespace Zamin::Net {
             st->Position = t.Translation;
             st->Rotation = t.Rotation;
             st->Scale = t.Scale;
+            // Quantized: what every client will have, exactly.
+            if (s.Precision.x > 0) st->Position = DequantizeVec(st->QPosition = QuantizeVec(t.Translation, s.Precision.x), s.Precision.x);
+            if (s.Precision.y > 0) st->Rotation = DequantizeVec(st->QRotation = QuantizeVec(t.Rotation, s.Precision.y), s.Precision.y);
+            if (s.Precision.z > 0) st->Scale = DequantizeVec(st->QScale = QuantizeVec(t.Scale, s.Precision.z), s.Precision.z);
             st->Persistent = m_Manager && m_Manager->IsDontDestroyOnLoadScene(ent.GetScene());
             std::vector<uint8_t> refs;
             auto names = FieldNamesOf(ent, &st->Fields, &refs);
@@ -2562,14 +2619,21 @@ namespace Zamin::Net {
                 }
                 if (flags & 16) w.VarU(cur->Owner);
                 if (flags & 64) w.U8(cur->Persistent ? 1 : 0);
-                auto vec = [&](const glm::vec3& v) {
-                    w.F32(v.x);
-                    w.F32(v.y);
-                    w.F32(v.z);
+                // Floats, or the steps' change from the client's baseline (zig-zag varints; absolute when it is new).
+                auto part = [&](float step, const glm::vec3& value, const glm::i64vec3& steps, const glm::i64vec3* from) {
+                    if (step <= 0)
+                    {
+                        w.F32(value.x);
+                        w.F32(value.y);
+                        w.F32(value.z);
+                        return;
+                    }
+                    for (int axis = 0; axis < 3; ++axis) w.VarI(steps[axis] - (from ? (*from)[axis] : 0));
                 };
-                if (flags & 1) vec(cur->Position);
-                if (flags & 2) vec(cur->Rotation);
-                if (flags & 4) vec(cur->Scale);
+                const bool fresh = (flags & 32) || !base;
+                if (flags & 1) part(s.Precision.x, cur->Position, cur->QPosition, fresh ? nullptr : &base->QPosition);
+                if (flags & 2) part(s.Precision.y, cur->Rotation, cur->QRotation, fresh ? nullptr : &base->QRotation);
+                if (flags & 4) part(s.Precision.z, cur->Scale, cur->QScale, fresh ? nullptr : &base->QScale);
                 if (flags & 8)
                 {
                     Writer f;

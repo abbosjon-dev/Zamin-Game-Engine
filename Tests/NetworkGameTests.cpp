@@ -29,6 +29,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <random>
 #include <thread>
 
 using namespace Zamin;
@@ -81,6 +82,7 @@ namespace {
         uint32_t Client = 0;
     };
     std::vector<Heard> g_Heard;
+    double g_QuantizedBytes = 0, g_FloatBytes = 0; // bytes a snapshot of the quantization test's walk
     class GameEvents : public ScriptableEntity
     {
     public:
@@ -849,4 +851,111 @@ TEST(NetLagCompensationGraphNodeRewoundRaycast)
     vm->Event("Custom.Ray");
     CHECK(vm->Error().empty() && vm->Variables().at("RayHit") == false && vm->Variables().at("RayBack") == 0.0);
     CHECK(Visual::Catalog().contains("Net.RewoundRaycast") && Visual::Catalog().at("Net.RewoundRaycast").Category == "Networking");
+}
+
+// ------------------------------------------------------------------ snapshot quantization
+TEST(NetQuantizationErrorBoundsAndExactSteps)
+{
+    std::mt19937 random(7);
+    for (float step : { 0.001f, 0.01f, 0.0005f, 0.25f, 0.003f })
+    {
+        std::uniform_real_distribution<float> any(-5000.0f, 5000.0f);
+        float worst = 0;
+        for (int i = 0; i < 20000; ++i)
+        {
+            const float v = any(random);
+            const float back = Dequantize(Quantize(v, step), step);
+            worst = std::max(worst, std::abs(back - v));
+            // On the grid: quantizing again changes nothing (what every side has is stable).
+            CHECK(Quantize(back, step) == Quantize(v, step) && Dequantize(Quantize(back, step), step) == back);
+        }
+        // At most half a step (and the float's own rounding at 5 km).
+        CHECK(worst <= step * 0.5f + 5000.0f * 1.2e-7f);
+    }
+    // Decimal steps count exactly: 500 m at 1 mm is 500000 steps and back 500 exactly.
+    CHECK(Quantize(500.0f, 0.001f) == 500000 && Dequantize(500000, 0.001f) == 500.0f && Dequantize(-1234, 0.001f) == -1.234f);
+}
+
+namespace {
+    // A server and two clients (one through loss, duplication and reordering) in the Arena; the server moves the
+    // board and the far marker on random walks (positions, rotations, scales) for `frames` frames, then holds still.
+    struct Walk
+    {
+        Game g;
+        Side *Clean = nullptr, *Lossy = nullptr;
+        Entity Board, Far;
+        explicit Walk(float precision)
+            : g(10.0, {}, [precision](SessionSettings& s) {
+                  s.PositionPrecision = s.ScalePrecision = precision;
+                  if (precision <= 0) s.RotationPrecision = 0;
+              }, "Scenes/Arena.zscene")
+        {
+            ConditionerSettings bad;
+            bad.Enabled = true;
+            bad.LatencyMs = 30;
+            bad.JitterMs = 20;
+            bad.LossPercent = 10;
+            bad.DuplicatePercent = 5;
+            bad.ReorderPercent = 10;
+            bad.Seed = 9;
+            Clean = &g.AddClient({}, 0, {}, true, "Scenes/Arena.zscene");
+            Lossy = &g.AddClient(bad, 0, {}, true, "Scenes/Arena.zscene");
+            CHECK(g.StepUntil([&] { return g.AllReady() && g.Server.Net->GetClients().size() == 2; }, 300));
+            Board = g.Server.Manager->FindEntityByUUID(UUID(ArenaBoard));
+            Far = g.Server.Manager->FindEntityByUUID(UUID(ArenaFar));
+            g.Step(30);
+        }
+        void Run(int frames, uint32_t seed)
+        {
+            std::mt19937 random(seed);
+            std::uniform_real_distribution<float> small(-0.2f, 0.2f);
+            for (int i = 0; i < frames; ++i)
+            {
+                for (Entity e : { Board, Far })
+                {
+                    auto& t = e.GetComponent<TransformComponent>();
+                    t.Translation += glm::vec3(small(random), small(random), small(random) * 0.1f);
+                    t.Rotation.z += small(random);
+                    if (i % 17 == 0) t.Scale = glm::vec3(1.0f + small(random));
+                }
+                g.Step();
+            }
+        }
+    };
+}
+
+TEST(NetQuantizedDeltasReproduceTheServersStateUnderLossAndReordering)
+{
+    for (float precision : { 0.001f, 0.0f })
+    {
+        Walk w(precision);
+        const auto before = w.g.Server.Net->GetStats();
+        w.Run(240, 11);
+        const auto moving = w.g.Server.Net->GetStats();
+        // Still: every client settles exactly on the server's state as sent (on the grid; floats: exactly).
+        w.g.Step(90);
+        for (Side* c : { w.Clean, w.Lossy })
+            for (Entity e : { w.Board, w.Far })
+            {
+                Entity theirs = c->Net->FindEntity(w.g.NetIdOf(e));
+                CHECK(theirs);
+                if (!theirs) continue;
+                const auto& server = e.GetComponent<TransformComponent>();
+                const auto& client = theirs.GetComponent<TransformComponent>();
+                const glm::vec3 position = precision > 0 ? glm::vec3(Dequantize(Quantize(server.Translation.x, precision), precision),
+                                                                     Dequantize(Quantize(server.Translation.y, precision), precision),
+                                                                     Dequantize(Quantize(server.Translation.z, precision), precision))
+                                                         : server.Translation;
+                CHECK(client.Translation == position);
+                CHECK(glm::length(client.Translation - server.Translation) <= (precision > 0 ? precision : 0.0f));
+                const float rotationStep = precision > 0 ? 0.0005f : 0.0f;
+                CHECK(std::abs(glm::eulerAngles(glm::quat(client.Rotation)).z - glm::eulerAngles(glm::quat(server.Rotation)).z) <= rotationStep + 1e-5f ||
+                      std::abs(std::abs(glm::eulerAngles(glm::quat(client.Rotation)).z - glm::eulerAngles(glm::quat(server.Rotation)).z) - glm::two_pi<float>()) <= rotationStep + 1e-5f);
+                CHECK(glm::length(client.Scale - server.Scale) <= (precision > 0 ? precision : 0.0f) + 1e-6f);
+            }
+        const double perSnapshot = double(moving.SnapshotBytes - before.SnapshotBytes) / double(std::max<uint64_t>(1, moving.SnapshotsSent - before.SnapshotsSent));
+        (precision > 0 ? g_QuantizedBytes : g_FloatBytes) = perSnapshot;
+    }
+    // Two entities moving every tick in every part: the quantized deltas take well under the floats' bytes.
+    CHECK(g_QuantizedBytes > 0 && g_FloatBytes > 0 && g_QuantizedBytes < 0.6 * g_FloatBytes);
 }

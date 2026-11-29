@@ -4167,6 +4167,8 @@ namespace Zamin {
             { "tayyor ({} | {:.0f} ms)", "ready ({} | {:.0f} ms)" },
             { "Yuklamoqda", "Loading" },
             { "Kechikish kompensatsiyasini ko'rsatish", "Show lag compensation" },
+            { "Snapshot: o'rtacha {:.0f} B | kvantlangan: {} mm, {:.2f} gradus | jami {:.2f} KB/s", "Snapshot: {:.0f} B on average | quantized: {} mm, {:.2f} degrees | {:.2f} KB/s in all" },
+            { "Snapshot: o'rtacha {:.0f} B | 32-bit float | jami {:.2f} KB/s", "Snapshot: {:.0f} B on average | 32-bit floats | {:.2f} KB/s in all" },
             { "{} ta orqaga qaytarish, oxirgisi {:.0f} ms, {:.1f} mks", "{} rewinds, the last {:.0f} ms back, {:.1f} us each" },
             { "Sessiya jurnali", "Session log" },
             { "Xavfsizlik", "Security" },

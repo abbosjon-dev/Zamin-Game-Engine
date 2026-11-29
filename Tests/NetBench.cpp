@@ -121,6 +121,7 @@ int RunNetBench(int argc, char** argv)
     double seconds = 5.0;
     float radius = 30.0f;
     size_t budget = 900;
+    float precision = 0.001f; // the snapshot quantization's position / scale step (0: floats)
     std::string json;
     for (int i = 1; i < argc; i++)
     {
@@ -131,10 +132,11 @@ int RunNetBench(int argc, char** argv)
         else if (!std::strcmp(argv[i], "--seconds")) seconds = std::clamp(std::atof(next()), 0.5, 600.0);
         else if (!std::strcmp(argv[i], "--radius")) radius = float(std::clamp(std::atof(next()), 1.0, 10000.0));
         else if (!std::strcmp(argv[i], "--budget")) budget = size_t(std::clamp(std::atoi(next()), 200, 200000));
+        else if (!std::strcmp(argv[i], "--precision")) precision = std::max(0.0f, float(std::atof(next())));
         else if (!std::strcmp(argv[i], "--json")) json = next();
         else
         {
-            std::printf("ZaminBench --net [--clients C] [--entities N] [--seconds S] [--radius R] [--budget B] [--json <file>]\n");
+            std::printf("ZaminBench --net [--clients C] [--entities N] [--seconds S] [--radius R] [--budget B] [--precision P] [--json <file>]\n");
             return 1;
         }
     }
@@ -158,10 +160,13 @@ int RunNetBench(int argc, char** argv)
     settings.TickRate = 30;
     settings.RelevanceRadius = radius;
     settings.SnapshotBudget = budget;
+    settings.PositionPrecision = settings.ScalePrecision = precision;
+    if (precision <= 0) settings.RotationPrecision = 0;
     const float dt = 1.0f / float(settings.TickRate);
 
-    std::printf("Network replication (%s build): %d clients, %d entities, interest radius %.0f m, %zu B snapshot budget, %.1f s at %u Hz\n", build, clients,
-                entities, radius, budget, seconds, settings.TickRate);
+    std::printf("Network replication (%s build): %d clients, %d entities, interest radius %.0f m, %zu B snapshot budget, %.1f s at %u Hz, %s\n", build,
+                clients, entities, radius, budget, seconds, settings.TickRate,
+                precision > 0 ? std::format("quantized ({} m, {} rad)", precision, settings.RotationPrecision).c_str() : "32-bit floats (no quantization)");
     auto server = MakeScene(entities);
     Net::Session host;
     if (!host.StartServer(*server, network->Open(7777), settings)) return 3;
@@ -218,10 +223,12 @@ int RunNetBench(int argc, char** argv)
     }
     std::vector<double> serverMs, clientMs, tickMs;
     const int frames = int(seconds * settings.TickRate);
+    double updates = 0; // entity states written into the snapshots (all clients)
     for (int i = 0; i < frames; ++i)
     {
         step(&serverMs, &clientMs);
         tickMs.push_back(host.GetStats().TickMs);
+        updates += double(host.GetStats().ReplicatedEntities);
     }
     const auto after = host.GetStats();
     const auto infos = host.GetClients();
@@ -278,6 +285,8 @@ int RunNetBench(int argc, char** argv)
                 perClientBps / std::max(1.0, perClientPps), sealFull, Net::MaxPacketSize - Net::SealOverhead, sealSmall * perClientPps * clients / settings.TickRate / 1e6);
     std::printf("  handshake keys      %8.1f us   (both sides: 2 X25519 key pairs, 4 agreements)\n", handshake);
     std::printf("  entities per client %8.1f of %d   (interest)\n", relevant, entities);
+    const double updatesPerClient = updates / double(std::max<size_t>(1, infos.size())) / seconds;
+    std::printf("  entity updates      %8.0f /s per client   (%.1f B each with the headers)\n", updatesPerClient, perClientBps / std::max(1.0, updatesPerClient));
     std::printf("  snapshots           %8llu sent   (%d frames x %d clients)\n", (unsigned long long)snapshots, frames, clients);
     std::printf("  invariants: connected %d/%d %s, interest %s, snapshots every tick %s, positions match (%zu checked) %s\n", connected, clients, allConnected ? "ok" : "FAIL",
                 interest ? "ok" : "FAIL", snapshotsOk ? "ok" : "FAIL", checked, positionsOk ? "ok" : "FAIL");
@@ -287,17 +296,20 @@ int RunNetBench(int argc, char** argv)
         const double tickAvg = std::accumulate(tickMs.begin(), tickMs.end(), 0.0) / double(tickMs.size());
         const double clientAvg = std::accumulate(clientMs.begin(), clientMs.end(), 0.0) / double(clientMs.size());
         const std::string text = std::format(
-            "{{\n  \"Build\": \"{}\",\n  \"Clients\": {},\n  \"Entities\": {},\n  \"Seconds\": {},\n  \"RelevanceRadius\": {},\n  \"SnapshotBudget\": {},\n"
+            "{{\n  \"Build\": \"{}\",\n  \"Clients\": {},\n  \"Entities\": {},\n  \"Seconds\": {},\n  \"RelevanceRadius\": {},\n  \"SnapshotBudget\": {},\n  \"PositionPrecision\": {},\n"
             "  \"Results\": {{\n"
             "    \"ServerFrameMs\": {{ \"Ms\": {:.4f} }},\n    \"ServerFrameP95Ms\": {{ \"Ms\": {:.4f} }},\n    \"SessionTickMs\": {{ \"Ms\": {:.4f} }},\n"
             "    \"SessionTickP95Ms\": {{ \"Ms\": {:.4f} }},\n    \"ClientFrameMs\": {{ \"Ms\": {:.4f} }},\n"
             "    \"BytesPerClientPerSecond\": {{ \"Value\": {:.0f}, \"Unit\": \"B\" }},\n    \"EntitiesPerClient\": {{ \"Value\": {:.1f}, \"Unit\": \"entities\" }},\n"
             "    \"PacketsPerClientPerSecond\": {{ \"Value\": {:.1f}, \"Unit\": \"packets\" }},\n    \"SealOverheadPerPacket\": {{ \"Value\": {}, \"Unit\": \"B\" }},\n"
             "    \"SealOpenSnapshotPacketNs\": {{ \"Value\": {:.0f}, \"Unit\": \"ns\" }},\n    \"SealOpenFullPacketNs\": {{ \"Value\": {:.0f}, \"Unit\": \"ns\" }},\n"
-            "    \"HandshakeKeysNs\": {{ \"Value\": {:.0f}, \"Unit\": \"ns\" }}\n  }},\n"
+            "    \"HandshakeKeysNs\": {{ \"Value\": {:.0f}, \"Unit\": \"ns\" }},\n"
+            "    \"EntityUpdatesPerClientPerSecond\": {{ \"Value\": {:.0f}, \"Unit\": \"updates\" }},\n"
+            "    \"BytesPerEntityUpdate\": {{ \"Value\": {:.2f}, \"Unit\": \"B\" }}\n  }},\n"
             "  \"Invariants\": {{ \"Connected\": {}, \"Interest\": {}, \"SnapshotsEveryTick\": {}, \"PositionsMatch\": {} }}\n}}\n",
-            build, clients, entities, seconds, radius, budget, serverAvg, Percentile(serverMs, 0.95), tickAvg, Percentile(tickMs, 0.95), clientAvg, perClientBps, relevant,
-            perClientPps, Net::SealOverhead, sealSmall, sealFull, handshake * 1000.0, allConnected, interest, snapshotsOk, positionsOk);
+            build, clients, entities, seconds, radius, budget, precision, serverAvg, Percentile(serverMs, 0.95), tickAvg, Percentile(tickMs, 0.95), clientAvg, perClientBps, relevant,
+            perClientPps, Net::SealOverhead, sealSmall, sealFull, handshake * 1000.0, updatesPerClient, perClientBps / std::max(1.0, updatesPerClient), allConnected, interest,
+            snapshotsOk, positionsOk);
         FileSystem::WriteTextFile(json, text);
         std::printf("\nJSON: %s\n", json.c_str());
     }

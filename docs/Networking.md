@@ -4,8 +4,11 @@ Multiplayer for Zamin games: a UDP transport of its own — since transport vers
 (X25519 key agreement, ChaCha20-Poly1305 on every packet, replay protection, an optional pinned server key and
 password; [section 7](#7-security)) —, a server-authoritative replication session with client-side prediction and
 snapshot interpolation, RPCs from C++ and from Visual Script graphs, a dedicated server (`ZaminPlayer --server`), Play
-with clients in the editor with a Network panel and a link conditioner, and the **Net Arena** sample. Linux only, like
-the rest of the engine. What is not done is listed plainly in [section 9](#9-what-is-not-done).
+with clients in the editor with a Network panel and a link conditioner, and the **Net Arena** sample. Since session
+protocol 2 the session lives across **scene changes the server drives** ([scene changes](#scene-changes)), **entity
+references** name spawned entities on every side ([entity references](#entity-references)), server hit checks can be
+**lag compensated** ([lag compensation](#lag-compensation)) and snapshots are **quantized** ([quantization](#quantization)).
+Linux only, like the rest of the engine. What is not done is listed plainly in [section 9](#9-what-is-not-done).
 
 ![Net Arena: two clients of one dedicated server, each through 50 ± 10 ms of latency and 5% loss](images/networking-netarena-two-clients.jpg)
 
@@ -83,6 +86,85 @@ the server dropped or clamped something.
 a graph variable through `Machine::SetVariable`), and only when they differ: then `ZM_REPLICATED_NOTIFY`'s callback /
 the graph's `Event.Rep` run.
 
+### Scene changes
+
+![Two clients loading the server's Arena behind their loading screens](images/networking-scene-change.jpg)
+
+A session that follows the game's `SceneManager` (`Session::Follow`; the Player, the dedicated server and the editor's
+Play do it through `Net::Launch`) lives across scene changes. **The server drives them**: `Session::LoadScene(path,
+Single | Additive)`, `UnloadScene`, the graph's `Net.ServerLoadScene` — or any scene load of the server's own game (a
+script's `LoadScene`, `LoadSceneAsync`) — raises the **scene generation** and tells every client the server's set of
+scenes (the first Single, the others Additive, each with the generation that loaded it). A client loads what it does
+not have **in the background** (`LoadSceneAsync`; the Player draws a loading screen with the scene's name and a
+progress bar), unloads what the server closed, and answers **ready for generation N**. Until then the server sends it
+no snapshot of the new scenes and takes no input from it (snapshots and inputs carry the generation; an old one still
+on its way is dropped); a client that is not ready after `SceneLoadTimeout` (30 s) is kicked with
+`DisconnectReason::LoadTimeout` ("did not load the server's scene in time"). The server's own load runs in the
+background too; it sends nothing until it is in.
+
+- **Who hears what**: the server's game hears `Net.SceneLoaded` (payload: the client id; graphs: **Event.NetworkSceneLoaded**
+  with Client, Generation and Scene) once for every client that has loaded a change and once for the host's player; a
+  client hears it once, for itself. A *new* client hears `Net.ClientConnected` only once it has the server's scenes, so
+  the usual "spawn a player on Client Connected" also works for late joiners into a changed scene.
+- **Late joiners and resumed clients** start in their own start scene and are told the server's set at once (with the
+  welcome); a resumed client (its session file after a kill) loads it and has its player back — no event.
+- **Additive scenes** load and unload on every side; sub-scenes come with the scene that has them on each side.
+- **DontDestroyOnLoad**: a networked entity the server keeps in the DontDestroyOnLoad scene keeps its network id and
+  state across changes, and every client moves its copy there too (the snapshot says so).
+- The scene objects of a new scene get network ids in UUID order on the server (both sides have them); everything of
+  the old scenes is forgotten, not "destroyed" (the clients' scenes went too).
+
+### Entity references
+
+An `EntityRef` field (`ZM_REPLICATED`), a replicated graph variable of type Entity / Entity[] and an Entity argument of
+a C++ or graph RPC name the same entity on every side. On the wire a **spawned networked entity goes by its network
+id** (its UUID is each side's own), a scene object by its UUID (the same everywhere), a UUID of nothing on the sending
+side as 0. The receiver maps it back to its own entity: a replicated reference to an entity it does not have yet (it
+comes in a later snapshot, the snapshot budget sends entities in turns) **waits up to a second** before it is written
+as null, and is written again when the entity arrives; an RPC waits (up to its second) for the entities its arguments
+name; a **despawned** entity's references become **null** (0). Entities inside struct values are not mapped.
+
+### Lag compensation
+
+![The debug view: the shot's ray, the target's hitbox where the shooter saw it (cyan, green when hit) and where it is now (red)](images/networking-lag-compensation.jpg)
+
+A client shows the others **in the past** (`InterpolationDelay` behind its estimate of the server's clock, which is
+itself a one-way trip late), and its shot reaches the server another one-way trip later: a server that checks a
+hitscan shot against where the targets are *now* misses a moving target the player aimed at exactly. So the server
+keeps **`RewindHistorySeconds` (1 s) of the networked hitboxes** — every entity with a Network Identity and a collider
+(Circle / Box 2D, Sphere / Box / Capsule 3D; `NetHitbox.h`: the shapes and ray tests, no physics world) — a pose every
+tick, and every client sends its **view time** (its interpolation time, in 1/256 ticks) with its input and with every
+server RPC it calls. `Session::RewoundRaycast(client, origin, direction, distance, ignore)` checks a ray against the
+hitboxes **as that client saw them** (interpolated between the two recorded ticks, exactly as the client did); the
+client's own entities stay where they are (it predicted them). `Session::RewindScope` moves the transforms there for game
+code that measures by itself (the physics bodies stay); `Net::RewoundRaycast(*this, ...)` in a server RPC uses the
+RPC's client and leaves the script's entity out; the graph node **Net.RewoundRaycast** (Client -1: the RPC's sender).
+
+**The cap and the trade-off**: the rewind is at most `MaxRewindSeconds` (0.3 s: a round trip of 150-180 ms plus the
+100 ms interpolation delay and a tick is compensated in full). The shooter gets "what I saw is what I hit"; the
+target pays for it — it can be hit up to the rewind's length after it went behind cover on its own screen. The cap
+limits how far that goes: a client with more latency is compensated only 0.3 s and has to lead its targets. Only
+hit checks are rewound (not movement or physics); the history holds the networked hitboxes only (check the static
+world — walls — with the physics raycast and compare the distances).
+
+The Network panel's **Show lag compensation** draws every rewound raycast for 1.5 s (DebugDraw): the ray, the target's
+hitbox (the one hit, else the one the ray passed closest to) where the shooter saw it (cyan; green when hit) and where it
+is now (red), a line between them, "rewound N ms".
+`SessionStats` counts the rewinds, the last one's length and their average cost.
+
+### Quantization
+
+Snapshot positions and scales go in **steps of `PositionPrecision` / `ScalePrecision`** (1 mm) and Euler rotations in
+steps of `RotationPrecision` (0.0005 rad, 0.03°). The server's state *is* the quantized one, so every side has exactly
+the same values (at most half a step from the server's own: 0.5 mm); a changed part goes as the **change from the
+client's baseline in steps**, a zig-zag varint per axis (one byte for up to 63 steps; absolute for a new entity) instead
+of three 32-bit floats. A step whose reciprocal is a whole number counts in exact decimals (500 m is 500 000 steps and
+back exactly 500). A predicted entity's position is kept on the grid on both sides, so prediction and reconciliation
+stay exact. The precisions travel in the welcome; 0 keeps 32-bit floats (`ZAMIN_NET_PRECISION=0` for measurements,
+`ZaminBench --net --precision 0`). Measured in [section 10](#10-measured-numbers): half the bytes per entity update.
+
+### Reconnect
+
 **Reconnect**: a client whose connection times out tries to resume for 20 s on its own; the server keeps the
 client's entities while the client may come back (`Disconnected` with `Resumable`), and the game hears of a departure
 (`Net.ClientDisconnected`) only when it is final (a goodbye, a kick, or the resume time ran out). With
@@ -114,11 +196,17 @@ with one are matched by UUID on both sides; entities spawned at runtime come fro
 | `Net::LocalClient(*this)`, `Net::OwnerOf(*this)`, `Net::RpcSender()` | The local client id, the entity's owner, the client that called the RPC running now |
 | `Net::Spawn(*this, "Prefabs/X.zprefab", position, owner)`, `Net::Despawn(*this, entity)` | Server: networked prefab spawn / despawn |
 | `Net::SessionOf(*this)` | The `Net::Session` (statistics, `GetClients`, `SetInputSource` ...) or nullptr |
+| `Net::LoadScene(*this, "Scenes/X.zscene", mode)` | Server: loads a scene on every side ([scene changes](#scene-changes)); without a session a plain `LoadScene`; false on a client |
+| `Session::LoadScene(path, mode)`, `UnloadScene(path)`, `GetSceneGeneration()`, `GetScenes()`, `GetSceneLoad()` | The same on the session; the generation, the server's scene set, a client's load in progress (the loading screen) |
+| `Net::RewoundRaycast(*this, origin, direction, distance)` | Server, in a server RPC: a ray against the networked hitboxes as the RPC's client saw them ([lag compensation](#lag-compensation)) |
+| `Session::RewoundRaycast(client, ...)`, `Session::RewindScope scope(session, client)`, `ViewTimeOf(client)` | The same for any client (`compensate` false: as they are now); the hitboxes moved where the client saw them while the scope lives; the server time it saw |
 
 RPC parameters use the types of `ZM_METHOD`; their arguments are checked against the parameter types on receipt
-(a fraction for an `int`, a string for a vector, the wrong count — refused and counted). Connections reach scripts as
-messages: `OnMessage` gets `"Net.ClientConnected"` / `"Net.ClientDisconnected"` with the client id as the payload
-(on the server; the host counts as client 0).
+(a fraction for an `int`, a string for a vector, the wrong count — refused and counted); Entity arguments are mapped
+through network ids ([entity references](#entity-references)). Connections reach scripts as messages: `OnMessage` gets
+`"Net.ClientConnected"` / `"Net.ClientDisconnected"` with the client id as the payload (on the server; the host counts
+as client 0; a new client once it has the server's scenes) and `"Net.SceneLoaded"` (the client in the new scenes: on
+the server per client and for the host, on a client for itself).
 
 ```cpp
 #include <Zamin/Zamin.h>
@@ -173,9 +261,13 @@ variable) runs on a client when a new value arrived.
 | `Net.CallServerRpc`, `Net.CallClientRpc`, `Net.CallMulticastRpc` | Name, parameters | Calls a graph RPC of the graph's own entity |
 | `Net.Spawn` | Path, Position, Owner → Value | Server: spawns a networked prefab (nothing on a client) |
 | `Net.Despawn` | Target | Server: despawns a networked entity |
+| `Net.ServerLoadScene` | Path, Additive → Value | Server: loads a scene on every side (false on a client; without a session the game loads it) |
+| `Event.NetworkSceneLoaded` | → Client, Generation, Scene | A player is in the new scenes (server: per client and the host; a client: itself) |
+| `Net.RewoundRaycast` | Origin, Direction, Distance, Client → Hit, Entity, Point, Distance, Rewound | A ray against the networked hitboxes as the client saw them (Client -1: the RPC's sender; Rewound: seconds) |
 
-These need **`.zgraph` format 7** (`"Rpcs"`, the `"Replicated"` key of a variable); files of format 1–6 load
-unchanged and are saved as format 7; a format 6 file with networking nodes is refused. The bytecode cook (format 2)
+These need **`.zgraph` format 7** (`"Rpcs"`, the `"Replicated"` key of a variable) and, for the last three, **format
+8**; files of format 1–7 load unchanged and are saved as format 8; a format 6 file with networking nodes, or a format 7
+file with the format 8 nodes, is refused. The bytecode cook (format 2)
 keeps the RPCs and the replicated flags. Validation: an unknown RPC, the call node of another kind, two handlers of
 one RPC, `Event.Rep` of a variable that is not replicated, reserved or duplicate parameter names, more than 32 RPCs
 / 16 parameters / 64 replicated variables. Details: [VisualScripting.md](VisualScripting.md#networking).
@@ -196,6 +288,11 @@ one RPC, `Event.Rep` of a variable that is not replicated, reserved or duplicate
 | `--net-report <file.json>` | Role, statistics, connections and every networked entity with its replicated values at exit |
 | `--quit-after S` | Stop after S seconds |
 
+The dedicated server and headless clients run the game in a `SceneManager` without a GPU (`SceneManager::SetHeadless`:
+nothing is uploaded), so they follow scene changes like the windowed Player, which shows a **loading screen** (the
+scene's name, a progress bar) while it loads the server's scenes. `ZAMIN_NET_PRECISION=<metres>` sets the snapshot
+quantization's position step (0: floats) and `NETARENA_ROUND_SECONDS` NetArena's round length (tests).
+
 The game's project id (a hash of its name) and protocol version (a hash of its version) are part of the handshake:
 another game or another version is refused with a reason.
 
@@ -203,7 +300,9 @@ another game or another version is refused with a reason.
 
 **The Network panel** (Window > Network): the session (role, port, tick, entities, tick cost — last, average, max —,
 snapshots and RPCs sent / received / rejected), every client (address, RTT, loss, download and upload KB/s, entities
-in its snapshot), the client processes, **Play with clients** (players 1–8, port, clients without windows for tests),
+in its snapshot, whether it is ready in the server's scenes and how long its last load took), the scene set and its
+**generation** with **Load on every side** (a scene file, Additive), the snapshots' average size and quantization,
+**Show lag compensation** with the rewind count, the client processes, **Play with clients** (players 1–8, port, clients without windows for tests),
 the **link conditioner** (latency, jitter, loss, duplication, reordering, a 100 ms / 5% loss preset; the host's packets
 at once, client processes when they start) and the session log. The inspector has the Network Identity and Network
 Transform sections.
@@ -286,9 +385,11 @@ What is **still not** protected:
 ## 8. Monitoring
 
 - `Session::GetStats()`: tick, networked / replicated entities, snapshots sent / received / dropped and their bytes,
-  RPCs sent / received / rejected, inputs received / rejected / missed, malformed messages, corrections, tick cost;
-  `GetClients()`: per client the connection statistics (RTT, loss, bytes per second, packets, resends), entities in
-  its snapshot, acked tick, rejections; `GetLog()`: the session's own log.
+  RPCs sent / received / rejected, inputs received / rejected / missed, malformed messages, corrections, tick cost, the
+  scene generation, scene changes and the last one's time, load timeouts, rewinds (count, last length, average cost,
+  history frames); `GetClients()`: per client the connection statistics (RTT, loss, bytes per second, packets,
+  resends), entities in its snapshot, acked tick, rejections, ready (and for which generation, its load time);
+  `GetLog()`: the session's own log.
 - The **Network** profiler scope (`ZM_PROFILE_SCOPE("Network")`) around the session's work each frame.
 - The dedicated server's status line, `--net-report`, the Network panel, and `ZAMIN_NET_STATE_LOG=N` (tests): a
   `NETSTATE tick=...` line every N ticks with the server's state of every entity, logged identically by the server
@@ -298,14 +399,16 @@ What is **still not** protected:
 
 - Accounts / per-player authentication, a remembered list of known server keys (trust on first use lasts one client
   run), NAT traversal / relays, IPv6, host migration, matchmaking, voice (security limits: [section 7](#7-security)).
-- Lag compensation (rewinding the world for hit checks), prediction of anything but a Network Transform's movement
-  (no physics rollback; networked rigid bodies are not synchronised on clients), extrapolation.
-- Entity arguments and `EntityRef` values carry UUIDs: they mean the same entity on both sides for the scene's own
-  entities only, not for spawned ones. Curve fields are not replicated.
-- Scene changes are not networked (both sides run the same scene; a scene switch ends the session); the editor's
-  host is the play scene only.
+- Prediction of anything but a Network Transform's movement (no physics rollback; networked rigid bodies are not
+  synchronised on clients), extrapolation. Lag compensation rewinds hit checks against the networked hitboxes only
+  (the colliders' shapes, not physics bodies or animated bones), at most 0.3 s back.
+- Entity references inside struct values (RPC arguments, graph struct variables) are not mapped; curve fields are not
+  replicated.
+- Scene changes: a client's own scene loads are not prevented (they leave the networked game out of step); RPCs from
+  the server that come more than a second before a slow client has loaded their entity are dropped; a sub-scene's
+  networked entities are scene objects only if both sides load it from the same file.
 - No per-client bandwidth adaptation beyond the snapshot budget; a client that stops acknowledging gets full
-  snapshots until its timeout; snapshots are not quantized (positions as 32-bit floats).
+  snapshots until its timeout; replicated script values (not transforms) are not quantized.
 - Graph RPCs run on the graph's own entity; graphs cannot call C++ RPCs by node (C++ can).
 
 ## 10. Measured numbers
@@ -319,6 +422,12 @@ On a 4 vCPU Intel Xeon @ 2.10 GHz VM (Linux, no GPU), localhost:
 | `ZaminBench --net` (Release, 64 clients, 1000 moving entities, 30 m interest, 900-byte budget) | session tick 6.1 ms (p95 7.6), server frame 6.4 ms, client frame 1.1 ms, 27.6 KB/s per client (the budget), 105 entities per client (`Tests/Baselines/net-release.json`); Debug: 31 ms a tick |
 | The cost of the packet protection (same computer, same day, best of 3) | +16 bytes a packet (1.7% of a snapshot stream at 30 packets a second); seal + open 2.5 µs a 941-byte packet, 2.6 µs a full one; session tick 5.92 → 6.11 ms with 64 clients (+3%, near the run-to-run spread); a handshake's key work 0.23 ms for both sides together ([Benchmarks.md](Benchmarks.md#network-replication-zaminbench---net)) |
 | `Tests/network_integration_test.py` with encryption, a pinned server key and a password (Debug) | 25/25 checks; RTT 150 / 153 ms, 2.2–2.6 KB/s down, 2.0–2.2 KB/s up per client; the wrong password and a wrong pinned key refused with their reasons |
+| Scene changes (2026-11-29, the same VM): `Tests/network_integration_test.py` (Debug, headless, 50 ± 10 ms each way) | 32/32 checks; lobby -> arena with both clients: told -> ready 33 ms on each client, the server's own background load 66 ms; then a round every 9 s (generations 1-4 on every side); the client killed after the change came back in the lobby and loaded the server's arena; no client kicked |
+| Scene changes in windowed Players (Debug, Mesa llvmpipe under xvfb, 800 x 450) and the editor host | told -> in the new scene 78–136 ms (the loading screen shows for that plus its 0.35 s fade); the editor host's own load 65–107 ms; under a parallel compile of the engine on all 4 cores one change took 3.5 s (the frames themselves were that slow) |
+| Lag compensation, `Tests/network_integration_test.py` (bots firing at each other, 150 ms of RTT) | 39 shots, 38 hits, 8 of them hits only with compensation (the uncompensated check missed); rewound 216 ms in the median (the round trip + the 100 ms interpolation delay), at most the 300 ms cap |
+| Lag compensation cost, `ZaminBench --net` (Release, a hitbox on every one of 1000 entities) | a rewound raycast against the 1000 hitboxes 138 µs (54 µs against them as they are now); recording their history 7.00 -> 7.43 ms a session tick (best of 3) - for a game with 2–64 players it is a few µs; in the editor's NetArena (Debug) 20–30 µs a shot |
+| Quantization, `ZaminBench --net` (Release, 64 clients, 1000 moving entities, best of 7, same day) | 15.9 -> 8.0 bytes an entity update; within the 900-byte budget 1 777 -> 3 145 entity updates a second per client (+77%: the budget sends each entity more often), 28 267 -> 25 045 B/s per client; without a budget 49.3 -> 25.1 KB/s per client (-49%); session tick 6.89 ms (floats) -> 7.00 ms (more updates encoded); v2 6.87 ms the same day |
+| Quantization, `Tests/network_integration_test.py` (2 runs each, `ZAMIN_NET_PRECISION=0` vs default) | the server's snapshots 97–100 -> 67–68 bytes on average (-32%); client A 77–80 -> 53 B a snapshot, 3.0 -> 1.9–2.5 KB/s down (the rest of a client's download is RPCs, acks and packet headers) |
 
 The measured RTT is above the conditioner's 100 ms because acknowledgements ride on the next packet each way (the
 server sends at its 30 Hz tick) and a conditioner releases a held packet when its socket is next polled (a 30 Hz
@@ -328,8 +437,9 @@ server polls every 33 ms).
 
 | Test | What |
 |---|---|
-| `ZaminTests --filter Net` (18 tests in `Tests/NetworkTests.cpp`) | codec round trips and bounds; a fuzz of every decoder and of a server; the crypto wrappers (seal / open with another key, nonce, aad, a changed byte; X25519 with a low-order key; the replay window; identity key files); every packet encrypted (a marker and the resume secret never on the wire), replayed packets dropped, every byte of a held packet tampered in turn and refused (the untouched original still accepted), truncated / extended / forged goodbyes refused without a kick, reordered packets accepted, a packet older than the window refused, a fuzz of 20 000 mutated sealed packets both ways (nothing delivered, the session goes on); a pinned key that does not match, the wrong password or none, a man in the middle who swaps the server key, trust on first use holding a reconnect to the first key, an old (version 1) client refused with the reason; 600 reliable messages each way (4 B – 3.5 KB, fragmented ones too) arrive exactly once and in order under 20% loss, 10% duplication, 10% reordering and jitter; fragmentation up to the cap and expiry; handshake rejections (wrong version, wrong project, full server, a forged token, a short request, no server); rate-limit kick; resume after a timeout, from a new process, a random or stale secret (a new client, not that one), expiry; snapshot replication with delta compression (an idle snapshot under 12 bytes); interest with hysteresis and hidden scene objects; prediction and reconciliation converging under 80 ± 20 ms and 10% loss, the clamp, a cheating input refused; RPC kinds, ownership, argument types, forged messages, AnyClient, rate limit, no session; a client reconnecting and a killed one resuming its player; graph RPCs, replicated variables with Event.Rep, connection events; format 7 validation, migration and the bytecode |
-| `ctest -R NetworkIntegration` | `Tests/network_integration_test.py` (above): real processes, the conditioner, a SIGKILL and a resume, state agreement, RPC effects, RTT and bandwidth in `build/NetworkIntegration/summary.json`; the server's identity file and password, the clients pinning its key, a wrong password and a wrong pinned key refused, the session file's secret owner-only |
+| `ZaminTests --filter 'Net*'` (30 tests: 18 in `Tests/NetworkTests.cpp`, 12 in `Tests/NetworkGameTests.cpp`) | `NetworkGameTests.cpp`: a scene change on two clients with SceneManagers (no snapshot before ready, generations, events once per client, the DontDestroyOnLoad entity with its network id on every side, additive load and unload, the server game's own load followed); a client that can never load kicked after the timeout (`LoadTimeout`) while the other goes on; a late joiner into the changed scene (Net.ClientConnected, not a scene event; a scene object destroyed before it came is gone) and a killed client resumed into it with its player; the graph nodes (Net.ServerLoadScene on a client does nothing, Event.NetworkSceneLoaded on every side) and format 8 (format 7 loads unchanged, a format 7 file with a format 8 node refused); entity references (spawn order with a one-entity snapshot budget - nothing written while pending -, different UUIDs per side, RPC arguments both ways incl. an RPC before its entity's snapshot, arrays, scene objects by UUID, null after a despawn); lag compensation with 150 ms of RTT (hits with, misses without, 6 times in a row; the rewind length; RewindScope; the debug view), the cap (50 ms: clamped, missed), the graph node, the hitbox shapes; quantization error bounds and exact steps, deltas reproducing the server's state under loss / duplication / reordering (and the float path), fewer bytes than floats |
+| `NetworkTests.cpp` (18) | codec round trips and bounds; a fuzz of every decoder and of a server; the crypto wrappers (seal / open with another key, nonce, aad, a changed byte; X25519 with a low-order key; the replay window; identity key files); every packet encrypted (a marker and the resume secret never on the wire), replayed packets dropped, every byte of a held packet tampered in turn and refused (the untouched original still accepted), truncated / extended / forged goodbyes refused without a kick, reordered packets accepted, a packet older than the window refused, a fuzz of 20 000 mutated sealed packets both ways (nothing delivered, the session goes on); a pinned key that does not match, the wrong password or none, a man in the middle who swaps the server key, trust on first use holding a reconnect to the first key, an old (version 1) client refused with the reason; 600 reliable messages each way (4 B – 3.5 KB, fragmented ones too) arrive exactly once and in order under 20% loss, 10% duplication, 10% reordering and jitter; fragmentation up to the cap and expiry; handshake rejections (wrong version, wrong project, full server, a forged token, a short request, no server); rate-limit kick; resume after a timeout, from a new process, a random or stale secret (a new client, not that one), expiry; snapshot replication with delta compression (an idle snapshot under 12 bytes); interest with hysteresis and hidden scene objects; prediction and reconciliation converging under 80 ± 20 ms and 10% loss, the clamp, a cheating input refused; RPC kinds, ownership, argument types, forged messages, AnyClient, rate limit, no session; a client reconnecting and a killed one resuming its player; graph RPCs, replicated variables with Event.Rep, connection events; format 7 validation, migration and the bytecode |
+| `ctest -R NetworkIntegration` | `Tests/network_integration_test.py` (above): real processes, the conditioner, a SIGKILL and a resume, state agreement, RPC effects, RTT and bandwidth in `build/NetworkIntegration/summary.json`; the server's identity file and password, the clients pinning its key, a wrong password and a wrong pinned key refused, the session file's secret owner-only; the lobby -> arena change with both clients and the rounds, the killed client resumed into the changed scene, compensated hits that would have missed |
 | `ctest -R BenchNetSmoke` | `ZaminBench --net` small: every client connected, a snapshot every tick, interest, positions equal to the server's |
 | `ctest -R SampleNetArena` | NetArena alone in the Player: the bot collects coins through its server RPC and multicast |
-| `Tests/network_editor_test.py` | the real editor under xvfb: a graph RPC call node from the node library, a new RPC with a parameter, then Play with 3 players through the 100 ms / 5% loss preset and a password — the Network panel lists both clients with their RTT, the graph spawned a player for each, the Security section says encrypted with the host's key, a test client with the wrong password is refused with that reason, Stop ends everything |
+| `Tests/network_editor_test.py` | the real editor under xvfb: a graph RPC call node from the node library, a new RPC with a parameter (saved as format 8), then Play with 3 players through the 100 ms / 5% loss preset and a password — the Network panel lists both clients with their RTT, the lobby loads the arena on every side (generation 1, both clients ready) and the graph spawned a player in it for each, **Load on every side** loads it again (generation 2) and both client processes follow, the snapshots are quantized, the Security section says encrypted with the host's key, a test client with the wrong password is refused with that reason, Stop ends everything |

@@ -2259,7 +2259,10 @@ script (`ZM_REPLICATED` fields, graph variables marked **Replicated**) to every 
 `RelevanceRadius` of the client's own entity (0: the session's radius), or always with `AlwaysRelevant`. An entity
 that comes with the scene is matched by UUID on both sides; one spawned at runtime comes from its prefab
 (`Net::Spawn`, the **Net.Spawn** node). A client hides a scene object that is not relevant to it. Clients cannot
-change it: they send input and server RPCs for the entities they own. **Network Identity** in the inspector.
+change it: they send input and server RPCs for the entities they own. Its collider (Circle / Box 2D, Sphere / Box /
+Capsule 3D) is its **hitbox** for lag-compensated hit checks (`Net::RewoundRaycast`); an entity in the
+DontDestroyOnLoad scene keeps its network id across networked scene changes; `EntityRef` values that name it are mapped
+through its network id ([Networking.md](Networking.md#entity-references)). **Network Identity** in the inspector.
 
 <!-- gen:NetworkIdentityComponent -->
 _In the inspector: **Network Identity**; add with: **+ Component → Other → Network Identity (a networked object)**; in the scene file: `"NetworkIdentity"`._

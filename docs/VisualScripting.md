@@ -248,7 +248,7 @@ An error stops that graph instance and is printed to the console/debug panel.
 
 ## Saving, C++ and export
 
-`.zgraph` files are format version 7: version 2 added the `Enums` section and the `Enum` key of enum-typed pins, variables and locals;
+`.zgraph` files are format version 8: version 2 added the `Enums` section and the `Enum` key of enum-typed pins, variables and locals;
 version 3 added the `Structs` section (each struct's `Fields`: name, type, default and, for an enum field, `Enum`) and the `Struct` key
 of struct-typed pins, variables and locals; version 4 added the `Macros` section (each macro's `Inputs`/`Outputs`, `Exec` pins
 included), the `Macro` key of a macro's body nodes, the `ArrayEnum` type and struct fields of struct type; version 5 added the `Curve`
@@ -256,12 +256,14 @@ type (its literals: `{"Keys": [{"Time", "Value", "Mode", "In", "Out"}, ...]}`), 
 Parent.Call/Parent.Event nodes; version 6 added the `Natives` section (the signatures of the C++ methods the graph's
 `Native.Call`/`Native.Pure` nodes call: `Static`, `Pure`, `Inputs`, `Outputs`, `Tooltip`; only the ones in use are saved); version 7
 added networking (the `Rpcs` section - each RPC's `Kind`, `Reliable`, `AnyClient`, `Params` -, the `Replicated` key of a variable and
-the [networking nodes](#networking)). A child's file holds only its own members. Version 1-6 files load unchanged, including legacy
-Function/Call nodes, typed functions, enums, structs, macros, curves, parents and native calls; the window header says `(format 6:
-saving writes format 7)` until the graph is saved. An enum
+the [networking nodes](#networking)); version 8 added networked scene changes and lag compensation (the `Net.ServerLoadScene`,
+`Event.NetworkSceneLoaded` and `Net.RewoundRaycast` nodes). A child's file holds only its own members. Version 1-7 files load
+unchanged, including legacy Function/Call nodes, typed functions, enums, structs, macros, curves, parents, native calls and
+networking; the window header says `(format 7: saving writes format 8)` until the graph is saved. An enum
 type in a version 1 file, a struct type in a version 1 or 2 file, macros, enum arrays or nested struct fields in a version 1-3 file,
 curves, a parent, renames or Parent nodes in a version 1-4 file, native method calls in a version 1-5 file, RPCs, replicated
-variables or networking nodes in a version 1-6 file, or a newer version is rejected.
+variables or networking nodes in a version 1-6 file, the scene change / lag compensation nodes in a version 1-7 file, or a newer
+version is rejected.
 
 A graph runs in the engine's existing `NativeScriptComponent` lifecycle through the built-in `Zamin.VisualGraph` host.
 That is why either C++ or a visual graph is attached to an entity's single script slot. On an entity with a C++ script the attach button says clearly that it replaces it.
@@ -337,7 +339,8 @@ VisualWorkshop's eight graphs: 47 KB of JSON → 10 KB of bytecode (4.6x smaller
 
 ## Networking
 
-Graphs take part in a networked game ([Networking.md](Networking.md)) with format 7:
+Graphs take part in a networked game ([Networking.md](Networking.md)) with format 7 (8 for the scene change and lag
+compensation nodes):
 
 - **Graph RPCs**: the **Network RPCs** section of the properties column defines them - a name, the kind (**Server**: a client calls
   it, the server runs it, for the graph's entity the client owns or for any entity with **Any client**; **Client**: the server calls
@@ -351,12 +354,22 @@ Graphs take part in a networked game ([Networking.md](Networking.md)) with forma
   with the entity's snapshot); `Event.Rep` (Name: the variable) runs on a client when a value that differs arrives.
 - **Role and ownership**: `Net.IsServer`, `Net.IsClient`, `Net.IsOwner` (Target), `Net.LocalClient`, `Net.OwnerOf` (Target),
   `Net.OwnedEntity` (Client). Without a session the graph is its own server (`Net.IsServer` true, RPCs run at once).
-- **Connections and spawns** (server): `Event.ClientConnected` / `Event.ClientDisconnected` (Client; the editor's host is client 0),
-  `Net.Spawn` (Path, Position, Owner → the entity; nothing on a client), `Net.Despawn` (Target).
+- **Connections and spawns** (server): `Event.ClientConnected` / `Event.ClientDisconnected` (Client; the editor's host is client 0;
+  a new client once it has the server's scenes), `Net.Spawn` (Path, Position, Owner → the entity; nothing on a client),
+  `Net.Despawn` (Target). Entity values (variables, RPC parameters) name spawned entities on every side (by network id).
+- **Scene changes** (format 8, [Networking.md](Networking.md#scene-changes)): `Net.ServerLoadScene` (Path, Additive → Value) loads a
+  scene on every side - the server's own in the background, every client follows behind its loading screen (false on a client;
+  without a session the game loads it); `Event.NetworkSceneLoaded` (→ Client, Generation, Scene) runs once a player is in the new
+  scenes: on the server for each client and the host (spawn its player there), on a client for itself.
+- **Lag compensation** (format 8, [Networking.md](Networking.md#lag-compensation)): `Net.RewoundRaycast` (Origin, Direction, Distance,
+  Client → Hit, Entity, Point, Distance, Rewound) - a pure node: a ray against the networked hitboxes (their colliders) where the client
+  saw them; Client -1 is the client of the server RPC running now (the shooter), the graph's own entity is left out; Rewound is how far
+  back (seconds, at most 0.3).
 
 Validation: an unknown RPC, the call node of another kind, two handlers of one RPC, `Event.Rep` of a variable that is not
 replicated, reserved (`Name`, `Sender`, `In`, `Then`) or duplicate parameter names, more than 32 RPCs / 16 parameters / 64
-replicated variables. NetArena's `ArenaRules.zgraph` spawns a player for every client that connects, counts the joins in a
+replicated variables. NetArena's `ArenaRules.zgraph` spawns a player for every client that connects and for every client that came
+from the lobby (`Event.NetworkSceneLoaded`), counts the joins in a
 replicated variable (its `Event.Rep` prints `BLUEPRINT_NET joins=N` on the clients), and has a server RPC `Horn` any client may
 call (H) that multicasts `Honk`. Tests: `ZaminTests --filter NetGraph`, `Tests/network_editor_test.py`.
 

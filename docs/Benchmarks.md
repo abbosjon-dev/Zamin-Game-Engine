@@ -194,12 +194,35 @@ statistics); the canvas now culls what is off screen: 80 nodes / 99 wires, 17 93
 replicated field changes now and then) and C clients, each in its own scene, over an in-process `LoopbackNetwork` on a manual clock
 (CPU time only: no sockets, no waiting). Every client owns one entity, so distance-based interest decides what it gets. Reported: the
 session's tick (snapshots, deltas, interest, inputs), the whole server frame, a client frame (decode, apply, interpolate), bytes sent
-per client a second, entities per client snapshot; invariants (exit code 3): every client connected, a snapshot every tick, fewer
-entities than exist per client, and with the world standing still every entity a client shows is where the server has it.
+per client a second, entities per client snapshot, entity updates a second per client and the bytes of one (snapshot
+quantization: `--precision` sets the position / scale step, 0 for 32-bit floats), and lag compensation at the end of the run
+(every entity gets a hitbox: the tick with their history, a rewound raycast against all of them and one against them as they are
+now); invariants (exit code 3): every client connected, a snapshot every tick, fewer entities than exist per client, and with
+the world standing still every entity a client shows is where the server has it.
 
 ```bash
-build-release/bin/ZaminBench --net [--clients 64] [--entities 1000] [--seconds 5] [--radius 30] [--budget 900] [--json net.json]
+build-release/bin/ZaminBench --net [--clients 64] [--entities 1000] [--seconds 5] [--radius 30] [--budget 900] [--precision 0.001] [--json net.json]
 ```
+
+### Baseline (2026-11-29, networking v3: quantized snapshots)
+
+The same computer and settings, the same day for every column (7 runs each, interleaved, the best; `Tests/Baselines/net-release.json`
+holds the quantized one with a note): v2 is the build before networking v3 (commit `6c55f5b`), v3 floats is `--precision 0`.
+
+| Measure | v2 | v3 floats | v3 quantized (1 mm, 0.0005 rad) |
+|---|---|---|---|
+| Session tick (server) | 6.87 ms | 6.89 ms | 7.00 ms (it encodes 77% more entity updates) |
+| Server frame | 7.15 ms | 7.17 ms | 7.27 ms |
+| Client frame | 1.12 ms | 1.10 ms | 1.22 ms (decodes 77% more) |
+| Bytes an entity update (with the headers) | - | 15.9 B | 8.0 B |
+| Entity updates a second per client (900-byte budget) | - | 1 777 | 3 145 |
+| Sent per client | 28 236 B/s (the budget) | 28 267 B/s | 25 045 B/s (the budget is no longer always full) |
+| Without a budget (`--budget 100000`, one run) | - | 49.3 KB/s, 60 packets/s | 25.1 KB/s, 30 packets/s |
+| Lag compensation: 1000 hitboxes | - | - | the tick 7.43 ms with their history; a rewound raycast 138 µs (54 µs against them now) |
+
+The machine measured v2 at 6.11 ms the day before: the times moved with the machine (a shared VM), not with the code - which is
+why every column here comes from the same session. The scene change, entity reference and lag compensation code costs nothing
+measurable while unused (v2 6.87 vs v3 floats 6.89 ms).
 
 ### Baseline (2026-11-28, transport version 2: encrypted)
 

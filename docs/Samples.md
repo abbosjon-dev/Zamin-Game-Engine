@@ -137,13 +137,20 @@ lap time.
 ![Net Arena](images/game-netarena.jpg)
 
 `Projects/NetArena` ([Networking.md](Networking.md), generator `Tools/samples/gen_netarena.py`, C++ in
-`Projects/NetArena/Source/NetArena.cpp`): a 2D arena for 2+ players. Each player moves its square with predicted movement (a
-`Predict` Network Transform: WASD / the left stick), collects coins with **Space** - a server RPC the server checks (the coin must
-be within reach of where the server has the player) before it adds to the replicated score and multicasts a burst effect - and can
-sound a horn with **H** (a graph RPC). The C++ `ArenaDirector` keeps six coins on the field (networked spawns) and shows the
-scoreboard and the connection (RTT, loss, KB/s); the `ArenaRules` graph spawns a player for every client that connects
-(`Net.Spawn`), counts the joins in a replicated variable with an `Event.Rep`, and has the `Horn` server RPC (any client) that
-multicasts `Honk`. Alone (Play, `ZAMIN_DEMO=1`) it is its own server with one player.
+`Projects/NetArena/Source/NetArena.cpp`): a lobby and a 2D arena for 2+ players. The game starts in the **Lobby**: the
+server's `LobbyDirector` waits for two players (or 8 s with anyone), counts down (replicated) and loads the **Arena** on every
+side - a [networked scene change](Networking.md#scene-changes): the clients load it behind their loading screen and the server
+waits for each. In the arena each player moves its square with predicted movement (a `Predict` Network Transform: WASD / the
+left stick), collects coins with **Space** - a server RPC the server checks (the coin must be within reach of where the server
+has the player) before it adds to the replicated score and multicasts a burst effect -, fires a **hitscan shot** at the nearest
+other player with **F** - a server RPC checked with [lag compensation](Networking.md#lag-compensation) (where the shooter saw the
+target; the server logs the verdict next to the uncompensated one), a hit adds to the replicated Hits - and can sound a horn with
+**H** (a graph RPC). The C++ `ArenaDirector` keeps six coins on the field (networked spawns), starts a new round (the Arena again,
+on every side) every `RoundSeconds` (120) and shows the scoreboard and the connection (RTT, loss, KB/s, the round); the
+`ArenaRules` graph spawns a player for every client that came from the lobby (`Event.NetworkSceneLoaded`) or connects later
+(`Event.ClientConnected`), counts the joins in a replicated variable with an `Event.Rep`, and has the `Horn` server RPC (any
+client) that multicasts `Honk`. The players' circle colliders are their hitboxes. Alone (Play, `ZAMIN_DEMO=1`) it is its own
+server with one player: the lobby goes straight on.
 
 ```bash
 ./build/bin/ZaminPlayer Projects/NetArena --server                          # a dedicated server (port 7777)
@@ -152,7 +159,8 @@ multicasts `Honk`. Alone (Play, `ZAMIN_DEMO=1`) it is its own server with one pl
 ```
 
 Tests: `ctest -R SampleNetArena` (alone, the bot collects coins), `ctest -R NetworkIntegration` (a server and two bot clients as
-processes, one killed and resumed), `Tests/network_editor_test.py` (the editor's Play with 3 players).
+processes: lobby -> arena and the rounds on every side, compensated hits, one client killed and resumed into the changed scene),
+`Tests/network_editor_test.py` (the editor's Play with 3 players: the lobby loads the arena on every side, the panel loads it again).
 
 ## The older samples
 

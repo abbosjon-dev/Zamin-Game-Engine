@@ -27,6 +27,18 @@ milestone starts, add a section for it ([CONTRIBUTING.md](CONTRIBUTING.md#9-the-
   resume secret derived on both sides (never sent), an optional pinned server key (`--server-key`, trust on first use
   otherwise), server identity files and a password; the Network panel's Security section; old clients refused with the
   reason. +16 bytes and about 2.5 µs of seal + open per packet.
+- **Networking v3** (session protocol 2, [docs/Networking.md](docs/Networking.md#scene-changes)): **networked scene
+  changes** - the server drives them (`Session::LoadScene`, `Net.ServerLoadScene`, or its game's own loads), clients
+  load the scene generation in the background behind a loading screen and say they are ready, the server sends
+  nothing of the new scenes before that and kicks a client that takes longer than `SceneLoadTimeout`; late joiners and
+  resumed clients get the current scenes, additive scenes and DontDestroyOnLoad entities follow; **entity references**
+  (`EntityRef` fields, Entity graph variables and RPC arguments) mapped through network ids, pending until the entity
+  arrives, null once it is gone; **lag compensation** - a second of networked hitbox history on the server,
+  `Session::RewoundRaycast` / `RewindScope` / the `Net.RewoundRaycast` node against where the client saw them (its
+  view time travels with its input and RPCs), capped at 0.3 s, with a debug view; **quantized snapshots** (1 mm,
+  0.0005 rad; the change from the baseline in steps): half the bytes per entity update. `.zgraph` format 8 (format 1-7
+  files load unchanged); the dedicated server runs a `SceneManager` (headless); NetArena has a lobby, rounds and
+  lag-compensated hitscan shots; the Network panel shows scene generations, readiness, snapshot sizes and rewinds.
 - **Key chords** read the modifiers held when their key went down (`Zamin/ImGui/KeyChordPress.h`): a Ctrl released in the
   same frame right after the S (xdotool, a quick chord) no longer loses Ctrl+S in the code editor or the other panels.
 

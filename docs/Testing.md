@@ -328,7 +328,7 @@ itself: the lines that would change in the whole code base must not exceed 3.5 %
 | `DocsCheck` | `docs` | `Tests/docs_check.py` - the documentation agrees with the code (section 10) |
 | `DocsSnippets` | `docs` | `Tests/docs_snippets.py` - the script classes of the documentation compile |
 | `BenchEcsSmoke`, `BenchSerializeSmoke`, `BenchCombatSmoke`, `BenchPhysicsSmoke`, `BenchAnimationSmoke`, `BenchSliceStressSmoke`, `BenchGraphsSmoke`, `BenchNetSmoke` | `bench` | the benchmarks at a small size (with the invariants of the stress benchmarks) |
-| `NetworkIntegration` | `network;slow` | `Tests/network_integration_test.py`: a dedicated server and two headless bot clients of NetArena as separate processes through the link conditioner (50 ± 10 ms each way, 5% loss), one client killed and resumed; state agreement, RPC effects, RTT, bandwidth (`build/NetworkIntegration/summary.json`) ([Networking.md](Networking.md#tests)) |
+| `NetworkIntegration` | `network;slow` | `Tests/network_integration_test.py`: a dedicated server and two headless bot clients of NetArena as separate processes through the link conditioner (50 ± 10 ms each way, 5% loss): the lobby loads the arena on every side, rounds change the scene again, one client killed after the change and resumed into it, lag-compensated hits; state agreement, RPC effects, RTT, bandwidth, scene load and rewind times (`build/NetworkIntegration/summary.json`) ([Networking.md](Networking.md#tests)) |
 | `EditorSmoke` | `gui;slow` | `Tests/editor_smoke.sh` |
 | `ScriptHotReload` | `gui;slow` | `Tests/hot_reload_test.sh` |
 | `ExportTest` | `gui;slow` | `Tests/export_test.sh` (Platformer2D) |

@@ -63,6 +63,9 @@ namespace Zamin {
         // Replaces the desired set, including its dependency closure. Invalid/oversized requests
         // leave it unchanged. Removing a cell cancels/discards staging, not an activated scene.
         // Failed requests retry only after removal and re-addition. Same set retains generations.
+        // The order queued reads start in: these cells first (as listed), then the rest in dependency order.
+        // A dependency still waits for what it depends on. Unknown ids are ignored.
+        void SetPriority(const std::vector<UUID>& cells);
         bool SetWanted(const std::vector<UUID>& cells, std::string& error);
         // Requeues one wanted cell with a fresh generation, preserving other requests. Already
         // transferred jobs remain the caller's responsibility; their late results must be discarded.

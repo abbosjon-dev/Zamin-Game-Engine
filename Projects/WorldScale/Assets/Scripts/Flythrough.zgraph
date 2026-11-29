@@ -1,0 +1,427 @@
+{
+ "Format": "Zamin.VisualGraph",
+ "Version": 9,
+ "Nodes": [
+  {
+   "ID": 1,
+   "Kind": "Event.Update",
+   "X": 0,
+   "Y": 0,
+   "Inputs": {}
+  },
+  {
+   "ID": 2,
+   "Kind": "Get.Number",
+   "X": 0,
+   "Y": 200,
+   "Inputs": {
+    "Name": "T"
+   }
+  },
+  {
+   "ID": 3,
+   "Kind": "Add",
+   "X": 260,
+   "Y": 200,
+   "Inputs": {}
+  },
+  {
+   "ID": 4,
+   "Kind": "Set.Number",
+   "X": 260,
+   "Y": 0,
+   "Inputs": {
+    "Name": "T"
+   }
+  },
+  {
+   "ID": 5,
+   "Kind": "Multiply",
+   "X": 520,
+   "Y": 200,
+   "Inputs": {
+    "B": 0.2604166666666667
+   }
+  },
+  {
+   "ID": 6,
+   "Kind": "Cos",
+   "X": 780,
+   "Y": 160,
+   "Inputs": {}
+  },
+  {
+   "ID": 7,
+   "Kind": "Sin",
+   "X": 780,
+   "Y": 300,
+   "Inputs": {}
+  },
+  {
+   "ID": 8,
+   "Kind": "Multiply",
+   "X": 1040,
+   "Y": 160,
+   "Inputs": {
+    "B": 153.6
+   }
+  },
+  {
+   "ID": 9,
+   "Kind": "Multiply",
+   "X": 1040,
+   "Y": 300,
+   "Inputs": {
+    "B": 153.6
+   }
+  },
+  {
+   "ID": 10,
+   "Kind": "Add",
+   "X": 1300,
+   "Y": 160,
+   "Inputs": {
+    "B": 256.0
+   }
+  },
+  {
+   "ID": 11,
+   "Kind": "Add",
+   "X": 1300,
+   "Y": 300,
+   "Inputs": {
+    "B": 256.0
+   }
+  },
+  {
+   "ID": 12,
+   "Kind": "MakeVec3",
+   "X": 1560,
+   "Y": 200,
+   "Inputs": {
+    "Y": 50
+   }
+  },
+  {
+   "ID": 13,
+   "Kind": "SetPosition",
+   "X": 1820,
+   "Y": 0,
+   "Inputs": {}
+  },
+  {
+   "ID": 14,
+   "Kind": "Negate",
+   "X": 1040,
+   "Y": 440,
+   "Inputs": {}
+  },
+  {
+   "ID": 15,
+   "Kind": "Atan2",
+   "X": 1300,
+   "Y": 440,
+   "Inputs": {}
+  },
+  {
+   "ID": 16,
+   "Kind": "MakeVec3",
+   "X": 1560,
+   "Y": 440,
+   "Inputs": {
+    "X": -0.3
+   }
+  },
+  {
+   "ID": 17,
+   "Kind": "SetRotation",
+   "X": 2080,
+   "Y": 0,
+   "Inputs": {}
+  },
+  {
+   "ID": 18,
+   "Kind": "World.IsCellLoaded",
+   "X": 1820,
+   "Y": 440,
+   "Inputs": {}
+  },
+  {
+   "ID": 19,
+   "Kind": "Set.Bool",
+   "X": 2340,
+   "Y": 0,
+   "Inputs": {
+    "Name": "UnderCellLoaded"
+   }
+  },
+  {
+   "ID": 20,
+   "Kind": "Event.WorldCellLoaded",
+   "X": 0,
+   "Y": 700,
+   "Inputs": {}
+  },
+  {
+   "ID": 21,
+   "Kind": "Get.Number",
+   "X": 260,
+   "Y": 820,
+   "Inputs": {
+    "Name": "Loaded"
+   }
+  },
+  {
+   "ID": 22,
+   "Kind": "Add",
+   "X": 520,
+   "Y": 820,
+   "Inputs": {
+    "B": 1
+   }
+  },
+  {
+   "ID": 23,
+   "Kind": "Set.Number",
+   "X": 780,
+   "Y": 700,
+   "Inputs": {
+    "Name": "Loaded"
+   }
+  },
+  {
+   "ID": 24,
+   "Kind": "Event.WorldCellUnloaded",
+   "X": 0,
+   "Y": 900,
+   "Inputs": {}
+  },
+  {
+   "ID": 25,
+   "Kind": "Get.Number",
+   "X": 260,
+   "Y": 1020,
+   "Inputs": {
+    "Name": "Unloaded"
+   }
+  },
+  {
+   "ID": 26,
+   "Kind": "Add",
+   "X": 520,
+   "Y": 1020,
+   "Inputs": {
+    "B": 1
+   }
+  },
+  {
+   "ID": 27,
+   "Kind": "Set.Number",
+   "X": 780,
+   "Y": 900,
+   "Inputs": {
+    "Name": "Unloaded"
+   }
+  }
+ ],
+ "Links": [
+  {
+   "From": 2,
+   "Output": "Value",
+   "To": 3,
+   "Input": "A"
+  },
+  {
+   "From": 1,
+   "Output": "Delta",
+   "To": 3,
+   "Input": "B"
+  },
+  {
+   "From": 1,
+   "Output": "Then",
+   "To": 4,
+   "Input": "In"
+  },
+  {
+   "From": 3,
+   "Output": "Value",
+   "To": 4,
+   "Input": "Value"
+  },
+  {
+   "From": 3,
+   "Output": "Value",
+   "To": 5,
+   "Input": "A"
+  },
+  {
+   "From": 5,
+   "Output": "Value",
+   "To": 6,
+   "Input": "A"
+  },
+  {
+   "From": 5,
+   "Output": "Value",
+   "To": 7,
+   "Input": "A"
+  },
+  {
+   "From": 6,
+   "Output": "Value",
+   "To": 8,
+   "Input": "A"
+  },
+  {
+   "From": 7,
+   "Output": "Value",
+   "To": 9,
+   "Input": "A"
+  },
+  {
+   "From": 8,
+   "Output": "Value",
+   "To": 10,
+   "Input": "A"
+  },
+  {
+   "From": 9,
+   "Output": "Value",
+   "To": 11,
+   "Input": "A"
+  },
+  {
+   "From": 10,
+   "Output": "Value",
+   "To": 12,
+   "Input": "X"
+  },
+  {
+   "From": 11,
+   "Output": "Value",
+   "To": 12,
+   "Input": "Z"
+  },
+  {
+   "From": 4,
+   "Output": "Then",
+   "To": 13,
+   "Input": "In"
+  },
+  {
+   "From": 12,
+   "Output": "Value",
+   "To": 13,
+   "Input": "Vector"
+  },
+  {
+   "From": 6,
+   "Output": "Value",
+   "To": 14,
+   "Input": "A"
+  },
+  {
+   "From": 7,
+   "Output": "Value",
+   "To": 15,
+   "Input": "Y"
+  },
+  {
+   "From": 14,
+   "Output": "Value",
+   "To": 15,
+   "Input": "X"
+  },
+  {
+   "From": 15,
+   "Output": "Value",
+   "To": 16,
+   "Input": "Y"
+  },
+  {
+   "From": 13,
+   "Output": "Then",
+   "To": 17,
+   "Input": "In"
+  },
+  {
+   "From": 16,
+   "Output": "Value",
+   "To": 17,
+   "Input": "Vector"
+  },
+  {
+   "From": 12,
+   "Output": "Value",
+   "To": 18,
+   "Input": "Position"
+  },
+  {
+   "From": 17,
+   "Output": "Then",
+   "To": 19,
+   "Input": "In"
+  },
+  {
+   "From": 18,
+   "Output": "Value",
+   "To": 19,
+   "Input": "Value"
+  },
+  {
+   "From": 21,
+   "Output": "Value",
+   "To": 22,
+   "Input": "A"
+  },
+  {
+   "From": 20,
+   "Output": "Then",
+   "To": 23,
+   "Input": "In"
+  },
+  {
+   "From": 22,
+   "Output": "Value",
+   "To": 23,
+   "Input": "Value"
+  },
+  {
+   "From": 25,
+   "Output": "Value",
+   "To": 26,
+   "Input": "A"
+  },
+  {
+   "From": 24,
+   "Output": "Then",
+   "To": 27,
+   "Input": "In"
+  },
+  {
+   "From": 26,
+   "Output": "Value",
+   "To": 27,
+   "Input": "Value"
+  }
+ ],
+ "Variables": {
+  "T": {
+   "Type": "Number",
+   "Default": 0
+  },
+  "Loaded": {
+   "Type": "Number",
+   "Default": 0
+  },
+  "Unloaded": {
+   "Type": "Number",
+   "Default": 0
+  },
+  "UnderCellLoaded": {
+   "Type": "Bool",
+   "Default": false
+  }
+ }
+}

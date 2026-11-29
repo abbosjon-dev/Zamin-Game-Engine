@@ -7386,10 +7386,11 @@ TEST(ComponentKeysMatchSceneFiles)
     e.AddComponent<FormationComponent>();
     e.AddComponent<NetworkIdentityComponent>();
     e.AddComponent<NetworkTransformComponent>();
+    e.AddComponent<StreamingSourceComponent>();
     e.AddComponent<NativeScriptComponent>().ClassName = "TestScript";
 
     const auto& types = ComponentRegistry::GetTypes();
-    CHECK(types.size() == 79);
+    CHECK(types.size() == 80);
     CHECK(types.front().Key == "Transform");
     std::vector<std::string> keys = ComponentRegistry::GetKeys(e);
     CHECK(keys.size() == types.size());

@@ -1,4 +1,4 @@
-add_executable(ZaminTests NetworkTests.cpp NetworkGameTests.cpp SliceUILayoutTests.cpp LoadoutModelTests.cpp LoadoutWorldTests.cpp ProjectileModelTests.cpp EffectModelTests.cpp CombatWorldTests.cpp CombatEffectTests.cpp CombatSaveTests.cpp CombatAuthoringTests.cpp CombatWorkshopTests.cpp LanternKeeperTests.cpp BeaconPassTests.cpp QuestModelTests.cpp QuestWorldTests.cpp GameplayUIModelTests.cpp GameplayUITests.cpp SaveModelTests.cpp SaveWorldTests.cpp TransferTests.cpp SliceEngineTests.cpp BrainModelTests.cpp GameplayAITests.cpp RulesModelTests.cpp GameplayRulesTests.cpp GameplayMathTests.cpp GameplayRuntimeTests.cpp AnimatorControllerTests.cpp AnimatorRuntimeTests.cpp BlueprintTests.cpp BlueprintNativeTests.cpp NavRecoveryTests.cpp NavCrowdTests.cpp NavQueryQueueTests.cpp NavAtlasTests.cpp ZaminTests.cpp WorldCheckpointTests.cpp ResidencyTerrainNavTests.cpp WorldStreamingTests.cpp WorldAssetStreamingTests.cpp WorldCellLoaderTests.cpp WorldManifestTests.cpp PackedFoliageTests.cpp ModuleABITests.cpp TerrainFoliageTests.cpp CodeDocumentTests.cpp LspTests.cpp VisualGraphTests.cpp TerrainTests.cpp TerrainLODTests.cpp TerrainStreamingTests.cpp AtlasCookTests.cpp TilemapVisibilityTests.cpp SafetyTests.cpp EditorServicesTests.cpp TestFramework.cpp DebugDrawShippingCheck.cpp)
+add_executable(ZaminTests NetworkTests.cpp NetworkGameTests.cpp SliceUILayoutTests.cpp LoadoutModelTests.cpp LoadoutWorldTests.cpp ProjectileModelTests.cpp EffectModelTests.cpp CombatWorldTests.cpp CombatEffectTests.cpp CombatSaveTests.cpp CombatAuthoringTests.cpp CombatWorkshopTests.cpp LanternKeeperTests.cpp BeaconPassTests.cpp QuestModelTests.cpp QuestWorldTests.cpp GameplayUIModelTests.cpp GameplayUITests.cpp SaveModelTests.cpp SaveWorldTests.cpp TransferTests.cpp SliceEngineTests.cpp BrainModelTests.cpp GameplayAITests.cpp RulesModelTests.cpp GameplayRulesTests.cpp GameplayMathTests.cpp GameplayRuntimeTests.cpp AnimatorControllerTests.cpp AnimatorRuntimeTests.cpp BlueprintTests.cpp BlueprintNativeTests.cpp NavRecoveryTests.cpp NavCrowdTests.cpp NavQueryQueueTests.cpp NavAtlasTests.cpp ZaminTests.cpp WorldPartitionTests.cpp WorldCheckpointTests.cpp ResidencyTerrainNavTests.cpp WorldStreamingTests.cpp WorldAssetStreamingTests.cpp WorldCellLoaderTests.cpp WorldManifestTests.cpp PackedFoliageTests.cpp ModuleABITests.cpp TerrainFoliageTests.cpp CodeDocumentTests.cpp LspTests.cpp VisualGraphTests.cpp TerrainTests.cpp TerrainLODTests.cpp TerrainStreamingTests.cpp AtlasCookTests.cpp TilemapVisibilityTests.cpp SafetyTests.cpp EditorServicesTests.cpp TestFramework.cpp DebugDrawShippingCheck.cpp)
 target_link_libraries(ZaminTests PRIVATE Zamin ZaminEditorSupport)
 # The sample projects are read by some tests (their assets must stay valid).
 target_compile_definitions(ZaminTests PRIVATE ZAMIN_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
@@ -94,7 +94,7 @@ add_custom_target(update_render_references
 # particles per case, the profiler's scopes with --profile. Run build/bin/ZaminBench, or the
 # particle_bench target (--nav: the navigation benchmark, the nav_bench target).
 add_executable(ZaminBench ParticleBench.cpp NavBench.cpp PrefabBench.cpp RenderBench.cpp EcsBench.cpp SerializeBench.cpp FontBench.cpp CombatBench.cpp
-    PhysicsBench.cpp AnimationBench.cpp SliceStressBench.cpp FoliageBench.cpp TerrainTilesBench.cpp GraphBench.cpp NetBench.cpp)
+    PhysicsBench.cpp AnimationBench.cpp SliceStressBench.cpp FoliageBench.cpp TerrainTilesBench.cpp GraphBench.cpp NetBench.cpp WorldBench.cpp)
 target_link_libraries(ZaminBench PRIVATE Zamin)
 set_target_properties(ZaminBench PROPERTIES BUILD_RPATH "${CMAKE_BINARY_DIR}/bin")
 zamin_target_settings(ZaminBench)
@@ -387,6 +387,11 @@ if(ZAMIN_FOLIAGE_XVFB_RUN)
     add_test(NAME BenchTerrainTilesSmoke COMMAND ${CMAKE_COMMAND} -E env LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
         ${ZAMIN_FOLIAGE_XVFB_RUN} -a -s "-screen 0 1600x900x24 -nolisten tcp" $<TARGET_FILE:ZaminBench> --terrain-tiles --tiles 6 --resolution 65 --frames 20 --size 640x360)
     set_tests_properties(BenchTerrainTilesSmoke PROPERTIES LABELS "gui;bench" TIMEOUT 600)
+    # World partition v2 (ZaminBench --world, Tests/WorldBench.cpp) on the committed 8 x 8 WorldScale seed: the camera's
+    # flythrough with every --check gate (persistence, budgets, the CPU-time hitch gate, physics, a cancellation).
+    add_test(NAME BenchWorldSmoke COMMAND ${CMAKE_COMMAND} -E env LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
+        ${ZAMIN_FOLIAGE_XVFB_RUN} -a -s "-screen 0 1600x900x24 -nolisten tcp" $<TARGET_FILE:ZaminBench> --world --size 320x180 --check)
+    set_tests_properties(BenchWorldSmoke PROPERTIES LABELS "gui;bench;world" TIMEOUT 600)
 endif()
 
 
@@ -449,6 +454,14 @@ endif()
 
 if(Python3_Interpreter_FOUND AND UNIX)
     add_test(NAME LinuxDependencyInstaller COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/Tests/install_linux_dependencies_test.py)
+endif()
+
+# The large world: a 32 x 32 WorldScale generated at test time (Tools/samples/gen_world_scale.py), flown through out and
+# back with one and two streaming sources (Tests/world_scale_test.py: persistence, budgets, CPU-time hitches, physics).
+if(Python3_Interpreter_FOUND AND ZAMIN_FOLIAGE_XVFB_RUN)
+    add_test(NAME WorldScaleFlythrough COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/Tests/world_scale_test.py
+        --build ${CMAKE_BINARY_DIR} --out ${CMAKE_BINARY_DIR}/WorldScale)
+    set_tests_properties(WorldScaleFlythrough PROPERTIES LABELS "gui;world;slow" TIMEOUT 1800 RUN_SERIAL TRUE)
 endif()
 
 if(Python3_Interpreter_FOUND AND TARGET WorldWorkshop3D AND TARGET WorldWorkshop2D)

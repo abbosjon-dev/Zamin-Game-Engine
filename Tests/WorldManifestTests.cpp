@@ -98,7 +98,9 @@ TEST(WorldManifestUntrustedInputIsBoundedAndTransactional)
     invalid.Cells[0].DeclaredGPUBytes = WorldManifest::MaxDeclaredBytesPerCell + 1;
     CHECK(!invalid.Validate(error));
     auto j = original;
-    j["Version"] = 2;
+    j["Version"] = WorldManifest::Version + 1; // a future version
+    reject(j);
+    j["Version"] = 0;
     reject(j);
     j = original;
     j["Cells"][0]["ID"] = "0x00000000000003";

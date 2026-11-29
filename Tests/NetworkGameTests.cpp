@@ -588,10 +588,10 @@ TEST(NetGraphFormat8MigrationAndRefusal)
     connected.Kind = "Event.ClientConnected";
     plain.Nodes.push_back(connected);
     auto j = plain.Serialize();
-    CHECK(j["Version"] == 8 && Graph::FormatVersion == 8);
+    CHECK(j["Version"] == Graph::FormatVersion && Graph::FormatVersion == 9);
     j["Version"] = 7;
     Graph loaded = Graph::Parse(j);
-    CHECK(loaded.SourceVersion == 7 && loaded.Variables.at("Joins").Replicated && loaded.Nodes.size() == 1 && loaded.Serialize()["Version"] == 8);
+    CHECK(loaded.SourceVersion == 7 && loaded.Variables.at("Joins").Replicated && loaded.Nodes.size() == 1 && loaded.Serialize()["Version"] == Graph::FormatVersion);
     // The scene change and lag compensation nodes in a format 7 file are refused; format 8 takes them.
     for (const char* kind : { "Net.ServerLoadScene", "Event.NetworkSceneLoaded", "Net.RewoundRaycast" })
     {

@@ -71,6 +71,24 @@ namespace Zamin {
             // GPU objects is main-thread work as well.
             uint64_t MaxAssetReleaseBytesPerFrame = 32ull * 1024 * 1024;
             std::vector<std::string> Layers{ "main" };
+            // ---- world partition v2 (.zworld version 2; a version 1 definition reads with all of these off).
+            // Cells are ranked by a priority: the distance to the nearest streaming source (StreamingSourceComponent
+            // entities of the anchor, SetSources, else the camera) divided by its weight, times up to
+            // (1 + ViewDirectionWeight) for a cell behind the source's forward axis. The admission, the background
+            // reads, the builds and - under a budget - the evictions follow it (the lowest priority goes first).
+            double ViewDirectionWeight = 0; // 0 .. 8
+            // Cells of these layers are wanted wherever the sources are and never evicted (a level's persistent
+            // part: the roads, the quest givers); they count against the budgets first. Not required in Layers.
+            std::vector<std::string> AlwaysLoadedLayers;
+            // A cell's changed state (moved, destroyed, adopted entities) survives its unload: captured in RAM as it
+            // leaves and loaded back from that snapshot (SetCaptureOnUnload). SaveCheckpoint writes it to disk.
+            bool PersistCellState = false;
+            // The Declared CPU / GPU budgets count each cell at the larger of its declared estimate and what it was
+            // measured at: the heap (MemoryStats::GetHeapInUse) and the tracked mesh / texture bytes its entities
+            // freed when it last unloaded (and the GPU growth while it built, with one build at a time). A cell that
+            // does not fit evicts lower-priority cells instead of waiting (budget eviction by priority).
+            bool MeasuredBudgets = false;
+            uint32_t MaxSources = 16; // streaming sources considered (the highest weights first), 1 .. 256
             bool Validate(std::string& error) const;
         };
         struct CellInfo
@@ -84,6 +102,21 @@ namespace Zamin {
             // Tracked GPU bytes its staged assets asked for when they were last measured (0: unknown).
             uint64_t MeasuredGPUBytes = 0;
             bool Held = false; // kept out by a residency limit
+            // ---- world partition v2
+            double Priority = 0;          // lower loads first (the distance to the nearest source / weight, view factor)
+            double Distance = 0;          // to the nearest source, its radius scale applied
+            bool AlwaysLoaded = false;    // in one of Policy::AlwaysLoadedLayers
+            uint64_t MeasuredCPUBytes = 0; // heap its entities freed at its last unload (0: not measured yet)
+            size_t SourceBytes = 0;       // its scene file (or state snapshot) as last read
+            uint64_t Loads = 0, Unloads = 0, Cancellations = 0; // since the world started
+        };
+        // A point the world streams around (WorldStreaming::SetSources, or a StreamingSourceComponent).
+        struct Source
+        {
+            glm::dvec3 Position{ 0 };
+            glm::dvec3 Forward{ 0 }; // zero: no view direction
+            double RadiusScale = 1, Weight = 1;
+            UUID Entity{ 0 };        // the component's entity (0: given by the host)
         };
         enum class CommandKind
         {
@@ -156,6 +189,14 @@ namespace Zamin {
             size_t ResidencyBlocked = 0;     // cells held out right now (cooling down, or too large for what is free)
             uint64_t MemoryReleases = 0;     // times freed heap memory was handed back to the system under an RSS limit
             double PeakMemoryReleaseMilliseconds = 0; // on its helper thread, not in a frame
+            // ---- world partition v2
+            size_t Sources = 0;               // streaming sources this tick
+            uint64_t Cancellations = 0;       // cells that stopped being wanted before they became active
+            uint64_t PriorityEvictions = 0;   // active cells given up for higher-priority ones under a budget
+            // The budgets' accounting (Policy::MeasuredBudgets: max(declared, measured) per admitted cell).
+            uint64_t AccountedCPU = 0, AccountedGPU = 0, PeakAccountedCPU = 0, PeakAccountedGPU = 0;
+            uint64_t BudgetOvershootFrames = 0; // ticks that ended over a budget (a measurement grew a cell)
+            uint64_t HeapBytes = 0, PeakHeapBytes = 0; // MemoryStats::GetHeapInUse, sampled every 30 ticks and at unloads
         };
         static bool LoadDefinition(const std::filesystem::path& file, WorldManifest& manifest, Policy& policy, std::string& error);
         static bool SaveDefinition(const std::filesystem::path& file, const WorldManifest& manifest, const Policy& policy, std::string& error);
@@ -168,6 +209,14 @@ namespace Zamin {
         // Host between frames: a deterministic camera path / tool can override the render camera.
         void SetViewerOverride(const glm::dvec3& viewer);
         void ClearViewerOverride();
+        // Host between frames: streaming sources besides the anchor's StreamingSourceComponent entities - a
+        // dedicated server passes its connected players here. The viewer override, when set, replaces them all.
+        void SetSources(std::vector<Source> sources);
+        std::vector<Source> GetSources() const; // the ones the last tick used
+        // Whether the cell is active now / the cell whose bounds hold a world position in the selected layers
+        // (0: none). Safe in callbacks (read only).
+        bool IsCellLoaded(UUID cell) const;
+        UUID CellAt(const glm::dvec3& position) const;
         void RetryFailures();
         // Host between frames, honors the same per-frame eviction allowance.
         size_t TrimCaches();

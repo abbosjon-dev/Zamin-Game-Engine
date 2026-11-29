@@ -1,0 +1,887 @@
+{
+ "Format": "ZaminWorld",
+ "Version": 2,
+ "Name": "WorldScale",
+ "Origin": [
+  0,
+  -64,
+  0
+ ],
+ "CellSize": [
+  64.0,
+  256,
+  64.0
+ ],
+ "Cells": [
+  {
+   "ID": "0000000000000001",
+   "Coordinate": [
+    0,
+    0,
+    0
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_0_0.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "0000000000000002",
+   "Coordinate": [
+    1,
+    0,
+    0
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_1_0.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "0000000000000003",
+   "Coordinate": [
+    2,
+    0,
+    0
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_2_0.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "0000000000000004",
+   "Coordinate": [
+    3,
+    0,
+    0
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_3_0.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "0000000000000005",
+   "Coordinate": [
+    4,
+    0,
+    0
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_4_0.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "0000000000000006",
+   "Coordinate": [
+    5,
+    0,
+    0
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_5_0.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "0000000000000007",
+   "Coordinate": [
+    6,
+    0,
+    0
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_6_0.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "0000000000000008",
+   "Coordinate": [
+    7,
+    0,
+    0
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_7_0.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "0000000000000009",
+   "Coordinate": [
+    0,
+    0,
+    1
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_0_1.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "000000000000000a",
+   "Coordinate": [
+    1,
+    0,
+    1
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_1_1.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "000000000000000b",
+   "Coordinate": [
+    2,
+    0,
+    1
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_2_1.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "000000000000000c",
+   "Coordinate": [
+    3,
+    0,
+    1
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_3_1.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "000000000000000d",
+   "Coordinate": [
+    4,
+    0,
+    1
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_4_1.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "000000000000000e",
+   "Coordinate": [
+    5,
+    0,
+    1
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_5_1.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "000000000000000f",
+   "Coordinate": [
+    6,
+    0,
+    1
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_6_1.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "0000000000000010",
+   "Coordinate": [
+    7,
+    0,
+    1
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_7_1.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "0000000000000011",
+   "Coordinate": [
+    0,
+    0,
+    2
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_0_2.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "0000000000000012",
+   "Coordinate": [
+    1,
+    0,
+    2
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_1_2.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "0000000000000013",
+   "Coordinate": [
+    2,
+    0,
+    2
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_2_2.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "0000000000000014",
+   "Coordinate": [
+    3,
+    0,
+    2
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_3_2.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "0000000000000015",
+   "Coordinate": [
+    4,
+    0,
+    2
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_4_2.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "0000000000000016",
+   "Coordinate": [
+    5,
+    0,
+    2
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_5_2.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "0000000000000017",
+   "Coordinate": [
+    6,
+    0,
+    2
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_6_2.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "0000000000000018",
+   "Coordinate": [
+    7,
+    0,
+    2
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_7_2.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "0000000000000019",
+   "Coordinate": [
+    0,
+    0,
+    3
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_0_3.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "000000000000001a",
+   "Coordinate": [
+    1,
+    0,
+    3
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_1_3.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "000000000000001b",
+   "Coordinate": [
+    2,
+    0,
+    3
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_2_3.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "000000000000001c",
+   "Coordinate": [
+    3,
+    0,
+    3
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_3_3.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "000000000000001d",
+   "Coordinate": [
+    4,
+    0,
+    3
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_4_3.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "000000000000001e",
+   "Coordinate": [
+    5,
+    0,
+    3
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_5_3.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "000000000000001f",
+   "Coordinate": [
+    6,
+    0,
+    3
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_6_3.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "0000000000000020",
+   "Coordinate": [
+    7,
+    0,
+    3
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_7_3.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "0000000000000021",
+   "Coordinate": [
+    0,
+    0,
+    4
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_0_4.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "0000000000000022",
+   "Coordinate": [
+    1,
+    0,
+    4
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_1_4.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "0000000000000023",
+   "Coordinate": [
+    2,
+    0,
+    4
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_2_4.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "0000000000000024",
+   "Coordinate": [
+    3,
+    0,
+    4
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_3_4.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "0000000000000025",
+   "Coordinate": [
+    4,
+    0,
+    4
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_4_4.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "0000000000000026",
+   "Coordinate": [
+    5,
+    0,
+    4
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_5_4.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "0000000000000027",
+   "Coordinate": [
+    6,
+    0,
+    4
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_6_4.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "0000000000000028",
+   "Coordinate": [
+    7,
+    0,
+    4
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_7_4.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "0000000000000029",
+   "Coordinate": [
+    0,
+    0,
+    5
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_0_5.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "000000000000002a",
+   "Coordinate": [
+    1,
+    0,
+    5
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_1_5.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "000000000000002b",
+   "Coordinate": [
+    2,
+    0,
+    5
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_2_5.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "000000000000002c",
+   "Coordinate": [
+    3,
+    0,
+    5
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_3_5.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "000000000000002d",
+   "Coordinate": [
+    4,
+    0,
+    5
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_4_5.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "000000000000002e",
+   "Coordinate": [
+    5,
+    0,
+    5
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_5_5.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "000000000000002f",
+   "Coordinate": [
+    6,
+    0,
+    5
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_6_5.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "0000000000000030",
+   "Coordinate": [
+    7,
+    0,
+    5
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_7_5.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "0000000000000031",
+   "Coordinate": [
+    0,
+    0,
+    6
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_0_6.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "0000000000000032",
+   "Coordinate": [
+    1,
+    0,
+    6
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_1_6.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "0000000000000033",
+   "Coordinate": [
+    2,
+    0,
+    6
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_2_6.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "0000000000000034",
+   "Coordinate": [
+    3,
+    0,
+    6
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_3_6.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "0000000000000035",
+   "Coordinate": [
+    4,
+    0,
+    6
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_4_6.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "0000000000000036",
+   "Coordinate": [
+    5,
+    0,
+    6
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_5_6.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "0000000000000037",
+   "Coordinate": [
+    6,
+    0,
+    6
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_6_6.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "0000000000000038",
+   "Coordinate": [
+    7,
+    0,
+    6
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_7_6.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "0000000000000039",
+   "Coordinate": [
+    0,
+    0,
+    7
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_0_7.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "000000000000003a",
+   "Coordinate": [
+    1,
+    0,
+    7
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_1_7.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "000000000000003b",
+   "Coordinate": [
+    2,
+    0,
+    7
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_2_7.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "000000000000003c",
+   "Coordinate": [
+    3,
+    0,
+    7
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_3_7.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "000000000000003d",
+   "Coordinate": [
+    4,
+    0,
+    7
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_4_7.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "000000000000003e",
+   "Coordinate": [
+    5,
+    0,
+    7
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_5_7.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "000000000000003f",
+   "Coordinate": [
+    6,
+    0,
+    7
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_6_7.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "0000000000000040",
+   "Coordinate": [
+    7,
+    0,
+    7
+   ],
+   "Layer": "main",
+   "Scene": "Scenes/Cells/Cell_7_7.zscene",
+   "CPUBytes": 393216,
+   "GPUBytes": 262144,
+   "Dependencies": []
+  },
+  {
+   "ID": "0000000000010000",
+   "Coordinate": [
+    0,
+    0,
+    0
+   ],
+   "Layer": "landmarks",
+   "Scene": "Scenes/Landmarks/Waystone_0_0.zscene",
+   "CPUBytes": 16384,
+   "GPUBytes": 4096,
+   "Dependencies": []
+  }
+ ],
+ "Streaming": {
+  "LoadRadius": 160,
+  "UnloadRadius": 208,
+  "MainThreadMilliseconds": 3,
+  "AxisMask": 5,
+  "Layers": [
+   "main"
+  ],
+  "MaxResidentCells": 72,
+  "MaxResidentEntities": 200000,
+  "MaxEntitiesPerCell": 4096,
+  "MaxBuildingCells": 1,
+  "MaxActivationsPerFrame": 1,
+  "MaxUnloadsPerFrame": 2,
+  "MaxResolveEntitiesPerFrame": 48,
+  "DeclaredCPUBytes": 25165824,
+  "DeclaredGPUBytes": 16777216,
+  "ViewDirectionWeight": 1.5,
+  "AlwaysLoadedLayers": [
+   "landmarks"
+  ],
+  "PersistCellState": true,
+  "MeasuredBudgets": true,
+  "MaxSources": 16
+ }
+}

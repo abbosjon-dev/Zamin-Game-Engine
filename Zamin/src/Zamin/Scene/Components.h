@@ -3435,6 +3435,24 @@ namespace Zamin {
         float InterpolationDelay = 0.1f;
     };
 
+    /// Where a streamed world (WorldStreaming, a .zworld) loads its cells around: every active entity with this
+    /// component in the world's anchor scene is a streaming source - the player, a vehicle, a server's every
+    /// connected player. With none, the primary camera is the one source. A cell is wanted when it is within the
+    /// policy's LoadRadius x RadiusScale of any source (kept until UnloadRadius x RadiusScale: hysteresis); the
+    /// nearest cells load first, those ahead of a source's forward axis (UseViewDirection) before those behind it,
+    /// and a source with a larger Weight goes before one with a smaller.
+    struct StreamingSourceComponent
+    {
+        bool Enabled = true;
+        /// Multiplies the policy's load and unload radii for this source (0.1 .. 16).
+        float RadiusScale = 1.0f;
+        /// The loading priority against other sources (> 0): distances to this source count as distance / Weight.
+        float Weight = 1.0f;
+        /// Cells ahead of the source's forward axis (-Z in 3D, +X in 2D XY worlds) load before those behind it
+        /// (the policy's ViewDirectionWeight says how much).
+        bool UseViewDirection = true;
+    };
+
     /// Puts a C++ script on the entity: ClassName is a class registered with ZM_REGISTER_SCRIPT, Fields
     /// the values its ZM_FIELD members get. Play mode creates the instance (Instance) and runs it.
     struct NativeScriptComponent
@@ -3572,5 +3590,5 @@ namespace Zamin {
                                          UILayoutGroupComponent, UILayoutElementComponent, UINavigationComponent, UIAnimationComponent, UIButtonComponent,
                                          UIImageComponent, UISliderComponent, UIToggleComponent, UIProgressBarComponent, UIInputFieldComponent, UIMaskComponent,
                                          UIScrollViewComponent, AudioSourceComponent, AudioListenerComponent, AmbientZoneComponent, FootstepsComponent,
-                                         BoneAttachmentComponent, SubSceneComponent, NetworkIdentityComponent, NetworkTransformComponent, NativeScriptComponent, EditorMetadataComponent, PrefabLinkComponent>;
+                                         BoneAttachmentComponent, SubSceneComponent, NetworkIdentityComponent, NetworkTransformComponent, StreamingSourceComponent, NativeScriptComponent, EditorMetadataComponent, PrefabLinkComponent>;
 }

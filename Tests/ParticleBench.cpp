@@ -48,6 +48,10 @@
 // headless) - thousands of nodes, deep typed call chains, nested loops and macros: load, validate, bytecode cook, VM
 // load from the source and from the cooked file, execution with and without the VM profiler, source and cooked sizes.
 //
+// ZaminBench --world [--project <folder>] [--speed M] [--sources N] [--check] [--json <file>]: a flythrough of a large
+// streamed world instead (WorldBench.cpp, a GL context) - world partition v2: loads, unloads, cancellations, evictions,
+// the CPU / GPU budgets, RSS, the streaming update's main-thread CPU time p50 / p99 / max and hitches, persistence.
+//
 // ZaminBench --foliage [--instances N] [--frames N] [--json <file>]: a dense packed foliage scene instead
 // (FoliageBench.cpp, a GL context: Tests/foliage_bench.sh) - ~1M instances, CPU against GPU compute culling, with and
 // without HLOD: frame time, culling time (CPU and GPU), draw calls, instances per LOD, HLOD cells.
@@ -74,6 +78,7 @@ using namespace Zamin;
 using PS = ParticleSystemComponent;
 
 int RunNavBench(int agents, int size, int frames, int jobs); // NavBench.cpp
+int RunWorldBench(int argc, char** argv);                    // WorldBench.cpp
 int RunPrefabBench(int instances, const char* jsonFile);   // PrefabBench.cpp
 int RunRenderBench(int argc, char** argv);                  // RenderBench.cpp
 int RunEcsBench(int entities, int frames, const char* jsonFile); // EcsBench.cpp
@@ -514,6 +519,8 @@ int main(int argc, char** argv)
             return RunGraphBench(argc, argv);
         else if (!std::strcmp(argv[i], "--net"))
             return RunNetBench(argc, argv);
+        else if (!std::strcmp(argv[i], "--world"))
+            return RunWorldBench(argc, argv);
         else if (!std::strcmp(argv[i], "--build-atlas") && i + 2 < argc)
         {
             // A tool for the sample generators: a sprite atlas from a folder of an asset directory, with the engine's packer.

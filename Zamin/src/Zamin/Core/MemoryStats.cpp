@@ -232,6 +232,16 @@ namespace Zamin {
 #endif
     }
 
+    uint64_t MemoryStats::GetHeapInUse()
+    {
+#if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 33))
+        const struct mallinfo2 info = mallinfo2();
+        return uint64_t(info.uordblks) + uint64_t(info.hblkhd);
+#else
+        return 0;
+#endif
+    }
+
     std::string MemoryStats::FormatBytes(uint64_t bytes)
     {
         if (bytes < 1024)

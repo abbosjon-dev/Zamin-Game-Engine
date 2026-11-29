@@ -1354,6 +1354,8 @@ namespace Zamin {
     bool PhysicsWorld3D::IsSleepingAllowed() const { return m_Impl->System->GetPhysicsSettings().mAllowSleeping; }
     float PhysicsWorld3D::GetTimeToSleep() const { return m_Impl->System->GetPhysicsSettings().mTimeBeforeSleep; }
 
+    uint32_t PhysicsWorld3D::GetBodyCount() const { return m_Impl->System ? m_Impl->System->GetNumBodies() : 0; }
+
     bool PhysicsWorld3D::IsBodySleeping(uint32_t bodyID) const
     {
         if (bodyID == 0xffffffff || !m_Impl->FindParts(bodyID))

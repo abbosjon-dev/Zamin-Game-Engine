@@ -234,6 +234,9 @@ namespace Zamin {
         float GetTimeToSleep() const;
         /// A dynamic / kinematic body of this world that sleeps now.
         bool IsBodySleeping(uint32_t bodyID) const;
+        /// The bodies in this world now (static ones included): streamed worlds check that a cell's colliders came
+        /// and went with it.
+        uint32_t GetBodyCount() const;
         /// Wakes the body / puts it to sleep at once (its velocities stop; it wakes again when hit).
         /// False for a static body or one not in this world.
         bool SetBodyAwake(uint32_t bodyID, bool awake);

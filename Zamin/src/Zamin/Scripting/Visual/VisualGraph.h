@@ -112,6 +112,8 @@ namespace Zamin::Visual {
     bool IsNetworkNode(const std::string& kind);
     // The networking nodes of format 8: Net.ServerLoadScene, Event.NetworkSceneLoaded, Net.RewoundRaycast.
     bool IsVersion8Node(const std::string& kind);
+    // The world streaming nodes of format 9: Event.WorldCellLoaded/Unloaded, World.IsCellLoaded, World.SetStreamingSource.
+    bool IsVersion9Node(const std::string& kind);
     // One named value of an enum. Values are integers within +-2^53 (exact in JSON); names and values are unique.
     struct EnumEntry
     {
@@ -290,7 +292,10 @@ namespace Zamin::Visual {
         // Version 8 added networked scene changes and lag compensation: the Net.ServerLoadScene,
         // Event.NetworkSceneLoaded and Net.RewoundRaycast nodes (Version8Node); version 1-7 files load unchanged and are
         // written back as version 8; a version 7 file with these nodes is refused.
-        static constexpr int FormatVersion = 8;
+        // Version 9 added world streaming: the Event.WorldCellLoaded/Unloaded, World.IsCellLoaded and
+        // World.SetStreamingSource nodes (Version9Node); version 1-8 files load unchanged and are written back as
+        // version 9; a version 8 file with these nodes is refused.
+        static constexpr int FormatVersion = 9;
         int SourceVersion = FormatVersion; // the version the graph was parsed from
         std::vector<Node> Nodes;
         std::vector<Link> Links;

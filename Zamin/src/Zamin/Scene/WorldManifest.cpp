@@ -202,7 +202,7 @@ namespace Zamin {
                     throw std::runtime_error("Duplicate world manifest key");
                 return true;
             });
-            if (!j.is_object() || j.at("Format") != "ZaminWorld" || ReadUnsigned(j.at("Version")) != Version)
+            if (!j.is_object() || j.at("Format") != "ZaminWorld" || (ReadUnsigned(j.at("Version")) < OldestVersion || ReadUnsigned(j.at("Version")) > Version))
                 throw std::runtime_error("Unsupported world manifest format/version");
             WorldManifest candidate;
             candidate.Name = j.at("Name").get<std::string>();

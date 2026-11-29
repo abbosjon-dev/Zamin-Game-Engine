@@ -4,6 +4,7 @@
 #include "Zamin/AI/NavMosaic.h"
 #include "Zamin/Scene/WorldCheckpoint.h"
 #include "Zamin/Scene/WorldCheckpointWriter.h"
+#include "Zamin/Scene/SceneSerializerJson.h"
 #include "Zamin/Core/ThreadClock.h"
 #include "Zamin/Project/Project.h"
 #include "Zamin/Asset/AssetImporter.h"
@@ -39,7 +40,9 @@ namespace Zamin {
             json links = json::array();
             for (const auto& l : p.NavigationLinks)
                 links.push_back({ { "ID", l.ID }, { "From", { l.From.x, l.From.y } }, { "To", { l.To.x, l.To.y } }, { "Cost", l.Cost }, { "Bidirectional", l.Bidirectional }, { "Enabled", l.Enabled } });
-            return { { "AsyncNavigation", p.AsyncNavigation }, { "NavigationQueryWorkers", p.NavigationQueryWorkers }, { "NavigationQueryCapacity", p.NavigationQueryCapacity }, { "NavigationQueryStarts", p.NavigationQueryStarts }, { "NavigationQueryResults", p.NavigationQueryResults }, { "NavigationLinks", links }, { "LoadRadius", p.LoadRadius }, { "UnloadRadius", p.UnloadRadius }, { "MainThreadMilliseconds", p.MainThreadMilliseconds }, { "AxisMask", p.AxisMask }, { "Layers", p.Layers }, { "MaxResidentCells", p.MaxResidentCells }, { "MaxResidentEntities", p.MaxResidentEntities }, { "MaxEntitiesPerCell", p.MaxEntitiesPerCell }, { "MaxBuildingCells", p.MaxBuildingCells }, { "MaxActivationsPerFrame", p.MaxActivationsPerFrame }, { "MaxUnloadsPerFrame", p.MaxUnloadsPerFrame }, { "MaxResolveEntitiesPerFrame", p.MaxResolveEntitiesPerFrame }, { "DeclaredCPUBytes", p.DeclaredCPUBytes }, { "DeclaredGPUBytes", p.DeclaredGPUBytes }, { "ObservedRSSLimitBytes", p.ObservedRSSLimitBytes }, { "RequestedGPULimitBytes", p.RequestedGPULimitBytes }, { "PressureResumeRatio", p.PressureResumeRatio }, { "EvictOnPressure", p.EvictOnPressure }, { "PressureCooldownFrames", p.PressureCooldownFrames }, { "CacheEntriesPerKind", p.CacheEntriesPerKind }, { "MaxCacheEvictionsPerFrame", p.MaxCacheEvictionsPerFrame }, { "AssetStreaming", p.AssetStreaming }, { "MaxAssetFilesPerCell", p.MaxAssetFilesPerCell }, { "MaxAssetUploadsPerFrame", p.MaxAssetUploadsPerFrame }, { "MaxAssetFileBytes", p.MaxAssetFileBytes }, { "MaxAssetBytesPerCell", p.MaxAssetBytesPerCell }, { "MaxStagedAssetBytes", p.MaxStagedAssetBytes }, { "MaxAssetUploadBytesPerFrame", p.MaxAssetUploadBytesPerFrame }, { "MaxAssetReleaseBytesPerFrame", p.MaxAssetReleaseBytesPerFrame }, { "NavigationMode", p.NavigationMode }, { "NavigationMaxCells", p.NavigationMaxCells } };
+            return { { "AsyncNavigation", p.AsyncNavigation }, { "NavigationQueryWorkers", p.NavigationQueryWorkers }, { "NavigationQueryCapacity", p.NavigationQueryCapacity }, { "NavigationQueryStarts", p.NavigationQueryStarts }, { "NavigationQueryResults", p.NavigationQueryResults }, { "NavigationLinks", links }, { "LoadRadius", p.LoadRadius }, { "UnloadRadius", p.UnloadRadius }, { "MainThreadMilliseconds", p.MainThreadMilliseconds }, { "AxisMask", p.AxisMask }, { "Layers", p.Layers }, { "MaxResidentCells", p.MaxResidentCells }, { "MaxResidentEntities", p.MaxResidentEntities }, { "MaxEntitiesPerCell", p.MaxEntitiesPerCell }, { "MaxBuildingCells", p.MaxBuildingCells }, { "MaxActivationsPerFrame", p.MaxActivationsPerFrame }, { "MaxUnloadsPerFrame", p.MaxUnloadsPerFrame }, { "MaxResolveEntitiesPerFrame", p.MaxResolveEntitiesPerFrame }, { "DeclaredCPUBytes", p.DeclaredCPUBytes }, { "DeclaredGPUBytes", p.DeclaredGPUBytes }, { "ObservedRSSLimitBytes", p.ObservedRSSLimitBytes }, { "RequestedGPULimitBytes", p.RequestedGPULimitBytes }, { "PressureResumeRatio", p.PressureResumeRatio }, { "EvictOnPressure", p.EvictOnPressure }, { "PressureCooldownFrames", p.PressureCooldownFrames }, { "CacheEntriesPerKind", p.CacheEntriesPerKind }, { "MaxCacheEvictionsPerFrame", p.MaxCacheEvictionsPerFrame }, { "AssetStreaming", p.AssetStreaming }, { "MaxAssetFilesPerCell", p.MaxAssetFilesPerCell }, { "MaxAssetUploadsPerFrame", p.MaxAssetUploadsPerFrame }, { "MaxAssetFileBytes", p.MaxAssetFileBytes }, { "MaxAssetBytesPerCell", p.MaxAssetBytesPerCell }, { "MaxStagedAssetBytes", p.MaxStagedAssetBytes }, { "MaxAssetUploadBytesPerFrame", p.MaxAssetUploadBytesPerFrame }, { "MaxAssetReleaseBytesPerFrame", p.MaxAssetReleaseBytesPerFrame }, { "NavigationMode", p.NavigationMode }, { "NavigationMaxCells", p.NavigationMaxCells },
+                     { "ViewDirectionWeight", p.ViewDirectionWeight }, { "AlwaysLoadedLayers", p.AlwaysLoadedLayers }, { "PersistCellState", p.PersistCellState },
+                     { "MeasuredBudgets", p.MeasuredBudgets }, { "MaxSources", p.MaxSources } };
         }
         bool ReadPolicy(const json& j, WorldStreaming::Policy& p, std::string& error)
         {
@@ -113,6 +116,12 @@ namespace Zamin {
                 }
             }
             if (j.contains("Layers")) p.Layers = j.at("Layers").get<std::vector<std::string>>();
+            // World partition v2 (definition version 2; absent in version 1 files: off).
+            read("ViewDirectionWeight", p.ViewDirectionWeight);
+            read("MaxSources", p.MaxSources);
+            flag("PersistCellState", p.PersistCellState);
+            flag("MeasuredBudgets", p.MeasuredBudgets);
+            if (j.contains("AlwaysLoadedLayers")) p.AlwaysLoadedLayers = j.at("AlwaysLoadedLayers").get<std::vector<std::string>>();
             return p.Validate(error);
         }
     }
@@ -152,15 +161,23 @@ namespace Zamin {
             error = "Invalid async navigation policy";
             return false;
         }
-        std::set<std::string> unique;
-        for (const auto& layer : Layers)
-            if (layer.empty() || layer.size() > 64 || !unique.insert(layer).second || !std::all_of(layer.begin(), layer.end(), [](unsigned char c) {
-                return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
-            }))
-            {
-                error = "Invalid streaming layer selection";
-                return false;
-            }
+        if (!std::isfinite(ViewDirectionWeight) || ViewDirectionWeight < 0 || ViewDirectionWeight > 8 || !MaxSources || MaxSources > 256 || AlwaysLoadedLayers.size() > 32)
+        {
+            error = "Invalid world partition policy";
+            return false;
+        }
+        for (const auto* list : { &Layers, &AlwaysLoadedLayers })
+        {
+            std::set<std::string> unique;
+            for (const auto& layer : *list)
+                if (layer.empty() || layer.size() > 64 || !unique.insert(layer).second || !std::all_of(layer.begin(), layer.end(), [](unsigned char c) {
+                    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
+                }))
+                {
+                    error = "Invalid streaming layer selection";
+                    return false;
+                }
+        }
         return true;
     }
     bool WorldStreaming::LoadDefinition(const std::filesystem::path& file, WorldManifest& manifest, Policy& policy, std::string& error)
@@ -257,6 +274,9 @@ namespace Zamin {
             uint64_t GPUAtBuild = 0; // tracked GPU requests when it began to build
             uint64_t HeldUntil = 0; // residency limit: not selected before this tick
             bool AwaitsRoom = false; // its measured assets did not fit under the GPU limit
+            bool BudgetDropped = false; // within reach of a source but left out by a budget (priority eviction)
+            uint32_t ImportWaits = 0;   // frames its import waited for a frame with budget left
+            uint64_t ChargedCPU = 0, ChargedGPU = 0; // what the budgets count for it while admitted
         };
         WorldManifest Manifest;
         Policy Rules;
@@ -269,6 +289,47 @@ namespace Zamin {
         std::vector<Mask> Closures;
         glm::dvec3 Viewer{ 0 };
         bool Override = false;
+        std::vector<Source> HostSources, Sources; // given by the host / used by the last tick
+        std::vector<size_t> OrderRank;            // a cell's place in the dependency order
+        std::vector<UUID> PriorityOrder;          // the wanted cells, dependencies first, by priority
+        // A cell not measured yet counts as the median of those that were (a world's cells are alike more often
+        // than not; one odd measurement does not move it): fewer evictions when its own measurement arrives. An
+        // admitted cell keeps what it was charged at admission (ChargedCPU / ChargedGPU), so a measurement arriving
+        // later never pushes the admitted set over a budget - the next admissions use it.
+        std::vector<uint64_t> MeasuredCPUs, MeasuredGPUs;
+        uint64_t TypicalCPU = 0, TypicalGPU = 0;
+        uint64_t EstimateCPU(size_t i) const
+        {
+            const uint64_t declared = Manifest.Cells[i].DeclaredCPUBytes, measured = Cells[i].Info.MeasuredCPUBytes;
+            if (!Rules.MeasuredBudgets) return declared;
+            return std::max(declared, measured ? measured : TypicalCPU);
+        }
+        uint64_t EstimateGPU(size_t i) const
+        {
+            const uint64_t declared = Manifest.Cells[i].DeclaredGPUBytes, measured = Cells[i].Info.MeasuredGPUBytes;
+            if (!Rules.MeasuredBudgets) return declared;
+            return std::max(declared, measured ? measured : TypicalGPU);
+        }
+        uint64_t CostCPU(size_t i) const { return Cells[i].Info.Admitted ? Cells[i].ChargedCPU : EstimateCPU(i); }
+        uint64_t CostGPU(size_t i) const { return Cells[i].Info.Admitted ? Cells[i].ChargedGPU : EstimateGPU(i); }
+        static uint64_t Median(std::vector<uint64_t> values)
+        {
+            if (values.empty()) return 0;
+            std::nth_element(values.begin(), values.begin() + values.size() / 2, values.end());
+            return values[values.size() / 2];
+        }
+        void Measured(uint64_t& field, uint64_t value, bool cpu)
+        {
+            if (value <= field) return;
+            auto& list = cpu ? MeasuredCPUs : MeasuredGPUs;
+            if (field)
+            {
+                if (auto it = std::find(list.begin(), list.end(), field); it != list.end()) *it = value;
+            }
+            else list.push_back(value);
+            field = value;
+            (cpu ? TypicalCPU : TypicalGPU) = Median(list);
+        }
         Stats Counters;
         std::unique_ptr<WorldCheckpoint> State, PendingState;
         bool CaptureOnUnload = false;
@@ -306,7 +367,10 @@ namespace Zamin {
                 }
             try
             {
-                auto doc = json::parse(SceneSerializer::SerializeEntities(*Anchor, entities, false));
+                // The JSON tree directly (no text round trip: this runs on the main thread as a cell leaves).
+                SceneSerializer::EntitySetWriteOptions options;
+                options.HiddenLocked = options.PrefabLinks = options.RootLink = false;
+                auto doc = SceneSerializerJson::EntitySetToJson(*Anchor, entities, options);
                 doc.erase("ZaminEntities");
                 doc.erase("Kind");
                 doc["Scene"] = Manifest.Cells[index].ScenePath;
@@ -317,7 +381,7 @@ namespace Zamin {
                         auto& value = entity["Transform"]["Translation"];
                         for (int axis = 0; axis < 3; ++axis) value[axis] = value.at(axis).get<double>() - offset[axis];
                     }
-                return state.Put(cell.Info.ID, doc.dump(), error);
+                return state.Put(cell.Info.ID, doc, error);
             }
             catch (const std::exception& e)
             {
@@ -458,7 +522,7 @@ namespace Zamin {
                     return false;
                 }
                 if (status.Stage != WorldAssetStager::State::Ready) return false;
-                cell.Info.MeasuredGPUBytes = std::max(cell.Info.MeasuredGPUBytes, status.GPUBytes);
+                Measured(cell.Info.MeasuredGPUBytes, status.GPUBytes, false);
                 if (!FitsGPULimit(cell, status.GPUBytes))
                 {
                     // Nothing of it is uploaded: back to dormant until that much is free (Select checks it).
@@ -515,7 +579,8 @@ namespace Zamin {
             for (size_t i = 0; i < Cells.size(); ++i)
             {
                 auto& cell = Cells[i];
-                if (!cell.Info.Admitted || cell.Distance <= 0 || (victim && cell.Distance <= victim->Distance)) continue;
+                // (the lowest priority: Priority grows with the distance to the sources and behind them)
+                if (!cell.Info.Admitted || cell.Info.AlwaysLoaded || cell.Distance <= 0 || (victim && cell.Info.Priority <= victim->Info.Priority)) continue;
                 bool needed = false;
                 for (size_t other = 0; other < Cells.size() && !needed; ++other)
                     needed = other != i && Cells[other].Info.Admitted && (Closures[other][i / 64] & (uint64_t(1) << (i % 64)));
@@ -728,6 +793,14 @@ namespace Zamin {
             Counters.PeakMemoryReleaseMilliseconds = std::max(previous.PeakMemoryReleaseMilliseconds, ReleaseMilliseconds.load());
             Counters.AssetRestages = previous.AssetRestages;
             Counters.AssetStreaming = bool(Stager);
+            Counters.Sources = Sources.size();
+            Counters.Cancellations = previous.Cancellations;
+            Counters.PriorityEvictions = previous.PriorityEvictions;
+            Counters.PeakAccountedCPU = previous.PeakAccountedCPU;
+            Counters.PeakAccountedGPU = previous.PeakAccountedGPU;
+            Counters.BudgetOvershootFrames = previous.BudgetOvershootFrames;
+            Counters.HeapBytes = previous.HeapBytes;
+            Counters.PeakHeapBytes = previous.PeakHeapBytes;
             if (Stager)
             {
                 Counters.Assets = Stager->GetStats();
@@ -755,14 +828,18 @@ namespace Zamin {
                 {
                     ++Counters.Admitted;
                     Counters.Entities += c.Info.Entities;
-                    Counters.DeclaredCPU += Manifest.Cells[i].DeclaredCPUBytes;
-                    Counters.DeclaredGPU += Manifest.Cells[i].DeclaredGPUBytes;
+                    Counters.DeclaredCPU += CostCPU(i);
+                    Counters.DeclaredGPU += CostGPU(i);
                 }
                 Counters.Active += c.Info.Stage == WorldRuntimeStage::Active;
                 Counters.Building += c.Info.Stage == WorldRuntimeStage::Building || c.Info.Stage == WorldRuntimeStage::Resolving || c.Info.Stage == WorldRuntimeStage::Staging;
                 Counters.Failed += c.Info.Stage == WorldRuntimeStage::Failed;
             }
             Counters.Loader = Loader->GetStats();
+            Counters.AccountedCPU = Counters.DeclaredCPU;
+            Counters.AccountedGPU = Counters.DeclaredGPU;
+            Counters.PeakAccountedCPU = std::max(Counters.PeakAccountedCPU, Counters.AccountedCPU);
+            Counters.PeakAccountedGPU = std::max(Counters.PeakAccountedGPU, Counters.AccountedGPU);
         }
         void Fail(Cell& cell, std::string error)
         {
@@ -777,6 +854,41 @@ namespace Zamin {
             cell.Info.Entities = 0;
             Recount();
         }
+        // The distance to the nearest source (its radius scale applied) and the priority (lower first): the
+        // distance / weight, times up to (1 + ViewDirectionWeight) for a cell behind the source.
+        void Rank(size_t i)
+        {
+            auto& c = Cells[i];
+            const auto& source = Manifest.Cells[i];
+            auto [min, max] = Manifest.Bounds(source);
+            const glm::dvec3 centre = (min + max) * 0.5;
+            double best = std::numeric_limits<double>::infinity(), priority = best;
+            for (const auto& s : Sources)
+            {
+                double distance = 0;
+                glm::dvec3 toward(0), forward(0);
+                for (int axis = 0; axis < 3; ++axis)
+                    if (Rules.AxisMask & (1u << axis))
+                    {
+                        const double delta = std::max({ min[axis] - s.Position[axis], 0.0, s.Position[axis] - max[axis] });
+                        distance += delta * delta;
+                        toward[axis] = centre[axis] - s.Position[axis];
+                        forward[axis] = s.Forward[axis];
+                    }
+                distance = std::sqrt(distance) / s.RadiusScale;
+                double rank = distance / s.Weight;
+                const double lt = glm::length(toward), lf = glm::length(forward);
+                if (distance > 0 && Rules.ViewDirectionWeight > 0 && lt > 1e-9 && lf > 1e-9)
+                {
+                    const double cosine = std::clamp(glm::dot(toward, forward) / (lt * lf), -1.0, 1.0);
+                    rank *= 1.0 + Rules.ViewDirectionWeight * (1.0 - cosine) * 0.5;
+                }
+                best = std::min(best, distance);
+                priority = std::min(priority, rank);
+            }
+            c.Distance = c.Info.Distance = Sources.empty() ? 0 : best;
+            c.Info.Priority = c.Info.AlwaysLoaded ? -1.0 : (Sources.empty() ? 0 : priority);
+        }
         void Select()
         {
             std::vector<std::pair<double, size_t>> candidates;
@@ -785,18 +897,15 @@ namespace Zamin {
                 auto& c = Cells[i];
                 const double radius = (c.Info.Admitted || c.Info.Desired) ? Rules.UnloadRadius : Rules.LoadRadius;
                 c.Info.Desired = false;
+                c.BudgetDropped = false;
                 const auto& source = Manifest.Cells[i];
-                if (std::find(Rules.Layers.begin(), Rules.Layers.end(), source.Layer) == Rules.Layers.end()) continue;
-                auto [min, max] = Manifest.Bounds(source);
-                double distance = 0;
-                for (int axis = 0; axis < 3; ++axis)
-                    if (Rules.AxisMask & (1u << axis))
-                    {
-                        const double delta = std::max({ min[axis] - Viewer[axis], 0.0, Viewer[axis] - max[axis] });
-                        distance += delta * delta;
-                    }
-                c.Distance = std::sqrt(distance);
-                if (distance <= radius * radius) candidates.emplace_back(distance, i);
+                c.Info.AlwaysLoaded = std::find(Rules.AlwaysLoadedLayers.begin(), Rules.AlwaysLoadedLayers.end(), source.Layer) != Rules.AlwaysLoadedLayers.end();
+                const bool layer = c.Info.AlwaysLoaded || std::find(Rules.Layers.begin(), Rules.Layers.end(), source.Layer) != Rules.Layers.end();
+                Rank(i);
+                if (!layer) continue;
+                // (an admitted cell holds its place against a slightly better one: no swapping back and forth
+                // at the edge of a budget while a source turns)
+                if (c.Info.AlwaysLoaded || c.Distance <= radius) candidates.emplace_back(c.Info.Admitted ? c.Info.Priority * 0.9 : c.Info.Priority, i);
             }
             std::sort(candidates.begin(), candidates.end());
             size_t count = 0;
@@ -857,6 +966,7 @@ namespace Zamin {
                 if (count + extraCount > Rules.MaxResidentCells)
                 {
                     ++Counters.BudgetBlocked;
+                    Cells[index].BudgetDropped = true;
                     continue;
                 }
                 uint64_t extraCPU = 0, extraGPU = 0;
@@ -864,12 +974,13 @@ namespace Zamin {
                     for (uint64_t bits = addition[word]; bits; bits &= bits - 1)
                     {
                         const size_t i = word * 64 + std::countr_zero(bits);
-                        extraCPU += Manifest.Cells[i].DeclaredCPUBytes;
-                        extraGPU += Manifest.Cells[i].DeclaredGPUBytes;
+                        extraCPU += CostCPU(i);
+                        extraGPU += CostGPU(i);
                     }
                 if (extraCPU > Rules.DeclaredCPUBytes - cpu || extraGPU > Rules.DeclaredGPUBytes - gpu)
                 {
                     ++Counters.BudgetBlocked;
+                    Cells[index].BudgetDropped = true;
                     continue;
                 }
                 for (size_t word = 0; word < chosen.size(); ++word) chosen[word] |= addition[word];
@@ -878,6 +989,26 @@ namespace Zamin {
                 gpu += extraGPU;
             }
             for (size_t i = 0; i < Cells.size(); ++i) Cells[i].Info.Desired = (chosen[i / 64] & (uint64_t(1) << (i % 64))) != 0;
+            // The wanted cells in the order their work goes: a dependency takes the best priority of what needs it
+            // (so it can never come after it), ties keep the dependency order.
+            std::vector<double> effective(Cells.size(), std::numeric_limits<double>::infinity());
+            std::vector<size_t> wanted;
+            for (size_t i = 0; i < Cells.size(); ++i)
+                if (Cells[i].Info.Desired)
+                {
+                    wanted.push_back(i);
+                    for (size_t word = 0; word < Closures[i].size(); ++word)
+                        for (uint64_t bits = Closures[i][word]; bits; bits &= bits - 1)
+                        {
+                            const size_t dependency = word * 64 + std::countr_zero(bits);
+                            effective[dependency] = std::min(effective[dependency], Cells[i].Info.Priority);
+                        }
+                }
+            std::sort(wanted.begin(), wanted.end(), [&](size_t a, size_t b) {
+                return effective[a] != effective[b] ? effective[a] < effective[b] : OrderRank[a] < OrderRank[b];
+            });
+            PriorityOrder.clear();
+            for (auto i : wanted) PriorityOrder.push_back(Cells[i].Info.ID);
         }
     };
 
@@ -935,6 +1066,9 @@ namespace Zamin {
             d->Index[manifest.Cells[i].ID] = i;
             d->Cells[i].Info.ID = manifest.Cells[i].ID;
         }
+        d->OrderRank.resize(manifest.Cells.size());
+        for (size_t rank = 0; rank < d->Order.size(); ++rank) d->OrderRank[d->Index.at(d->Order[rank])] = rank;
+        d->CaptureOnUnload = policy.PersistCellState;
         d->Closures.resize(manifest.Cells.size());
         for (auto id : d->Order)
         {
@@ -1025,9 +1159,41 @@ namespace Zamin {
             if (!result.Success) d.Counters.CheckpointError = result.Error;
             manager.GetEventBus().Emit("WorldCommandCompleted", result);
         }
-        if (!d.Override)
-            if (auto* render = manager.GetRenderScene())
-                if (auto camera = render->GetPrimaryCameraEntity()) d.Viewer = glm::dvec3(render->GetWorldTransform(camera)[3]);
+        // The streaming sources: the override alone (a camera path, a tool), else the anchor's Streaming Source
+        // entities and the host's, else the render camera.
+        d.Sources.clear();
+        if (d.Override) d.Sources.push_back({ d.Viewer, glm::dvec3(0), 1, 1, UUID(0) });
+        else
+        {
+            auto forwardOf = [&](const glm::mat4& world) {
+                // 3D: the -Z axis (a camera's view); an XY world: the +X axis (a 2D character's facing).
+                return d.Rules.AxisMask == 3 ? glm::dvec3(glm::normalize(glm::vec3(world[0]))) : glm::dvec3(-glm::normalize(glm::vec3(world[2])));
+            };
+            for (auto handle : d.Anchor->GetAllEntitiesWith<StreamingSourceComponent>())
+            {
+                Entity entity(handle, d.Anchor.get());
+                const auto& component = entity.GetComponent<StreamingSourceComponent>();
+                if (!component.Enabled || !d.Anchor->IsActiveInHierarchy(entity)) continue;
+                const glm::mat4 world = d.Anchor->GetWorldTransform(entity);
+                d.Sources.push_back({ glm::dvec3(world[3]), component.UseViewDirection ? forwardOf(world) : glm::dvec3(0),
+                                      std::clamp(double(component.RadiusScale), 0.1, 16.0), std::clamp(double(component.Weight), 0.01, 100.0), entity.GetUUID() });
+            }
+            d.Sources.insert(d.Sources.end(), d.HostSources.begin(), d.HostSources.end());
+            if (d.Sources.empty())
+                if (auto* render = manager.GetRenderScene())
+                    if (auto camera = render->GetPrimaryCameraEntity())
+                    {
+                        const glm::mat4 world = render->GetWorldTransform(camera);
+                        d.Sources.push_back({ glm::dvec3(world[3]), forwardOf(world), 1, 1, UUID(0) });
+                    }
+            std::erase_if(d.Sources, [](const Source& source) {
+                return !std::isfinite(source.Position.x) || !std::isfinite(source.Position.y) || !std::isfinite(source.Position.z) ||
+                       !std::isfinite(source.Forward.x) || !std::isfinite(source.Forward.y) || !std::isfinite(source.Forward.z);
+            });
+            std::stable_sort(d.Sources.begin(), d.Sources.end(), [](const Source& a, const Source& b) { return a.Weight > b.Weight; });
+            if (d.Sources.size() > d.Rules.MaxSources) d.Sources.resize(d.Rules.MaxSources);
+            if (!d.Sources.empty()) d.Viewer = d.Sources.front().Position;
+        }
         if (!std::isfinite(d.Viewer.x) || !std::isfinite(d.Viewer.y) || !std::isfinite(d.Viewer.z)) return;
         d.Select();
         if (d.PendingState)
@@ -1037,9 +1203,24 @@ namespace Zamin {
         {
             auto& c = d.Cells[d.Index.at(*it)];
             if (c.Info.Desired) continue;
+            // Already at rest (most of a large world, every tick): nothing to retire.
+            if (!c.Info.Admitted && c.Info.Stage == WorldRuntimeStage::Dormant && !c.Job && !c.SceneRef && c.Resolve.empty() && !c.Assets.Ticket &&
+                c.Assets.Textures.empty() && c.Assets.Models.empty() && c.Info.Error.empty())
+            {
+                c.Info.Held = c.HeldUntil > d.Tick || c.AwaitsRoom;
+                continue;
+            }
+            if (c.Info.Admitted && c.Info.Stage != WorldRuntimeStage::Active && c.Info.Stage != WorldRuntimeStage::Failed)
+            {
+                // No longer wanted before it became active (the source turned back): its read, build or uploads stop.
+                ++d.Counters.Cancellations;
+                ++c.Info.Cancellations;
+            }
             if (c.Info.Stage == WorldRuntimeStage::Active)
             {
-                if (unloads >= d.Rules.MaxUnloadsPerFrame) continue;
+                // Unloads are not urgent: after the first, the rest wait for a frame with time left (a capture of
+                // the cell's state serializes it on this thread).
+                if (unloads >= d.Rules.MaxUnloadsPerFrame || (unloads && Elapsed(start) >= d.Rules.MainThreadMilliseconds)) continue;
                 if (d.CaptureOnUnload && !d.PendingState)
                 {
                     std::string captureError;
@@ -1051,21 +1232,45 @@ namespace Zamin {
                     }
                     ++d.Counters.Captures;
                 }
+                // What its entities held is measured as they go (the heap they free: their components' data,
+                // bodies, meshes' CPU copies) - the cell's CPU cost under MeasuredBudgets from now on.
+                auto gpuTracked = [] { return MemoryStats::Get(MemoryCategory::Meshes).Bytes + MemoryStats::Get(MemoryCategory::Textures).Bytes; };
+                const uint64_t gpuBefore = gpuTracked();
+                const uint64_t heapBefore = MemoryStats::GetHeapInUse();
+                std::vector<Entity> leaving;
                 for (auto entity = c.Owned.rbegin(); entity != c.Owned.rend(); ++entity)
-                    if (auto live = d.Anchor->GetEntityByUUID(*entity)) d.Anchor->DestroyEntity(live);
+                    if (auto live = d.Anchor->GetEntityByUUID(*entity)) leaving.push_back(live);
+                d.Anchor->DestroyEntities(leaving); // one pass over the scene order for the whole cell
                 c.Owned.clear();
+                const uint64_t heapAfter = MemoryStats::GetHeapInUse();
+                if (heapBefore > heapAfter) d.Measured(c.Info.MeasuredCPUBytes, heapBefore - heapAfter, true);
+                // (and the GPU memory only it held: its meshes - terrain tiles, foliage batches; shared assets stay cached)
+                if (const uint64_t gpuAfter = gpuTracked(); gpuBefore > gpuAfter) d.Measured(c.Info.MeasuredGPUBytes, gpuBefore - gpuAfter, false);
+                d.Counters.HeapBytes = heapAfter;
+                d.Counters.PeakHeapBytes = std::max(d.Counters.PeakHeapBytes, heapBefore);
+                d.Counters.PriorityEvictions += c.BudgetDropped;
                 manager.GetEventBus().Emit("WorldCellUnloaded", CellEvent{ c.Info.ID, d.Manifest.Cells[d.Index.at(c.Info.ID)].ScenePath });
                 ++unloads;
                 ++d.Counters.Unloads;
+                ++c.Info.Unloads;
             }
             c.Job.reset();
             c.SceneRef.reset();
             d.ReleaseAssets(c, true); // (after the staged scene: its components hold no pending texture any more)
             c.Resolve.clear();
             c.Resolved = 0;
-            const auto measured = c.Info.MeasuredGPUBytes;
+            // What it was measured at and its history are remembered across visits.
+            auto kept = c.Info;
             c.Info = { c.Info.ID, WorldRuntimeStage::Dormant, false, false, 0, 0, {} };
-            c.Info.MeasuredGPUBytes = measured; // what its assets asked of the GPU is remembered across visits
+            c.Info.MeasuredGPUBytes = kept.MeasuredGPUBytes;
+            c.Info.MeasuredCPUBytes = kept.MeasuredCPUBytes;
+            c.Info.SourceBytes = kept.SourceBytes;
+            c.Info.Loads = kept.Loads;
+            c.Info.Unloads = kept.Unloads;
+            c.Info.Cancellations = kept.Cancellations;
+            c.Info.AlwaysLoaded = kept.AlwaysLoaded;
+            c.Info.Priority = kept.Priority;
+            c.Info.Distance = kept.Distance;
             c.Info.Held = c.HeldUntil > d.Tick || c.AwaitsRoom;
         }
         d.Recount();
@@ -1142,7 +1347,7 @@ namespace Zamin {
                 d.NextRSSAction = Clock::now() + std::chrono::milliseconds(750);
             }
         }
-        for (auto id : d.Order)
+        for (auto id : d.PriorityOrder)
         {
             const size_t index = d.Index.at(id);
             auto& c = d.Cells[index];
@@ -1160,24 +1365,30 @@ namespace Zamin {
                 d.Fail(c, "Runtime cell dependency failed");
                 continue;
             }
+            const uint64_t cpu = d.EstimateCPU(index), gpu = d.EstimateGPU(index);
             if (d.Counters.MemoryPressure || wait || d.Counters.Admitted >= d.Rules.MaxResidentCells ||
-                source.DeclaredCPUBytes > d.Rules.DeclaredCPUBytes - d.Counters.DeclaredCPU || source.DeclaredGPUBytes > d.Rules.DeclaredGPUBytes - d.Counters.DeclaredGPU) continue;
+                d.Counters.DeclaredCPU > d.Rules.DeclaredCPUBytes || d.Counters.DeclaredGPU > d.Rules.DeclaredGPUBytes ||
+                cpu > d.Rules.DeclaredCPUBytes - d.Counters.DeclaredCPU || gpu > d.Rules.DeclaredGPUBytes - d.Counters.DeclaredGPU) continue;
             c.Info.Admitted = true;
+            c.ChargedCPU = cpu;
+            c.ChargedGPU = gpu;
             c.Info.Stage = WorldRuntimeStage::Loading;
             ++d.Counters.Admitted;
-            d.Counters.DeclaredCPU += source.DeclaredCPUBytes;
-            d.Counters.DeclaredGPU += source.DeclaredGPUBytes;
+            d.Counters.DeclaredCPU += cpu;
+            d.Counters.DeclaredGPU += gpu;
         }
         std::vector<UUID> wanted;
         for (const auto& c : d.Cells)
             if (c.Info.Admitted) wanted.push_back(c.Info.ID);
         std::string error;
+        d.Loader->SetPriority(d.PriorityOrder); // the reads start with the most wanted
         if (!d.Loader->SetWanted(wanted, error)) return;
         d.Loader->Poll();
         size_t activations = 0, resolved = 0;
-        bool advanced = false;
+        // Unloads this frame took their share of the main-thread budget: builds / imports wait when it is spent.
+        bool advanced = unloads > 0;
         d.Recount();
-        for (auto id : d.Order)
+        for (auto id : d.PriorityOrder)
         {
             auto& c = d.Cells[d.Index.at(id)];
             if (!c.Info.Desired || !c.Info.Admitted || c.Info.Stage == WorldRuntimeStage::Active) continue;
@@ -1208,6 +1419,7 @@ namespace Zamin {
                 if (status.Stage != WorldCellStage::Ready || d.Counters.Building >= d.Rules.MaxBuildingCells) continue;
                 c.Job = d.Loader->TakeReady(id, status.Generation);
                 if (!c.Job) continue;
+                c.Info.SourceBytes = status.SourceBytes;
                 if (c.Job->GetEntityCount() > d.Rules.MaxEntitiesPerCell || c.Job->GetEntityCount() > d.Rules.MaxResidentEntities - d.Counters.Entities)
                 {
                     d.Fail(c, "Resident entity budget exceeded");
@@ -1298,6 +1510,14 @@ namespace Zamin {
                 }
                 if (failed) continue;
                 if (c.Resolved != c.Resolve.size() || activations >= d.Rules.MaxActivationsPerFrame) continue;
+                // The import (every entity into the anchor, bodies, scripts) is one piece: it starts in a frame
+                // whose budget is not spent yet - after a few frames of waiting, in any frame (no starvation).
+                if (Elapsed(start) >= d.Rules.MainThreadMilliseconds && c.ImportWaits < 8)
+                {
+                    ++c.ImportWaits;
+                    continue;
+                }
+                c.ImportWaits = 0;
                 try
                 {
                     c.Owned = d.Anchor->ImportStagedCell(*c.SceneRef, error);
@@ -1313,11 +1533,12 @@ namespace Zamin {
                     // (assets, generated meshes). Remembered for the GPU limit's admission.
                     if (d.Rules.MaxBuildingCells == 1)
                         if (const uint64_t now = AssetResidency::Inspect().RequestedGPUBytes; now > c.GPUAtBuild)
-                            c.Info.MeasuredGPUBytes = std::max(c.Info.MeasuredGPUBytes, now - c.GPUAtBuild);
+                            d.Measured(c.Info.MeasuredGPUBytes, now - c.GPUAtBuild, false);
                     c.Resolve.clear();
                     manager.GetEventBus().Emit("WorldCellLoaded", CellEvent{ c.Info.ID, source.ScenePath });
                     ++activations;
                     ++d.Counters.Activations;
+                    ++c.Info.Loads;
                     if (d.Counters.Building) --d.Counters.Building;
                 }
                 catch (const std::exception& e)
@@ -1335,6 +1556,12 @@ namespace Zamin {
         d.CountThreadTime(threadStart);
         d.Counters.PeakMilliseconds = std::max(d.Counters.PeakMilliseconds, d.Counters.LastMilliseconds);
         d.Recount();
+        if (d.Tick % 30 == 1)
+        {
+            d.Counters.HeapBytes = MemoryStats::GetHeapInUse();
+            d.Counters.PeakHeapBytes = std::max(d.Counters.PeakHeapBytes, d.Counters.HeapBytes);
+        }
+        d.Counters.BudgetOvershootFrames += d.Counters.AccountedCPU > d.Rules.DeclaredCPUBytes || d.Counters.AccountedGPU > d.Rules.DeclaredGPUBytes;
     }
 
     void WorldStreaming::Clear(SceneManager& manager)
@@ -1370,6 +1597,37 @@ namespace Zamin {
         m_Data->Override = true;
     }
     void WorldStreaming::ClearViewerOverride() { m_Data->Override = false; }
+    void WorldStreaming::SetSources(std::vector<Source> sources)
+    {
+        for (auto& source : sources)
+        {
+            source.RadiusScale = std::isfinite(source.RadiusScale) ? std::clamp(source.RadiusScale, 0.1, 16.0) : 1.0;
+            source.Weight = std::isfinite(source.Weight) ? std::clamp(source.Weight, 0.01, 100.0) : 1.0;
+        }
+        m_Data->HostSources = std::move(sources);
+    }
+    std::vector<WorldStreaming::Source> WorldStreaming::GetSources() const { return m_Data->Sources; }
+    bool WorldStreaming::IsCellLoaded(UUID cell) const
+    {
+        const auto it = m_Data->Index.find(uint64_t(cell));
+        return it != m_Data->Index.end() && m_Data->Cells[it->second].Info.Stage == WorldRuntimeStage::Active;
+    }
+    UUID WorldStreaming::CellAt(const glm::dvec3& position) const
+    {
+        const auto& d = *m_Data;
+        for (size_t i = 0; i < d.Manifest.Cells.size(); ++i)
+        {
+            const auto& cell = d.Manifest.Cells[i];
+            if (std::find(d.Rules.Layers.begin(), d.Rules.Layers.end(), cell.Layer) == d.Rules.Layers.end() &&
+                std::find(d.Rules.AlwaysLoadedLayers.begin(), d.Rules.AlwaysLoadedLayers.end(), cell.Layer) == d.Rules.AlwaysLoadedLayers.end()) continue;
+            const auto [min, max] = d.Manifest.Bounds(cell);
+            bool inside = true;
+            for (int axis = 0; axis < 3 && inside; ++axis)
+                if (d.Rules.AxisMask & (1u << axis)) inside = position[axis] >= min[axis] && position[axis] < max[axis];
+            if (inside) return cell.ID;
+        }
+        return UUID(0);
+    }
     void WorldStreaming::SynchronizeNavigation()
     {
         m_Data->UpdateNavigation();

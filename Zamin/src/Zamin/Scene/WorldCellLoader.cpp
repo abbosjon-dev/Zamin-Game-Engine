@@ -146,7 +146,7 @@ namespace Zamin {
         FD Root;
         Limits Budget;
         WorldManifest Manifest;
-        std::vector<UUID> Order;
+        std::vector<UUID> Order, Priority;
         std::unordered_map<uint64_t, Entry> Entries;
         std::thread::id Owner = std::this_thread::get_id();
         uint64_t NextGeneration = 0, Stale = 0;
@@ -256,10 +256,15 @@ namespace Zamin {
         }
         void Pump()
         {
-            for (auto id : Order)
+            for (const auto* list : { &Priority, &Order })
+                for (auto id : *list)
+                    PumpOne(id);
+        }
+        void PumpOne(UUID id)
+        {
             {
                 auto& entry = Entries.at(id);
-                if (!entry.Wanted || entry.Status.Stage != WorldCellStage::Queued || entry.Pending) continue;
+                if (!entry.Wanted || entry.Status.Stage != WorldCellStage::Queued || entry.Pending) return;
                 const auto* cell = &Manifest.Cells[entry.CellIndex];
                 bool wait = false;
                 for (auto dependency : cell->Dependencies)
@@ -273,7 +278,7 @@ namespace Zamin {
                     }
                     if (stage != WorldCellStage::Ready && stage != WorldCellStage::Transferred) wait = true;
                 }
-                if (wait || entry.Status.Stage == WorldCellStage::Failed || Reserved > Budget.MaxReservedBytes - Budget.MaxCellBytes) continue;
+                if (wait || entry.Status.Stage == WorldCellStage::Failed || Reserved > Budget.MaxReservedBytes - Budget.MaxCellBytes) return;
                 auto task = std::make_shared<Task>();
                 task->Cell = id;
                 task->Generation = entry.Status.Generation;
@@ -355,6 +360,14 @@ namespace Zamin {
         d.OverrideBytes = d.OverrideBytes - old + bytes;
         error.clear();
         return true;
+    }
+    void WorldCellLoader::SetPriority(const std::vector<UUID>& cells)
+    {
+        auto& d = *m_Data;
+        d.CheckOwner();
+        d.Priority.clear();
+        for (auto id : cells)
+            if (d.Entries.contains(id)) d.Priority.push_back(id);
     }
     bool WorldCellLoader::SetWanted(const std::vector<UUID>& cells, std::string& error)
     {

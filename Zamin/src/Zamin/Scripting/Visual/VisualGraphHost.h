@@ -65,6 +65,7 @@ namespace Zamin {
         void OnJointBreak3D(const JointBreak3D& e) override { Emit("JointBreak3D", { { "Number", e.Force } }); }
     private:
         void EmitNetworkSceneLoaded(double client);
+        void SubscribeWorldEvents();
         Visual::Value Bridge(const std::string&, const std::map<std::string, Visual::Value>&);
         Visual::Value CallNative(Entity target, const std::map<std::string, Visual::Value>& args);
         // A native method bound to the live registry generation it was looked up in (re-bound after a module

@@ -58,7 +58,11 @@ namespace Zamin {
         std::string error;
         if (!manifest.Serialize(m_Identity, error)) throw std::invalid_argument(error);
         // Compact canonical identity bounds envelope size and ignores formatting differences.
-        m_Identity = json::parse(m_Identity).dump();
+        // The identity is the version 1 manifest (2 changed only the policy next to it): checkpoints saved for
+        // a world before it was written as version 2 still belong to it.
+        auto identity = json::parse(m_Identity);
+        identity["Version"] = 1;
+        m_Identity = identity.dump();
         for (const auto& cell : manifest.Cells) m_Allowed.emplace(uint64_t(cell.ID), true);
     }
     bool WorldCheckpoint::ValidateDocument(std::string_view text, std::string& error)
@@ -66,7 +70,18 @@ namespace Zamin {
         try
         {
             if (text.size() > MaxCellBytes) throw std::runtime_error("Checkpoint cell byte limit exceeded");
-            auto doc = ParseBounded(text, 262144);
+            return ValidateTree(ParseBounded(text, 262144), error);
+        }
+        catch (const std::exception& e)
+        {
+            error = e.what();
+            return false;
+        }
+    }
+    bool WorldCheckpoint::ValidateTree(const json& doc, std::string& error)
+    {
+        try
+        {
             if (!doc.is_object() || !doc.contains("Scene") || !doc["Scene"].is_string() || !doc.contains("Version") || !doc["Version"].is_number_integer() || doc["Version"] != SceneMigration::CurrentVersion || !doc.contains("Entities") || !doc["Entities"].is_array() || doc["Entities"].size() > 32768)
                 throw std::runtime_error("Invalid checkpoint scene document");
             std::map<uint64_t, uint64_t> parents;
@@ -125,6 +140,28 @@ namespace Zamin {
         }
         if (!ValidateDocument(document, error)) return false;
         auto next = std::make_shared<const std::string>(std::move(document));
+        m_Cells[key] = next;
+        m_Bytes = m_Bytes - previous + next->size();
+        return true;
+    }
+    bool WorldCheckpoint::Put(UUID cell, const json& document, std::string& error)
+    {
+        const auto key = uint64_t(cell);
+        if (!m_Allowed.contains(key))
+        {
+            error = "Unknown checkpoint cell";
+            return false;
+        }
+        if (!ValidateTree(document, error)) return false;
+        auto text = document.dump();
+        const auto old = Get(cell);
+        const size_t previous = old ? old->size() : 0;
+        if (text.size() > MaxCellBytes || text.size() > MaxTotalBytes - (m_Bytes - previous))
+        {
+            error = text.size() > MaxCellBytes ? "Checkpoint cell byte limit exceeded" : "Checkpoint total byte limit exceeded";
+            return false;
+        }
+        auto next = std::make_shared<const std::string>(std::move(text));
         m_Cells[key] = next;
         m_Bytes = m_Bytes - previous + next->size();
         return true;

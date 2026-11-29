@@ -1,0 +1,26 @@
+{
+  "Version": 2,
+  "Project": {
+    "Name": "WorldScale",
+    "StartScene": "Scenes/Anchor.zscene",
+    "StreamingWorld": "Worlds/Main.zworld",
+    "AssetDirectory": "Assets",
+    "Description": "World partition v2: a large streamed 3D world (generated: Tools/samples/gen_world_scale.py).",
+    "Thumbnail": "Thumbnail.jpg"
+  },
+  "Player": {
+    "Product": "WorldScale",
+    "Width": 1280,
+    "Height": 720,
+    "VSync": true
+  },
+  "BuildScenes": [
+    {
+      "Path": "Scenes/Anchor.zscene",
+      "Enabled": true
+    }
+  ],
+  "Export": {
+    "ExcludeUnusedAssets": true
+  }
+}

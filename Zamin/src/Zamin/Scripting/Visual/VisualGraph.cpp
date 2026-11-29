@@ -290,6 +290,12 @@ add("Net.Despawn", "Networking", { E("In"), EntityPin() }, { E("Then") });
 add("Net.ServerLoadScene", "Networking", { E("In"), S("Path", "Scenes/Level.zscene"), B("Additive") }, { E("Then"), B("Value") });
 add("Event.NetworkSceneLoaded", "Networking", {}, { E("Then"), N("Client"), N("Generation"), S("Scene") });
 add("Net.RewoundRaycast", "Networking", { V("Origin"), V("Direction"), N("Distance", 100), N("Client", -1) }, { B("Hit"), EntityPin("Entity"), V("Point"), N("Distance"), N("Rewound") }, true);
+// Format 9: world streaming (Scene/WorldStreaming.h, a .zworld of the project). Cell is the cell's 16-digit hex id,
+// Coordinate its grid coordinate; a streamed world's events reach every graph of the anchor scene.
+add("Event.WorldCellLoaded", "World streaming", {}, { E("Then"), S("Cell"), V("Coordinate"), S("Scene") });
+add("Event.WorldCellUnloaded", "World streaming", {}, { E("Then"), S("Cell"), V("Coordinate"), S("Scene") });
+add("World.IsCellLoaded", "World streaming", { V("Position") }, { B("Value"), S("Cell") }, true);
+add("World.SetStreamingSource", "World streaming", { E("In"), EntityPin(), B("Enabled", true), N("RadiusScale", 1), N("Weight", 1) }, { E("Then"), B("Success") });
 add("PlaySound","Audio",{E("In"),S("Path"),N("Volume",1),N("Pitch",1)},{E("Then")});
 
 add("Gameplay.Input", "Gameplay input", { EntityPin(), S("Move", "Move"), S("Jump", "Jump"), S("Sprint", "Sprint"), B("Enabled", true) }, { V("Move", 2), V("Look", 2), B("Jump"), B("JumpHeld"), B("Sprint"), B("Enabled") }, true);
@@ -1117,6 +1123,7 @@ return c; }();
         }
         for (const auto& n : g.Nodes) Require(version >= 7 || !IsNetworkNode(n.Kind), "Networking nodes need graph format version 7");
         for (const auto& n : g.Nodes) Require(version >= 8 || !IsVersion8Node(n.Kind), "Scene change and lag compensation nodes need graph format version 8");
+        for (const auto& n : g.Nodes) Require(version >= 9 || !IsVersion9Node(n.Kind), "World streaming nodes need graph format version 9");
         if (j.contains("Parent"))
         {
             Require(version >= 5, "Graph inheritance needs graph format version 5");

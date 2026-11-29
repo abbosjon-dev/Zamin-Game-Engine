@@ -1381,6 +1381,9 @@ namespace Zamin {
                                       { "Plane", c->Plane == NetworkTransformComponent::MovePlane::XZ ? "XZ" : "XY" },
                                       { "ClampToBounds", c->ClampToBounds }, { "BoundsMin", ToJson(c->BoundsMin) },
                                       { "BoundsMax", ToJson(c->BoundsMax) }, { "InterpolationDelay", c->InterpolationDelay } };
+        if (auto* c = entity.TryGetComponent<StreamingSourceComponent>())
+            e["StreamingSource"] = { { "Enabled", c->Enabled }, { "RadiusScale", c->RadiusScale }, { "Weight", c->Weight },
+                                     { "UseViewDirection", c->UseViewDirection } };
         if (auto* c = entity.TryGetComponent<FootstepsComponent>())
         {
             json sounds = json::array();
@@ -2440,6 +2443,19 @@ namespace Zamin {
             c.BoundsMin = vec2("BoundsMin", c.BoundsMin);
             c.BoundsMax = vec2("BoundsMax", c.BoundsMax);
             c.InterpolationDelay = number("InterpolationDelay", 0.1f, 0.0f, 2.0f);
+        }
+        if (auto source = e.find("StreamingSource"); source != e.end() && source->is_object())
+        {
+            const json& j = *source;
+            auto& c = entity.AddComponent<StreamingSourceComponent>();
+            auto number = [&](const char* key, float fallback, float lo, float hi) {
+                const float v = j.contains(key) && j[key].is_number() ? j[key].get<float>() : fallback;
+                return std::isfinite(v) ? std::clamp(v, lo, hi) : fallback;
+            };
+            c.Enabled = j.contains("Enabled") && j["Enabled"].is_boolean() ? j["Enabled"].get<bool>() : true;
+            c.RadiusScale = number("RadiusScale", 1.0f, 0.1f, 16.0f);
+            c.Weight = number("Weight", 1.0f, 0.01f, 100.0f);
+            c.UseViewDirection = j.contains("UseViewDirection") && j["UseViewDirection"].is_boolean() ? j["UseViewDirection"].get<bool>() : true;
         }
         if (e.contains("Footsteps"))
         {

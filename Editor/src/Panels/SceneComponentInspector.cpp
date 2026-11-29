@@ -1233,6 +1233,7 @@ namespace Zamin {
                 DisplayAddComponentEntry<SubSceneComponent>(Tr("Sub-sahna (boshqa sahna fayli shu joyda)"), ICON_FA_LAYER_GROUP);
                 DisplayAddComponentEntry<NetworkIdentityComponent>(Tr("Network Identity (tarmoqdagi obyekt)"), ICON_FA_GLOBE);
                 DisplayAddComponentEntry<NetworkTransformComponent>(Tr("Network Transform (interpolatsiya / bashorat)"), ICON_FA_ROUTE);
+                DisplayAddComponentEntry<StreamingSourceComponent>(Tr("Streaming Source (dunyo kataklari shu atrofda yuklanadi)"), ICON_FA_LOCATION_CROSSHAIRS);
                 DisplayAddComponentEntry<NativeScriptComponent>("Script / Visual graph", ICON_FA_CODE);
                 DisplayAddComponentEntry<TagsComponent>(Tr("Teglar (Tags)"), ICON_FA_TAGS);
                 ImGui::EndPopup();
@@ -3885,6 +3886,21 @@ namespace Zamin {
                 }
             }
             changed |= UI::PropertyFloat("Interpolatsiya kechikishi", c.InterpolationDelay, 0.005f, 0.0f, 2.0f, "%.3f s");
+            return changed;
+        }, true, modified);
+
+        AddSection<StreamingSourceComponent>(ICON_FA_LOCATION_CROSSHAIRS, "Streaming Source", entity, [&](StreamingSourceComponent& c) {
+            bool changed = UI::PropertyBool("Yoqilgan", c.Enabled);
+            changed |= UI::PropertyFloat("Radius ko'paytuvchisi", c.RadiusScale, 0.01f, 0.1f, 16.0f, "%.2f");
+            if (ImGui::IsItemHovered())
+                UI::Tooltip(Tr("Dunyo siyosatining yuklash va bo'shatish radiuslari shu manba uchun shunga ko'paytiriladi"));
+            changed |= UI::PropertyFloat("Vazn", c.Weight, 0.01f, 0.01f, 100.0f, "%.2f");
+            if (ImGui::IsItemHovered())
+                UI::Tooltip(Tr("Boshqa manbalarga nisbatan yuklash navbati: masofa vaznga bo'linadi"));
+            changed |= UI::PropertyBool("Qarash yo'nalishi", c.UseViewDirection);
+            if (ImGui::IsItemHovered())
+                UI::Tooltip(Tr("Manbaning oldidagi kataklar orqasidagilardan oldin yuklanadi"));
+            ImGui::TextDisabled("%s", Tr("Langar sahnasidagi har bir faol manba atrofida kataklar yuklanadi; manba bo'lmasa - asosiy kamera"));
             return changed;
         }, true, modified);
 

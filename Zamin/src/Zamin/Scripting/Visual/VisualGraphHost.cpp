@@ -82,6 +82,7 @@ namespace Zamin {
                 // A native method that is gone or changed stops the graph only when its node runs; say so now.
                 for (const auto& [key, problem] : NativeBindingProblems(VM.Loaded()))
                     ZM_CORE_WARN("Visual graph '{}': native method {} cannot run: {}", Graph, key, problem);
+                SubscribeWorldEvents();
                 Emit("Create");
             }
             else Emit("Invalid");
@@ -107,6 +108,31 @@ namespace Zamin {
             ZM_CORE_ERROR("Visual graph '{}' entity '{}': {}", Graph, GetName(), VM.Error());
             m_Reported = true;
         }
+    }
+    // Event.WorldCellLoaded / Unloaded (graph format 9): the streamed world's WorldCellLoaded / WorldCellUnloaded bus
+    // events (WorldStreaming::CellEvent) as Cell (16 hex digits), Coordinate and Scene - only for a graph that has one.
+    void VisualGraphHost::SubscribeWorldEvents()
+    {
+        bool loaded = false, unloaded = false;
+        for (const auto& node : VM.Loaded().Nodes)
+        {
+            loaded |= node.Kind == "Event.WorldCellLoaded";
+            unloaded |= node.Kind == "Event.WorldCellUnloaded";
+        }
+        auto forward = [this](const char* event) {
+            return [this, event](const ScriptMessage& m) {
+                const auto* cell = m.TryGet<WorldStreaming::CellEvent>();
+                if (!cell) return;
+                glm::vec3 coordinate(0);
+                auto* manager = GetScene().GetSceneManager();
+                if (auto* world = manager ? manager->GetWorldStreaming() : nullptr)
+                    for (const auto& source : world->GetManifest().Cells)
+                        if (source.ID == cell->ID) coordinate = glm::vec3(source.Coordinate);
+                Emit(event, { { "Cell", cell->ID.ToString() }, { "Coordinate", { coordinate.x, coordinate.y, coordinate.z } }, { "Scene", cell->ScenePath } });
+            };
+        };
+        if (loaded) Subscribe("WorldCellLoaded", forward("WorldCellLoaded"));
+        if (unloaded) Subscribe("WorldCellUnloaded", forward("WorldCellUnloaded"));
     }
     // Event.NetworkSceneLoaded: Client (the player now in the new scenes), Generation and Scene (the first of the set).
     void VisualGraphHost::EmitNetworkSceneLoaded(double client)
@@ -280,6 +306,14 @@ namespace Zamin {
             return V{ { "Hit", hit.Hit }, { "Entity", (uint64_t)hit.EntityID }, { "Point", value(hit.Point) }, { "Normal", value(hit.Normal) }, { "Distance", hit.Distance } };
         }
 
+        // World streaming (graph format 9). Without a streamed world no cell is loaded.
+        if (k == "World.IsCellLoaded")
+        {
+            auto* manager = GetScene().GetSceneManager();
+            auto* world = manager ? manager->GetWorldStreaming() : nullptr;
+            const UUID cell = world ? world->CellAt(glm::dvec3(vec("Position"))) : UUID(0);
+            return V{ { "Value", world && (uint64_t)cell && world->IsCellLoaded(cell) }, { "Cell", (uint64_t)cell ? cell.ToString() : std::string() } };
+        }
         // Networking (Network/NetSession.h). Without a session the game is its own server.
         if (k.starts_with("Net."))
         {
@@ -352,6 +386,14 @@ namespace Zamin {
         if (k == "EntityValid") return (bool)target;
         if (!target) throw std::runtime_error("Target entity no longer exists");
         if (k == "Native.Call" || k == "Native.Pure") return CallNative(target, a);
+        if (k == "World.SetStreamingSource")
+        {
+            auto& source = target.HasComponent<StreamingSourceComponent>() ? target.GetComponent<StreamingSourceComponent>() : target.AddComponent<StreamingSourceComponent>();
+            source.Enabled = a.at("Enabled").get<bool>();
+            source.RadiusScale = std::clamp(f("RadiusScale"), 0.1f, 16.0f);
+            source.Weight = std::clamp(f("Weight"), 0.01f, 100.0f);
+            return V{ { "Success", true } };
+        }
         if (k == "Net.IsOwner") return Net::IsOwner(target);
         if (k == "Net.OwnerOf")
         {

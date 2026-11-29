@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+"""The large world flythrough (ctest WorldScaleFlythrough, docs/Testing.md, docs/Benchmarks.md): world partition v2
+end to end on a world generated at test time.
+
+Tools/samples/gen_world_scale.py --size 32 writes a 32 x 32 WorldScale (1024 cells of 64 m: terrain tiles with mesh
+colliders, packed foliage and 32 props each, ~35 000 entities, 16 always-loaded waystones) into the output folder;
+ZaminBench --world --check flies its camera out along two edges, turns back half way along the first, and returns
+diagonally to the start, at 4 m a frame, once with the camera alone and once with a second streaming source (a
+server's second player). --check gates (exit code 3 otherwise): a prop moved and one removed in the start cell are
+there as left after the cell was unloaded and loaded again; no frame ended over the CPU / GPU budget; the streaming
+update never took more than --hitch-ms of main-thread CPU time (ThreadClock - not wall time, which a preempted VM
+inflates); the 3D physics world held exactly one body per Rigidbody3D of the loaded cells; no cell failed; a cell was
+cancelled when the camera turned back. A real GL context: run under xvfb (Mesa llvmpipe).
+
+    python3 Tests/world_scale_test.py --build build --out build/WorldScale [--hitch-ms 16.7]
+"""
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+repo = Path(__file__).resolve().parent.parent
+ap = argparse.ArgumentParser()
+ap.add_argument("--build", default=str(repo / "build"))
+ap.add_argument("--out", default=None)
+ap.add_argument("--size", type=int, default=32)
+ap.add_argument("--hitch-ms", default="16.7")
+args = ap.parse_args()
+build = Path(args.build).resolve()
+out = Path(args.out or build / "WorldScale").resolve()
+if out.exists():
+    shutil.rmtree(out)
+out.mkdir(parents=True)
+subprocess.run([sys.executable, str(repo / "Tools/samples/gen_world_scale.py"), "--size", str(args.size), "--out", str(out)], check=True)
+env = dict(os.environ, LIBGL_ALWAYS_SOFTWARE="1", GALLIUM_DRIVER="llvmpipe", HOME=str(out / "home"))
+(out / "home").mkdir()
+failures = 0
+for sources in (1, 2):
+    report = out / f"flythrough-{sources}.json"
+    command = ["xvfb-run", "-a", "-s", "-screen 0 1600x900x24 -nolisten tcp", str(build / "bin/ZaminBench"), "--world", "--project",
+               str(out / "WorldScale"), "--size", "320x180", "--check", "--sources", str(sources), "--hitch-ms", args.hitch_ms, "--json", str(report)]
+    run = subprocess.run(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    (out / f"flythrough-{sources}.log").write_text(run.stdout)
+    for line in run.stdout.splitlines():
+        if not line.startswith("\x1b") and not line.startswith("["):
+            print(line)
+    if run.returncode != 0 or not report.exists():
+        print(f"FAILED: the flythrough with {sources} source(s) (exit {run.returncode})")
+        failures += 1
+        continue
+    r = json.loads(report.read_text())
+    assert r["Cells"] >= 1024 and r["Persisted"] and r["BudgetOvershootFrames"] == 0 and r["Hitches"] == 0, r
+    print(f"PASS {sources} source(s): {r['Loads']} loads, {r['Unloads']} unloads, {r['Cancellations']} cancelled, "
+          f"{r['PriorityEvictions']} evicted by priority; streaming CPU p99 {r['Results']['world.StreamCpuP99']['Ms']:.2f} ms, "
+          f"max {r['Results']['world.StreamCpuMax']['Ms']:.2f} ms; CPU budget peak {r['Results']['world.PeakAccountedCPUMiB']['Value']:.1f} MiB")
+sys.exit(1 if failures else 0)

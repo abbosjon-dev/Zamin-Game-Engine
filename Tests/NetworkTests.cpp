@@ -1419,10 +1419,10 @@ TEST(NetGraphFormat7ValidationAndMigration)
     j["Version"] = 6;
     Graph loaded = Graph::Parse(j);
     CHECK(loaded.SourceVersion == 6 && loaded.Variables.at("Score").Default == 2.0 && !loaded.Variables.at("Score").Replicated);
-    CHECK(loaded.Serialize()["Version"] == 8 && !loaded.Serialize().contains("Rpcs"));
+    CHECK(loaded.Serialize()["Version"] == Graph::FormatVersion && !loaded.Serialize().contains("Rpcs"));
     // Networking in an older file is refused.
     auto net = NetGraph().Serialize();
-    CHECK(net["Version"] == 8 && net["Rpcs"].size() == 2 && net["Variables"]["Total"]["Replicated"] == true);
+    CHECK(net["Version"] == Graph::FormatVersion && net["Rpcs"].size() == 2 && net["Variables"]["Total"]["Replicated"] == true);
     auto older = net;
     older["Version"] = 6;
     bool refused = false;

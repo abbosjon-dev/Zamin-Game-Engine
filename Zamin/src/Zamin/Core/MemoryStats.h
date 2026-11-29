@@ -58,6 +58,11 @@ namespace Zamin {
         // otherwise still counted. Returns false where this is not available. It walks the heap: a few
         // milliseconds, meant for the moments a memory limit is being enforced, not for every frame.
         static bool ReleaseFreeMemory();
+        // The bytes malloc has handed out and not had back, over every thread's arena (glibc mallinfo2: in-use
+        // chunks plus mmapped blocks) - unlike RSS it falls as soon as memory is freed. It walks the arenas' free
+        // lists under their locks (tens of microseconds on a fragmented heap): for occasional samples, not a hot
+        // loop. 0 where it is not available.
+        static uint64_t GetHeapInUse();
         // /proc/self/statm ("size resident shared ..." in pages) -> bytes; false for anything else.
         static bool ParseStatm(std::string_view text, uint64_t pageSize, ProcessMemory& out);
         // A "Key:   1234 kB" line of /proc/self/status, in bytes (0 when missing).

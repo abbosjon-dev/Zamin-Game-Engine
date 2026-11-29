@@ -83,6 +83,22 @@ jobs:
           ZAMIN_GL_DEBUG: "1"
         run: xvfb-run -a ./build/bin/ZaminFoliageRenderTests --require-gpu
 
+      - name: Long-session soak (player bots, editor session with real clicks, server + reconnecting clients)
+        run: python3 Tests/soak.py --build build --out soak
+
+      - name: Crash and recovery fault injection (SIGKILL mid-save, full disk, corrupt files, game module crashes)
+        run: python3 Tests/crash_recovery_test.py --build build --out crash-recovery
+
+      - name: Upload soak and crash recovery results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: soak-${{ matrix.compiler.cc }}
+          path: |
+            soak
+            crash-recovery
+          if-no-files-found: ignore
+
       - name: World streaming camera tours and editor panel
         run: python3 Tests/world_streaming_test.py --build build --out world-streaming
 

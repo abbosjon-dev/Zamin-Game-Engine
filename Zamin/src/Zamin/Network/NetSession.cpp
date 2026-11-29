@@ -2062,7 +2062,10 @@ namespace Zamin::Net {
                     for (size_t i = 0; i < removed && in.Ok(); ++i)
                     {
                         const uint64_t code = in.VarU(33); // network id << 1 | destroyed on the server
-                        if (code & 1) s.Gone.insert(uint32_t(code >> 1));
+                        // (Only for an entity still here: the same removal comes again in later deltas until the server
+                        // has the ack, and a mark for an entity already gone was never cleaned up - one id per destroyed
+                        // entity for the whole session.)
+                        if ((code & 1) && s.Locals.contains(uint32_t(code >> 1))) s.Gone.insert(uint32_t(code >> 1));
                         state.erase(uint32_t(code >> 1));
                     }
                     const size_t entries = in.Count(65536);
@@ -2724,6 +2727,7 @@ namespace Zamin::Net {
     {
         SessionStats st = m_Impl->Stats;
         if (m_Role == Role::Server) st.Tick = m_Impl->Tick;
+        st.RemovalRecords = m_Impl->Gone.size();
         return st;
     }
 

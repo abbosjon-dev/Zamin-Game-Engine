@@ -29,6 +29,7 @@ namespace Zamin {
         double Seconds = 0;          // how long the soak runs
         int PlayFrames = 120;        // frames of each Play
         bool External = false;       // ZAMIN_EDITOR_SOAK_EXTERNAL=1: the test clicks Play / Stop itself each cycle
+        double ExternalTimeout = 20; // ZAMIN_EDITOR_SOAK_EXTERNAL=<seconds> (more than 1): how long the step waits for them
         std::vector<EditorSoakStep> Steps;
         size_t Current = 0;
         int Frame = -1;

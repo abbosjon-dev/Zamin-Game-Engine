@@ -1068,6 +1068,35 @@ TEST(NetSessionReplicatesSpawnsFieldsAndTransformsWithDeltaCompression)
     CHECK(!a.FindEntity(gone) && !b.FindEntity(gone));
 }
 
+// A long session's bookkeeping (docs/Quality.md, the soak): a client's record of entities the server destroyed must not
+// outlive them. Under loss the same removal comes again in later deltas (until the server sees the ack); each repeat used
+// to add the id back after its entity was gone, so a client collecting coins for an hour kept every coin's id.
+TEST(NetDestroyedEntityRecordsStayBoundedOverALongSession)
+{
+    World w;
+    ConditionerSettings c;
+    c.Enabled = true;
+    c.LatencyMs = 30;
+    c.LossPercent = 20;
+    c.Seed = 9;
+    auto& a = w.AddClient(c);
+    w.Step(60);
+    CHECK(a.IsConnected());
+    for (int round = 0; round < 120; ++round)
+    {
+        Entity pickup = w.Server.Spawn("Prefabs/Pickup.zprefab", { float(round % 5), 0, 0 });
+        w.Step(6);
+        CHECK(w.Server.Despawn(pickup));
+        w.Step(6);
+    }
+    w.Step(120);
+    const SessionStats st = a.GetStats();
+    if (st.RemovalRecords > 2)
+        std::printf("    removal records kept: %zu of 120 removed entities\n", st.RemovalRecords);
+    CHECK(st.RemovalRecords <= 2);
+    CHECK(st.NetworkedEntities <= 4);
+}
+
 TEST(NetInterestManagementSpawnsAndDespawnsByDistance)
 {
     World w;

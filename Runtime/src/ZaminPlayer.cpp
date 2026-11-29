@@ -1684,7 +1684,8 @@ namespace Zamin {
                 if (const Ref<Scene>& active = scenes.GetActiveScene())
                     soak.Sample(active->GetName(), active->GetRegistry().view<IDComponent>().size(),
                                 { { "clients", double(session.IsServer() ? session.GetClients().size() : session.IsConnected() ? 1 : 0) },
-                                  { "networked", double(session.GetStats().NetworkedEntities) } });
+                                  { "networked", double(session.GetStats().NetworkedEntities) },
+                                  { "removal_records", double(session.GetStats().RemovalRecords) } });
             Input::Update();
             bot.Update(dt);
             scenes.UpdateAsyncLoads(8.0f);

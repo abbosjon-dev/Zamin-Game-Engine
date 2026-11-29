@@ -27,7 +27,8 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 [[ -x "$build/bin/ZaminEditor" && -x "$build/bin/ZaminPlayer" ]] || { echo "ZaminEditor / ZaminPlayer not found in $build/bin" >&2; exit 2; }
-[[ -z "$work" ]] && work="$(mktemp -d "${TMPDIR:-/tmp}/zamin-cook-export.XXXXXX")"
+own_work=0
+[[ -z "$work" ]] && { work="$(mktemp -d "${TMPDIR:-/tmp}/zamin-cook-export.XXXXXX")"; own_work=1; }
 mkdir -p "$work"
 # A private copy of the sample (the export writes its cook cache into <project>/Build).
 rm -rf "$work/StreamingWorkshop"
@@ -142,6 +143,11 @@ if [[ -n "$out" ]]; then
     cp -f "$shot" "$work/first/"*.png "$out/" 2>/dev/null
     cp -f "$work/first/"*.log "$out/" 2>/dev/null
 fi
-if [[ $failures -eq 0 ]]; then echo "PASS cooked export: the Player ran on cooked textures, an atlas page, streamed tiles and cooked graphs"; exit 0; fi
+if [[ $failures -eq 0 ]]; then
+    echo "PASS cooked export: the Player ran on cooked textures, an atlas page, streamed tiles and cooked graphs"
+    # (A temporary work folder of its own goes once everything passed: each run left ~250 MB in /tmp before.)
+    [[ $own_work -eq 1 ]] && rm -rf "$work"
+    exit 0
+fi
 echo "$failures check(s) failed (work folder: $work)"
 exit 1

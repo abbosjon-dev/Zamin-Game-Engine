@@ -4,7 +4,7 @@
 //   edit      - an entity moved and duplicated (two undo steps), undone, redone and undone again (the scene ends as
 //               it began)
 //   play      - Play for ZAMIN_EDITOR_SOAK_PLAY_FRAMES frames (120), Stop
-//   external  - (ZAMIN_EDITOR_SOAK_EXTERNAL=1) the test clicks the toolbar's Play button and then its Stop button
+//   external  - (ZAMIN_EDITOR_SOAK_EXTERNAL=1, or =<seconds> to wait longer) the test clicks the toolbar's Play button and then its Stop button
 //               itself (xdotool, at the rectangle the layout file - ZAMIN_EDITOR_VISUAL_LAYOUT - gives), the step
 //               waits for both (20 s at most)
 //   reload    - the game's C++ module loaded again from its file (a hot reload)
@@ -48,7 +48,11 @@ namespace Zamin {
         if (const char* frames = std::getenv("ZAMIN_EDITOR_SOAK_PLAY_FRAMES"))
             t.PlayFrames = std::clamp(std::atoi(frames), 1, 100000);
         if (const char* external = std::getenv("ZAMIN_EDITOR_SOAK_EXTERNAL"))
+        {
             t.External = *external && std::string_view(external) != "0";
+            if (const double wait = std::atof(external); wait > 1.0)
+                t.ExternalTimeout = wait;
+        }
         // Nothing of the run's window docking is kept (as in the smoke test).
         ImGui::GetIO().IniFilename = nullptr;
         // The edits' target: the first root entity with a transform that is not a camera.
@@ -173,7 +177,7 @@ namespace Zamin {
                                   t.SawExternalPlay |= m_SceneState == SceneState::Play;
                                   return t.SawExternalPlay && m_SceneState == SceneState::Edit;
                               },
-                              100000, 20.0 });
+                              100000, t.ExternalTimeout });
         if (!Project::GetScriptModulePath().empty() && fs::exists(Project::GetScriptModulePath()))
             steps.push_back({ "reload", [this, &t] {
                                  ReloadScriptModule();

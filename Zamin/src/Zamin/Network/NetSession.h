@@ -154,6 +154,8 @@ namespace Zamin::Net {
         double LastRewindSeconds = 0;     ///< server: how far back the last one went
         double RewindUs = 0;              ///< server: the average cost of one (microseconds)
         size_t RewindFrames = 0;          ///< server: ticks of hitbox history kept
+        size_t RemovalRecords = 0;        ///< bookkeeping of removed entities kept (client: ids the server destroyed and not
+                                          ///< yet cleaned up here) - bounded by the entities present, not by the session's age
     };
 
     /// A client as the server sees it.

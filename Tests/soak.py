@@ -24,6 +24,8 @@ assertion line in a log, or a process that did not end as it should.
     python3 Tests/soak.py --only player --games Breakout    one game
     python3 Tests/soak.py --parallel                        the modes at the same time (long runs; noisier frame times)
     python3 Tests/soak.py --out DIR                         the samples, logs, report and plots there (default <build>/Soak)
+    python3 Tests/soak.py --build build-asan --sanitizer    a sanitizer build (Tests/sanitize.sh's ASAN_OPTIONS ...): any report
+                                                            fails, the RSS / heap gates are off (ASan's own allocator)
 
 Leak thresholds (a metric fails only when both its slope and its growth over the steady window are over the limit:
 the slope catches a slow leak in a long run, the growth floor keeps the noise of a short run from failing it):
@@ -104,16 +106,19 @@ def warmup_seconds(duration):
     return min(max(0.2 * duration, 20.0), 600.0)
 
 
+SANITIZER = False  # --sanitizer: ASan's allocator and quarantine make RSS / heap meaningless; their gates are reported only
+
+
 def analyse(samples, duration):
     """The verdict on one process's samples: per metric slope, growth and pass / fail."""
     out = {"samples": len(samples), "metrics": {}, "failures": []}
-    if len(samples) < 4:
+    if len(samples) < (2 if SANITIZER else 4):  # (a sanitizer build is several times slower: fewer editor cycles)
         out["failures"].append(f"only {len(samples)} samples")
         return out
     warm = warmup_seconds(duration)
     steady = [s for s in samples if s["t"] >= warm]
     if len(steady) < 4:
-        steady = samples[len(samples) // 3:]
+        steady = samples[len(samples) // 3:] if len(samples) >= 6 else samples
     span_h = max((steady[-1]["t"] - steady[0]["t"]) / 3600.0, 1e-9)
     out["steady_from_s"] = round(steady[0]["t"], 1)
     out["steady_minutes"] = round(span_h * 60.0, 2)
@@ -121,7 +126,7 @@ def analyse(samples, duration):
         points = [(s["t"] / 3600.0, float(s[key])) for s in steady]
         slope, intercept = fit(points)
         growth = slope * span_h
-        failed = slope > limit["slope_per_hour"] and growth > limit["growth"]
+        failed = slope > limit["slope_per_hour"] and growth > limit["growth"] and not (SANITIZER and key != "gl")
         out["metrics"][key] = {"first": round(points[0][1], 2), "last": round(points[-1][1], 2), "min": round(min(p[1] for p in points), 2),
                                "max": round(max(p[1] for p in points), 2), "slope_per_hour": round(slope, 3), "growth": round(growth, 2),
                                "limit": limit, "ok": not failed}
@@ -202,7 +207,8 @@ def plot(scenario, series, out_png, title):
 
 # ------------------------------------------------------------------------------------------------ helpers
 def base_env(home, extra=None):
-    env = {k: v for k, v in os.environ.items() if not k.startswith("ZAMIN_")}
+    # (A sanitizer build's instrumented game modules: ZAMIN_SCRIPT_MODULE_DIR, Tests/sanitize.sh, goes through.)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("ZAMIN_") or k == "ZAMIN_SCRIPT_MODULE_DIR"}
     env.update(HOME=str(home), LIBGL_ALWAYS_SOFTWARE="1", GALLIUM_DRIVER="llvmpipe")
     env.update(extra or {})
     return env
@@ -263,8 +269,11 @@ def run_player(args, out, game, seconds, interval, display):
            "--log-file", str(log)] + (["--quality", quality] if quality else [])
     print(f"[soak] {name}: {seconds} s - {what}", flush=True)
     started = time.time()
-    proc = subprocess.run(cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT, timeout=seconds + 300)
-    text = log.read_text(errors="replace") if log.exists() else ""
+    console = out / f"{name}.console.log"  # (stdout / stderr: a sanitizer's reports go there, not to the log file)
+    with open(console, "w") as consolef:
+        proc = subprocess.run(cmd, env=env, stdout=consolef, stderr=subprocess.STDOUT, timeout=seconds + 300)
+    text = (log.read_text(errors="replace") if log.exists() else "") + "\n" + "\n".join(
+        line for line in console.read_text(errors="replace").splitlines() if re.search(r"Sanitizer|runtime error:", line))
     samples = read_samples(samples_file)
     result = {"scenario": name, "kind": "player", "game": game, "what": what, "seconds": round(time.time() - started), "exit": proc.returncode,
               "processes": {game: analyse(samples, seconds)}, "series": {game: samples}}
@@ -330,7 +339,7 @@ def run_editor(args, out, project, seconds, interval, display):
         samples_file, log = out / f"{name}.jsonl", out / f"{name}.log"
         for f in (samples_file, log):
             f.unlink(missing_ok=True)
-        env = base_env(home, {"DISPLAY": display, "ZAMIN_EDITOR_SOAK": str(seconds), "ZAMIN_EDITOR_SOAK_EXTERNAL": "1",
+        env = base_env(home, {"DISPLAY": display, "ZAMIN_EDITOR_SOAK": str(seconds), "ZAMIN_EDITOR_SOAK_EXTERNAL": "90" if SANITIZER else "1",
                               "ZAMIN_EDITOR_SOAK_PLAY_FRAMES": "60", "ZAMIN_EDITOR_VISUAL_LAYOUT": str(layout), "ZAMIN_MAX_FRAMES": "100000000",
                               "ZAMIN_SOAK_FILE": str(samples_file), "ZAMIN_EDITOR_WORLD_PARTITION": "1"})
         print(f"[soak] {name}: {seconds} s - {EDITOR_PROJECTS[project]}", flush=True)
@@ -345,9 +354,9 @@ def run_editor(args, out, project, seconds, interval, display):
                 cycle = values.get("soak/cycle")
                 if values.get("soak/phase") == "external" and cycle is not None and cycle != handled:
                     handled = cycle
-                    ok = click_play(display, layout) and wait_layout(layout, lambda d: d.get("Values", {}).get("soak/state") == "play", 15)
+                    ok = click_play(display, layout) and wait_layout(layout, lambda d: d.get("Values", {}).get("soak/state") == "play", 60 if SANITIZER else 15)
                     time.sleep(1.0)
-                    ok = ok and click_play(display, layout) and wait_layout(layout, lambda d: d.get("Values", {}).get("soak/state") == "edit", 15)
+                    ok = ok and click_play(display, layout) and wait_layout(layout, lambda d: d.get("Values", {}).get("soak/state") == "edit", 60 if SANITIZER else 15)
                     clicks += 1 if ok else 0
                     missed += 0 if ok else 1
                 time.sleep(0.3)
@@ -509,7 +518,10 @@ def main():
     p.add_argument("--games", default=",".join(PLAYER_GAMES))
     p.add_argument("--projects", default=",".join(EDITOR_PROJECTS))
     p.add_argument("--parallel", action="store_true", help="the modes at the same time")
+    p.add_argument("--sanitizer", action="store_true", help="a sanitizer build: no RSS / heap gates, longer waits; any report fails")
     args = p.parse_args()
+    global SANITIZER
+    SANITIZER = args.sanitizer
     args.build = args.build.resolve()
     args.player, args.editor = args.build / "bin" / "ZaminPlayer", args.build / "bin" / "ZaminEditor"
     out = (args.out or args.build / "Soak").resolve()

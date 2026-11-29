@@ -48,6 +48,19 @@ namespace Zamin::Net {
         constexpr uint32_t MaxMalformed = 32;
         constexpr double PendingRpcSeconds = 1.0;
         const ValueLimits FieldLimits{ 6, 1024, 256, 2048 };
+        // Entity references on the wire: a spawned networked entity as {"$n": network id} (its UUID differs on every
+        // side), anything else as its UUID (the scene's own entities: the same on both sides).
+        constexpr uint8_t RefNone = 0, RefEntity = 1, RefArray = 2;
+        constexpr double PendingRefSeconds = 1.0;
+        bool IsNetRef(const json& v)
+        {
+            if (!v.is_object() || v.size() != 1 || !v.contains("$n")) return false;
+            const json& id = v["$n"];
+            return id.is_number_unsigned() || (id.is_number_integer() && id.get<int64_t>() > 0) ||
+                   (id.is_number_float() && id.get<double>() >= 1 && id.get<double>() <= 4294967295.0 && std::floor(id.get<double>()) == id.get<double>());
+        }
+        uint64_t NetRefId(const json& v) { return v["$n"].is_number_float() ? uint64_t(v["$n"].get<double>()) : v["$n"].get<uint64_t>(); }
+        bool HasNetRef(const json& v) { return IsNetRef(v) || (v.is_array() && std::any_of(v.begin(), v.end(), IsNetRef)); }
 
         // A move input on the wire: two signed 16-bit fractions of 1.
         std::pair<int16_t, int16_t> Quantize(glm::vec2 v)
@@ -150,8 +163,9 @@ namespace Zamin::Net {
             return nsc && nsc->ClassName == "Zamin.VisualGraph" ? dynamic_cast<VisualGraphHost*>(nsc->Instance) : nullptr;
         }
 
-        // The replicated members of the entity's script: names, and (when `values`) their values now.
-        std::vector<std::string> FieldNamesOf(Entity e, FieldValues* values)
+        // The replicated members of the entity's script: names, and (when `values`) their values now; `refs`: which
+        // hold entity references (RefEntity / RefArray: mapped through network ids on the wire).
+        std::vector<std::string> FieldNamesOf(Entity e, FieldValues* values, std::vector<uint8_t>* refs = nullptr)
         {
             std::vector<std::string> names;
             auto* nsc = e.TryGetComponent<NativeScriptComponent>();
@@ -165,6 +179,7 @@ namespace Zamin::Net {
                     if (variable.Replicated && names.size() < MaxFields)
                     {
                         names.push_back(name);
+                        if (refs) refs->push_back(variable.Kind == Visual::Type::Entity ? RefEntity : variable.Kind == Visual::Type::ArrayEntity ? RefArray : RefNone);
                         if (values)
                         {
                             auto it = variables.find(name);
@@ -179,6 +194,7 @@ namespace Zamin::Net {
             {
                 if (!Replicable(field) || names.size() >= MaxFields) continue;
                 names.push_back(field.Name);
+                if (refs) refs->push_back(field.Type == ScriptFieldType::Entity ? RefEntity : RefNone);
                 if (!values) continue;
                 ScriptFieldValue v;
                 if (nsc->Instance) field.Load(nsc->Instance, v);
@@ -332,6 +348,18 @@ namespace Zamin::Net {
                     return false;
                 }
             return true;
+        }
+
+        // Which RPC parameters are entity references (scalar / array).
+        std::vector<uint8_t> RefKinds(const RpcTarget& t)
+        {
+            std::vector<uint8_t> kinds;
+            if (t.Graph)
+                for (const auto& p : t.Graph->Params) kinds.push_back(p.Kind == Visual::Type::Entity ? RefEntity : p.Kind == Visual::Type::ArrayEntity ? RefArray : RefNone);
+            else if (t.Method)
+                for (const auto& p : t.Method->Parameters)
+                    kinds.push_back(p.Type.Kind != ScriptValueKind::Entity ? RefNone : p.Type.Array ? RefArray : RefEntity);
+            return kinds;
         }
 
         uint32_t s_RpcSender = 0;
@@ -488,6 +516,7 @@ namespace Zamin::Net {
             std::deque<Sample> Samples;
             FieldValues Applied;
             std::vector<bool> Written;
+            std::vector<double> PendingSince; // an entity reference not here yet: since when
             bool SceneObject = false, Hidden = false; // a scene object out of this client's interest is hidden, not destroyed
         };
         std::set<uint32_t> Gone; // removed because the server destroyed them (not just out of interest)
@@ -666,6 +695,50 @@ namespace Zamin::Net {
             if (Entity e = m_Manager->FindEntityByUUID(uuid)) return e;
         }
         return m_Scene ? m_Scene->GetEntityByUUID(uuid) : Entity();
+    }
+
+    json Session::RefOut(const json& v, uint8_t kind) const
+    {
+        auto one = [&](const json& x) -> json {
+            if (!x.is_number_unsigned() && !(x.is_number_integer() && x.get<int64_t>() > 0)) return x;
+            const uint64_t uuid = x.get<uint64_t>();
+            if (!uuid) return x;
+            Entity e = Lookup(UUID(uuid));
+            if (!e) return uint64_t(0); // gone here: null there
+            const auto* id = e.TryGetComponent<NetworkIdentityComponent>();
+            if (id && id->NetId && !id->SceneObject) return json{ { "$n", id->NetId } };
+            return x;
+        };
+        if (kind == RefEntity) return one(v);
+        if (kind == RefArray && v.is_array())
+        {
+            json out = json::array();
+            for (const json& x : v) out.push_back(one(x));
+            return out;
+        }
+        return v;
+    }
+
+    json Session::RefIn(const json& v, bool& unresolved) const
+    {
+        auto one = [&](const json& x) -> json {
+            if (!IsNetRef(x)) return x;
+            const uint64_t netId = NetRefId(x);
+            Entity e = netId && netId <= UINT32_MAX ? FindEntity(uint32_t(netId)) : Entity();
+            if (!e)
+            {
+                unresolved = true;
+                return uint64_t(0);
+            }
+            return uint64_t(e.GetUUID());
+        };
+        if (v.is_array())
+        {
+            json out = json::array();
+            for (const json& x : v) out.push_back(one(x));
+            return out;
+        }
+        return one(v);
     }
 
     void Session::AdoptSceneObjects(Scene& scene)
@@ -1300,8 +1373,13 @@ namespace Zamin::Net {
             w.VarU(netId);
             w.U8(flags);
             w.String(name);
+            // Entity arguments by network id (a spawned entity's UUID is this side's own).
+            json wire = args;
+            const auto kinds = RefKinds(t);
+            for (size_t i = 0; i < kinds.size() && i < wire.size(); ++i)
+                if (kinds[i]) wire[i] = RefOut(wire[i], kinds[i]);
             std::string e;
-            if (!EncodeValue(w, args, &e)) return fail("the arguments cannot be sent: " + e);
+            if (!EncodeValue(w, wire, &e)) return fail("the arguments cannot be sent: " + e);
             out = std::move(w.Data());
             return true;
         };
@@ -1491,7 +1569,15 @@ namespace Zamin::Net {
                             else if (!Resolve(target, name, flags & RpcGraph, t, why)) {}
                             else if (t.Kind != ScriptRpc::Server) why = "not a server RPC";
                             else if (!t.AnyClient && id->Owner != e.Client) why = "the client does not own the entity";
-                            else if (!CheckArgs(t, args, why)) {}
+                            else
+                            {
+                                // Entity arguments by network id: this side's entity (one it does not have: 0).
+                                const auto kinds = RefKinds(t);
+                                bool unresolved = false;
+                                for (size_t i = 0; i < kinds.size() && args.is_array() && i < args.size(); ++i)
+                                    if (kinds[i]) args[i] = RefIn(args[i], unresolved);
+                                CheckArgs(t, args, why);
+                            }
                             if (r.RpcTokens >= 1.0) r.RpcTokens -= 1.0;
                             if (why.empty())
                             {
@@ -1843,6 +1929,7 @@ namespace Zamin::Net {
                             local.SceneObject = st->SceneId != 0;
                             local.Applied.assign(st->Fields.size(), json());
                             local.Written.assign(st->Fields.size(), false);
+                            local.PendingSince.assign(st->Fields.size(), 0.0);
                             auto& t = ent.GetComponent<TransformComponent>();
                             t.Translation = st->Position;
                             t.Rotation = st->Rotation;
@@ -1929,7 +2016,23 @@ namespace Zamin::Net {
             std::string why;
             RpcTarget t;
             const ScriptRpc expected = it->Flags & RpcMulticast ? ScriptRpc::Multicast : ScriptRpc::Client;
-            if (Resolve(target, it->Name, it->Flags & RpcGraph, t, why) && (t.Kind == expected || (why = "not that kind of RPC", false)) && CheckArgs(t, it->Args, why))
+            const bool resolved = Resolve(target, it->Name, it->Flags & RpcGraph, t, why);
+            if (resolved)
+            {
+                // Entity arguments: wait (up to the RPC's second) for the spawned entities they name to be here.
+                const auto kinds = RefKinds(t);
+                json args = it->Args;
+                bool unresolved = false;
+                for (size_t i = 0; i < kinds.size() && i < args.size(); ++i)
+                    if (kinds[i]) args[i] = RefIn(args[i], unresolved);
+                if (unresolved && now <= it->Until)
+                {
+                    ++it;
+                    continue;
+                }
+                it->Args = std::move(args);
+            }
+            if (resolved && (t.Kind == expected || (why = "not that kind of RPC", false)) && CheckArgs(t, it->Args, why))
             {
                 ++s.Stats.RpcsReceived;
                 if (!Run(t, it->Name, it->Args, 0, why)) Log(std::format("RPC {} failed: {}", it->Name, why));
@@ -1954,12 +2057,30 @@ namespace Zamin::Net {
                 auto& l = local->second;
                 l.Applied.resize(st->Fields.size());
                 l.Written.resize(st->Fields.size(), false);
+                l.PendingSince.resize(st->Fields.size(), 0.0);
                 for (size_t i = 0; i < st->Fields.size() && i < st->Names->size(); ++i)
-                    if (!st->Fields[i].is_null() && (!l.Written[i] || l.Applied[i] != st->Fields[i]) && WriteField(ent, (*st->Names)[i], st->Fields[i]))
+                {
+                    if (st->Fields[i].is_null()) continue;
+                    // An entity reference by network id: this side's entity. One that is not here yet (it comes in a
+                    // later snapshot) waits up to a second before it is written as null; it is written again when it
+                    // comes (or goes).
+                    const json* value = &st->Fields[i];
+                    json local;
+                    if (HasNetRef(*value))
                     {
-                        l.Applied[i] = st->Fields[i];
+                        bool unresolved = false;
+                        local = RefIn(*value, unresolved);
+                        value = &local;
+                        if (unresolved && l.PendingSince[i] == 0.0) l.PendingSince[i] = now;
+                        if (!unresolved) l.PendingSince[i] = 0.0;
+                        else if (now - l.PendingSince[i] < PendingRefSeconds) continue;
+                    }
+                    if ((!l.Written[i] || l.Applied[i] != *value) && WriteField(ent, (*st->Names)[i], *value))
+                    {
+                        l.Applied[i] = *value;
                         l.Written[i] = true;
                     }
+                }
             }
         }
         ClientScenePump(now);
@@ -2123,7 +2244,10 @@ namespace Zamin::Net {
             st->Rotation = t.Rotation;
             st->Scale = t.Scale;
             st->Persistent = m_Manager && m_Manager->IsDontDestroyOnLoadScene(ent.GetScene());
-            auto names = FieldNamesOf(ent, &st->Fields);
+            std::vector<uint8_t> refs;
+            auto names = FieldNamesOf(ent, &st->Fields, &refs);
+            for (size_t i = 0; i < refs.size() && i < st->Fields.size(); ++i)
+                if (refs[i]) st->Fields[i] = RefOut(st->Fields[i], refs[i]);
             auto previous = s.Current.find(netId);
             if (previous != s.Current.end() && previous->second->Names && *previous->second->Names == names) st->Names = previous->second->Names;
             else st->Names = std::make_shared<const std::vector<std::string>>(std::move(names));

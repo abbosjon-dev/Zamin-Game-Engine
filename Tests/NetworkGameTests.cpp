@@ -45,6 +45,18 @@ namespace {
     public:
         int Score = 0;
         EntityRef Target;
+        int TargetNotes = 0;          // Target arrived (its notify): with the value it had then
+        std::vector<uint64_t> TargetSeen;
+        EntityRef Aimed, Seen;        // the last Aim (server RPC) / Spot (multicast) argument
+        std::vector<EntityRef> Group; // the last Mark (server RPC) argument
+        void OnTarget()
+        {
+            ++TargetNotes;
+            TargetSeen.push_back(Target.ID);
+        }
+        void Aim(EntityRef target) { Aimed = target; }
+        void Spot(EntityRef target) { Seen = target; }
+        void Mark(std::vector<EntityRef> group) { Group = std::move(group); }
     };
 
     // What the game hears of the session (Net.ClientConnected / Net.SceneLoaded ...), on every side: "s" the server,
@@ -75,7 +87,9 @@ namespace {
     {
         std::vector<std::unique_ptr<ScriptRegistrar>> out;
         out.push_back(std::make_unique<ScriptRegistrar>("GameProbe", []() -> ScriptableEntity* { return new GameProbe; },
-                                                        std::vector<ScriptMember>{ ZM_REPLICATED(GameProbe, Score), ZM_REPLICATED(GameProbe, Target) }));
+                                                        std::vector<ScriptMember>{ ZM_REPLICATED(GameProbe, Score), ZM_REPLICATED_NOTIFY(GameProbe, Target, OnTarget),
+                                                                                  ZM_SERVER_RPC(GameProbe, Aim, "Target").AnyClient(), ZM_MULTICAST_RPC(GameProbe, Spot, "Target"),
+                                                                                  ZM_SERVER_RPC(GameProbe, Mark, "Group").AnyClient() }));
         out.push_back(std::make_unique<ScriptRegistrar>("GameEvents", []() -> ScriptableEntity* { return new GameEvents; }, std::vector<ScriptMember>{}));
         return out;
     }
@@ -550,4 +564,66 @@ TEST(NetGraphFormat8MigrationAndRefusal)
         CHECK(Graph::Parse(g.Serialize()).Nodes.size() == g.Nodes.size());
     }
     CHECK(FlowGraph().Validate().empty());
+}
+
+// ------------------------------------------------------------------ entity references
+TEST(NetEntityReferencesMapThroughNetworkIdsWithSpawnOrderAndDespawn)
+{
+    Game g;
+    g.Settings.SnapshotBudget = 1; // one entity a snapshot: the spawn order on the client is the server's network-id order
+    g.Server.Net->Stop();
+    g.Server.Manager->Stop();
+    g.Server.Manager = std::make_unique<SceneManager>();
+    CHECK(g.Server.Manager->Start(std::filesystem::path("Scenes/Arena.zscene")));
+    g.Server.Net = std::make_unique<Session>();
+    CHECK(g.Server.Net->StartServer(g.Server.Active(), g.Net->Open(Game::Port), g.Settings));
+    g.Server.Net->Follow(*g.Server.Manager);
+    auto& a = g.AddClient({}, 0, {}, true, "Scenes/Arena.zscene");
+    CHECK(g.StepUntil([&] { return g.AllReady(); }));
+    g.Step(30);
+    // The referring entity is spawned first (a lower network id: it reaches the client a snapshot before its target).
+    Entity holder = g.Server.Net->Spawn("Prefabs/Keeper.zprefab", { 0, 0, 0 });
+    Entity target = g.Server.Net->Spawn("Prefabs/Pickup.zprefab", { 1, 0, 0 });
+    CHECK(g.NetIdOf(holder) < g.NetIdOf(target));
+    GetProbe(holder)->Target = EntityRef{ uint64_t(target.GetUUID()) };
+    bool holderBeforeTarget = false, wrongWhilePending = false;
+    CHECK(g.StepUntil([&] {
+        Entity h = a.Net->FindEntity(g.NetIdOf(holder));
+        Entity t = a.Net->FindEntity(g.NetIdOf(target));
+        if (h && !t)
+        {
+            holderBeforeTarget = true;
+            wrongWhilePending |= GetProbe(h) && GetProbe(h)->TargetNotes > 0; // nothing written while the target is not here
+        }
+        return h && t && GetProbe(h) && GetProbe(h)->Target.ID == uint64_t(t.GetUUID());
+    }, 120));
+    Entity mine = a.Net->FindEntity(g.NetIdOf(holder));
+    Entity theirs = a.Net->FindEntity(g.NetIdOf(target));
+    CHECK(holderBeforeTarget && !wrongWhilePending);
+    // The same entity on both sides, under different UUIDs: the reference is this side's.
+    CHECK(theirs.GetUUID() != target.GetUUID() && GetProbe(mine)->Resolve(GetProbe(mine)->Target) == theirs);
+    CHECK(GetProbe(mine)->TargetNotes == 1 && GetProbe(mine)->TargetSeen.back() == uint64_t(theirs.GetUUID()));
+    // RPC arguments: a client names its copy, the server gets its own; the server names one, every client its own -
+    // even when the RPC comes before the snapshot that spawns it (it waits for it).
+    g.Settings.SnapshotBudget = 900;
+    CHECK(Net::Call(mine, "Aim", nlohmann::json::array({ uint64_t(theirs.GetUUID()) }), false));
+    CHECK(Net::Call(mine, "Mark", nlohmann::json::array({ nlohmann::json::array({ uint64_t(theirs.GetUUID()), uint64_t(mine.GetUUID()) }) }), false));
+    g.Step(20);
+    CHECK(GetProbe(holder)->Aimed.ID == uint64_t(target.GetUUID()));
+    CHECK(GetProbe(holder)->Group.size() == 2 && GetProbe(holder)->Group[0].ID == uint64_t(target.GetUUID()) && GetProbe(holder)->Group[1].ID == uint64_t(holder.GetUUID()));
+    Entity fresh = g.Server.Net->Spawn("Prefabs/Pickup.zprefab", { 2, 0, 0 });
+    CHECK(Net::Call(holder, "Spot", nlohmann::json::array({ uint64_t(fresh.GetUUID()) }), false));
+    CHECK(GetProbe(holder)->Seen.ID == uint64_t(fresh.GetUUID())); // (the server runs it too)
+    CHECK(g.StepUntil([&] { return a.Net->FindEntity(g.NetIdOf(fresh)) && GetProbe(mine)->Seen.ID != 0; }, 200));
+    CHECK(GetProbe(mine)->Seen.ID == uint64_t(a.Net->FindEntity(g.NetIdOf(fresh)).GetUUID()));
+    // A scene object keeps its UUID (the same on both sides): no mapping needed, none done.
+    Entity board = g.Server.Manager->FindEntityByUUID(UUID(ArenaBoard));
+    GetProbe(holder)->Target = EntityRef{ uint64_t(board.GetUUID()) };
+    CHECK(g.StepUntil([&] { return GetProbe(mine)->Target.ID == uint64_t(ArenaBoard); }, 60));
+    // Despawned: the reference goes null on the client too.
+    GetProbe(holder)->Target = EntityRef{ uint64_t(target.GetUUID()) };
+    CHECK(g.StepUntil([&] { return GetProbe(mine)->Target.ID == uint64_t(theirs.GetUUID()); }, 60));
+    CHECK(g.Server.Net->Despawn(target));
+    CHECK(g.StepUntil([&] { return GetProbe(mine)->Target.ID == 0; }, 120));
+    CHECK(!a.Net->FindEntity(g.NetIdOf(holder)) == false && !GetProbe(mine)->Resolve(GetProbe(mine)->Target));
 }

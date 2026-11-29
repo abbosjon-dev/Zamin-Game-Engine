@@ -289,6 +289,10 @@ namespace Zamin::Net {
         // Every scene of the networked game (the followed manager's, else the session's one).
         std::vector<Scene*> Scenes() const;
         Entity Lookup(UUID uuid) const;
+        // Entity references across the wire (docs/Networking.md): out - a spawned networked entity's UUID becomes
+        // {"$n": network id} (a UUID of nothing here: 0); in - back to this side's UUID (unresolved: not here (yet), 0).
+        nlohmann::json RefOut(const nlohmann::json& value, uint8_t kind) const;
+        nlohmann::json RefIn(const nlohmann::json& value, bool& unresolved) const;
         void AdoptSceneObjects(Scene& scene);
         void Announce();
         void ClientScenePump(double now);

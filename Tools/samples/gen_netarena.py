@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
-"""NetArena (Net Arena): the networking sample - a 2D arena where 2+ players collect coins (docs/Networking.md).
+"""NetArena (Net Arena): the networking sample - a lobby and a 2D arena where 2+ players collect coins and shoot
+(docs/Networking.md).
 
-Writes the project, the arena scene, the prefabs (Player: predicted movement and the C++ NetPlayer script with its
-replicated score and its Collect / Burst RPCs; Coin; Spark: the local burst effect), the ArenaRules graph (it spawns a
-player for every client that connects - Net.Spawn - and has a replicated Joins counter with an Event.Rep, a server RPC
-Horn any client may call and a multicast Honk), the game icon, the .zmeta files and the module's CMakeLists.txt. The
-C++ scripts (Projects/NetArena/Source) are written by hand. Deterministic: the same files every run.
+Writes the project, the lobby scene (the C++ LobbyDirector loads the arena on every side once the players are in: a
+networked scene change), the arena scene, the prefabs (Player: predicted movement, a circle collider - its hitbox for
+lag-compensated shots - and the C++ NetPlayer script with its replicated score and hits and its Collect / Shoot /
+Burst / Tracer RPCs; Coin; Spark: the local burst effect), the ArenaRules graph (format 8: it spawns a player for every
+client that connects - Event.ClientConnected - or came from the lobby - Event.NetworkSceneLoaded -, has a replicated
+Joins counter with an Event.Rep, a server RPC Horn any client may call and a multicast Honk), the game icon, the .zmeta
+files and the module's CMakeLists.txt. The C++ scripts (Projects/NetArena/Source) are written by hand. Deterministic:
+the same files every run.
 
     python3 Tools/samples/gen_netarena.py
     ZAMIN_SAMPLES_OUT=/tmp/out python3 Tools/samples/gen_netarena.py
@@ -41,10 +45,13 @@ def prefabs():
     prefab("Prefabs/Player.zprefab", [entity_json(
         1, "Player", scale=(0.9, 0.9, 1),
         SpriteRenderer=k.sprite(col=(1, 1, 1, 1), order=10),
+        # Its hitbox (lag compensation; no rigid body: no physics).
+        CircleCollider2D={"Offset": k.v(0, 0), "Radius": 0.5, "Density": 1.0, "Friction": 0.5, "Restitution": 0.0, "RestitutionThreshold": 0.5,
+                          "IsSensor": True},
         NetworkIdentity={"AlwaysRelevant": False, "RelevanceRadius": 0.0},
         NetworkTransform={"Mode": "Predict", "MoveAction": "Move", "MoveSpeed": PLAYER_SPEED, "Plane": "XY", "ClampToBounds": True,
                           "BoundsMin": k.v(-ARENA[0], -ARENA[1]), "BoundsMax": k.v(ARENA[0], ARENA[1]), "InterpolationDelay": 0.1},
-        NativeScript=k.script("NetPlayer", Score=0, Tint=("Vec4", (1, 1, 1, 1))))])
+        NativeScript=k.script("NetPlayer", Score=0, Hits=0, Tint=("Vec4", (1, 1, 1, 1))))])
     prefab("Prefabs/Coin.zprefab", [entity_json(
         1, "Coin", scale=(0.6, 0.6, 1),
         CircleRenderer=k.circle((1.0, 0.82, 0.2, 1), 0.35, 0.02, order=5),
@@ -58,7 +65,7 @@ def prefabs():
 
 def rules_graph():
     g = graphkit.Graph("ArenaRules")
-    g.data["Version"] = 7
+    g.data["Version"] = 8
     g.var("Joins", "Number", 0)
     g.var("Horns", "Number", 0)
     g.var("LastHorn", "String", "")
@@ -81,6 +88,19 @@ def rules_graph():
     g.l(joined, "Client", spawn, "Owner")
     count = g.setv((spawn, "Then"), "Joins", data=g.num("Add", (g.get("Joins"), "Value"), 1))
     g.print_(count[0], g.text(["NETARENA player spawned for client ", (joined, "Client", "number")]))
+    # Server: every client that came from the lobby (a networked scene change: Event.NetworkSceneLoaded) - and the
+    # host - gets a player in the new scene.
+    g.lane("scene")
+    came = g.n("Event.NetworkSceneLoaded")
+    here = g.br((came, "Then"), (g.n("Net.IsServer"), "Value"))
+    x = g.num("Subtract", g.num("Multiply", (came, "Client"), 2.5), 5)
+    at = g.n("MakeVec3", Y=0, Z=0)
+    g.l(x[0], x[1], at, "X")
+    spawn = g.ex((here, "True"), "Net.Spawn", Path="Prefabs/Player.zprefab")
+    g.l(at, "Value", spawn, "Position")
+    g.l(came, "Client", spawn, "Owner")
+    count = g.setv((spawn, "Then"), "Joins", data=g.num("Add", (g.get("Joins"), "Value"), 1))
+    g.print_(count[0], g.text(["NETARENA player spawned in the new scene for client ", (came, "Client", "number")]))
     # Clients: the replicated counter arrives (Event.Rep).
     g.lane("rep")
     rep = g.n("Event.Rep", Name="Joins")
@@ -120,14 +140,29 @@ def scene():
         s.entity(f"Wall {i + 1}", pos=(x, y, -0.5), scale=(sx, sy, 1), SpriteRenderer=k.sprite(col=(0.3, 0.55, 0.95, 1), order=-5))
     # The C++ director (a scene object: both sides have it): coins on the server, the scoreboard everywhere.
     s.entity("Arena", NetworkIdentity={"AlwaysRelevant": True, "RelevanceRadius": 0.0},
-             NativeScript=k.script("ArenaDirector", Coins=6, Scoreboard=k.ref(s.base + 9), Status=k.ref(s.base + 10)))
+             NativeScript=k.script("ArenaDirector", Coins=6, RoundSeconds=120.0, Scoreboard=k.ref(s.base + 9), Status=k.ref(s.base + 10)))
     # The graph: spawns, the joins counter, the horn.
     s.entity("Rules", NetworkIdentity={"AlwaysRelevant": True, "RelevanceRadius": 0.0},
              NativeScript={"Class": "Zamin.VisualGraph", "Fields": {"Graph": {"Type": "String", "Value": "Scripts/ArenaRules.zgraph"}}})
     s.entity("Scoreboard", pos=(-ARENA[0], ARENA[1] + 1.45, 0), scale=(0.5, 0.5, 1), Text=k.world_text("", (0.95, 0.95, 1, 1), "Left"))
     s.entity("Status", pos=(ARENA[0], ARENA[1] + 0.95, 0), scale=(0.4, 0.4, 1), Text=k.world_text("", (0.6, 0.8, 1, 1), "Right"))
     s.entity("Hint", pos=(0, -ARENA[1] - 1.0, 0), scale=(0.36, 0.36, 1),
-             Text=k.world_text("WASD / stick: move   Space: collect a coin   H: horn", (0.55, 0.6, 0.75, 1)))
+             Text=k.world_text("WASD / stick: move   Space: collect a coin   F: fire   H: horn", (0.55, 0.6, 0.75, 1)))
+    return s
+
+
+def lobby():
+    s = k.SceneBuilder("Lobby", 9400000000000000)
+    s.settings = k.settings_2d(bloom=(0.9, 0.5, 0.6), vignette=0.25)
+    s.entity("Camera", pos=(0, 0, 10), Camera=k.camera_ortho(16.0, clear=(0.03, 0.04, 0.08, 1)))
+    s.entity("Floor", pos=(0, 0, -1), scale=(ARENA[0] * 2 + 0.6, ARENA[1] * 2 + 0.6, 1), SpriteRenderer=k.sprite(col=(0.07, 0.09, 0.15, 1), order=-10))
+    s.entity("Title", pos=(0, 2.2, 0), scale=(1.1, 1.1, 1), Text=k.world_text("Net Arena", (0.95, 0.95, 1, 1)))
+    s.entity("Status", pos=(0, -0.4, 0), scale=(0.5, 0.5, 1), Text=k.world_text("Waiting for players", (0.6, 0.8, 1, 1)))
+    # The C++ director (a scene object): the server loads the arena on every side once the players are in.
+    s.entity("Lobby", NetworkIdentity={"AlwaysRelevant": True, "RelevanceRadius": 0.0},
+             NativeScript=k.script("LobbyDirector", MinPlayers=2, Countdown=1.5, MaxWait=8.0, Arena="Scenes/Arena.zscene", Status=k.ref(s.base + 4)))
+    s.entity("Hint", pos=(0, -ARENA[1] - 1.0, 0), scale=(0.36, 0.36, 1),
+             Text=k.world_text("The lobby: the server starts the arena on every side once the players are in", (0.55, 0.6, 0.75, 1)))
     return s
 
 
@@ -146,8 +181,10 @@ def main():
     prefabs()
     rules_graph().save(ASSETS, "Scripts/ArenaRules.zgraph", NAME)
     uuid = scene().save(ASSETS, "Scenes/Arena.zscene", NAME)
+    start = lobby().save(ASSETS, "Scenes/Lobby.zscene", NAME)
     actions = [
         ("Collect", ["Key:Space", "Key:E", "Gamepad:A"]),
+        ("Fire", ["Key:F", "Gamepad:X"]),
         ("Horn", ["Key:H", "Gamepad:Y"]),
     ]
     axes = [
@@ -155,9 +192,11 @@ def main():
         k.axis("MoveY", ["Key:S", "Key:Down", "Gamepad:DPadDown"], ["Key:W", "Key:Up", "Gamepad:DPadUp"], "LeftY", invert=True),
     ]
     vectors = [{"Name": "Move", "X": "MoveX", "Y": "MoveY", "Mode": "Clamp", "Deadzone": 0.0}]
-    k.write_project(PROJECT, NAME, "Net Arena", "Scenes/Arena.zscene", uuid, "1.0.0", [("Scenes/Arena.zscene", uuid)], actions, axes, vectors,
-                    description="Networking: a 2D arena for 2+ players - predicted movement, a replicated score, server RPCs and "
-                                "multicast effects from C++ and a graph; ZaminPlayer --server / --connect", localization=())
+    k.write_project(PROJECT, NAME, "Net Arena", "Scenes/Lobby.zscene", start, "1.0.0", [("Scenes/Lobby.zscene", start), ("Scenes/Arena.zscene", uuid)], actions,
+                    axes, vectors,
+                    description="Networking: a lobby and a 2D arena for 2+ players (networked scene changes) - predicted movement, a "
+                                "replicated score, lag-compensated shots, server RPCs and multicast effects from C++ and a graph; "
+                                "ZaminPlayer --server / --connect", localization=())
     k.write_module_cmake(PROJECT, NAME, "Zamin sample game: Net Arena (networking) - the C++ script module (libNetArena.so)")
     print("NetArena: done")
 

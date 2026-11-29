@@ -3,12 +3,12 @@
     "Project": {
         "Name": "NetArena",
         "StartScene": "Scenes/Lobby.zscene",
-        "StartSceneUUID": "4e5b1d0a7c3f9e21",
+        "StartSceneUUID": "6dd36e7710ee914d",
         "AssetDirectory": "Assets",
         "SourceDirectory": "Source",
         "ScriptModulePath": "Binaries/libNetArena.so",
         "EngineVersion": "0.1.0",
-        "Description": "Networking: a lobby and a 2D arena for 2+ players (networked scene changes) - predicted movement, a replicated score, server RPCs and multicast effects from C++ and a graph; ZaminPlayer --server / --connect",
+        "Description": "Networking: a lobby and a 2D arena for 2+ players (networked scene changes) - predicted movement, a replicated score, lag-compensated shots, server RPCs and multicast effects from C++ and a graph; ZaminPlayer --server / --connect",
         "Thumbnail": "Thumbnail.jpg"
     },
     "Player": {
@@ -30,7 +30,7 @@
         {
             "Path": "Scenes/Lobby.zscene",
             "Enabled": true,
-            "UUID": "4e5b1d0a7c3f9e21"
+            "UUID": "6dd36e7710ee914d"
         },
         {
             "Path": "Scenes/Arena.zscene",

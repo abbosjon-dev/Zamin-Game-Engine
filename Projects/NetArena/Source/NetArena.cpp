@@ -119,7 +119,7 @@ public:
         // and then.
         m_FireCooldown -= dt;
         bool fire = Input::IsActionJustPressed("Fire");
-        if (BotMode()) fire = m_FireCooldown <= -0.6f;
+        if (BotMode()) fire = m_FireCooldown <= -1.0f; // (a bot: every 1.5 s)
         if (fire && m_FireCooldown <= 0.0f)
         {
             const glm::vec3 at = Transform().Translation;

@@ -5,19 +5,76 @@
   "Seconds": 5,
   "RelevanceRadius": 30,
   "SnapshotBudget": 900,
+  "PositionPrecision": 0.001,
   "Results": {
-    "ServerFrameMs": { "Ms": 6.3852 },
-    "ServerFrameP95Ms": { "Ms": 7.8549 },
-    "SessionTickMs": { "Ms": 6.1078 },
-    "SessionTickP95Ms": { "Ms": 7.5785 },
-    "ClientFrameMs": { "Ms": 1.1166 },
-    "BytesPerClientPerSecond": { "Value": 28236, "Unit": "B" },
-    "EntitiesPerClient": { "Value": 105.2, "Unit": "entities" },
-    "PacketsPerClientPerSecond": { "Value": 30.0, "Unit": "packets" },
-    "SealOverheadPerPacket": { "Value": 16, "Unit": "B" },
-    "SealOpenSnapshotPacketNs": { "Value": 2514, "Unit": "ns" },
-    "SealOpenFullPacketNs": { "Value": 2609, "Unit": "ns" },
-    "HandshakeKeysNs": { "Value": 228716, "Unit": "ns" }
+    "ServerFrameMs": {
+      "Ms": 7.2671
+    },
+    "ServerFrameP95Ms": {
+      "Ms": 9.4735
+    },
+    "SessionTickMs": {
+      "Ms": 7.0009
+    },
+    "SessionTickP95Ms": {
+      "Ms": 9.082
+    },
+    "ClientFrameMs": {
+      "Ms": 1.2219
+    },
+    "BytesPerClientPerSecond": {
+      "Value": 25045,
+      "Unit": "B"
+    },
+    "EntitiesPerClient": {
+      "Value": 105.9,
+      "Unit": "entities"
+    },
+    "PacketsPerClientPerSecond": {
+      "Value": 30.0,
+      "Unit": "packets"
+    },
+    "SealOverheadPerPacket": {
+      "Value": 16,
+      "Unit": "B"
+    },
+    "SealOpenSnapshotPacketNs": {
+      "Value": 2498,
+      "Unit": "ns"
+    },
+    "SealOpenFullPacketNs": {
+      "Value": 2957,
+      "Unit": "ns"
+    },
+    "HandshakeKeysNs": {
+      "Value": 258623,
+      "Unit": "ns"
+    },
+    "EntityUpdatesPerClientPerSecond": {
+      "Value": 3145,
+      "Unit": "updates/s"
+    },
+    "BytesPerEntityUpdate": {
+      "Value": 7.96,
+      "Unit": "B"
+    },
+    "SessionTickWithHitboxesMs": {
+      "Ms": 7.4251
+    },
+    "RewoundRaycastNs": {
+      "Value": 137764,
+      "Unit": "ns"
+    },
+    "RaycastNowNs": {
+      "Value": 54374,
+      "Unit": "ns"
+    }
   },
-  "Invariants": { "Connected": true, "Interest": true, "SnapshotsEveryTick": true, "PositionsMatch": true }
+  "Invariants": {
+    "Connected": true,
+    "Interest": true,
+    "SnapshotsEveryTick": true,
+    "PositionsMatch": true
+  },
+  "Note": "2026-11-29, networking v3 (session protocol 2): snapshots quantized (PositionPrecision 1 mm, RotationPrecision 0.0005 rad) with the change from the baseline in steps. Same computer, same day, best of 7: v2 (32-bit floats) 6.87 ms a session tick and 28 236 B/s per client; v3 with --precision 0 (floats) 6.89 ms; v3 quantized 7.00 ms - it fits 77% more entity updates into the 900-byte budget (1777 -> 3145 a second per client, 15.9 -> 8.0 B each), so the budget is no longer always full (25 045 B/s per client). This computer measured 6.1 ms for v2 on 2026-11-28: the times moved with the machine, not the code. Lag compensation (the same runs' end, best of 3): with a hitbox on every one of the 1000 entities the tick also records their history (7.43 ms a tick); a rewound raycast against the 1000 hitboxes takes 138 us (54 us against them as they are now)."
 }

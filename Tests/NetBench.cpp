@@ -270,6 +270,34 @@ int RunNetBench(int argc, char** argv)
                 if (glm::length(a - b) > 1e-3f) positionsOk = false;
             }
     }
+    // Lag compensation: every server entity gets a hitbox (a circle collider); the tick then also records the
+    // hitboxes' history, and a rewound raycast (to client 1's view) is timed against one as they are now.
+    double hitboxTick = 0, rewoundNs = 0, plainNs = 0;
+    {
+        auto& registry = server->GetRegistry();
+        for (auto e : registry.view<NetworkIdentityComponent>()) registry.emplace<CircleCollider2DComponent>(e).Radius = 0.5f;
+        std::vector<double> ticks;
+        for (int i = 0; i < 60; ++i)
+        {
+            step(nullptr, nullptr);
+            if (i >= 30) ticks.push_back(host.GetStats().TickMs);
+        }
+        hitboxTick = std::accumulate(ticks.begin(), ticks.end(), 0.0) / double(ticks.size());
+        auto time = [&](bool compensate) {
+            const int n = 300;
+            int hits = 0;
+            const auto t0 = std::chrono::steady_clock::now();
+            for (int i = 0; i < n; ++i)
+            {
+                const float a = float(i) * 0.37f;
+                hits += host.RewoundRaycast(1, { 0, 0, 0 }, { std::cos(a), std::sin(a), 0 }, 60.0f, {}, compensate).Hit ? 1 : 0;
+            }
+            const double ns = Ms(std::chrono::steady_clock::now() - t0) * 1e6 / n;
+            return hits > 0 ? ns : -ns;
+        };
+        rewoundNs = time(true);
+        plainNs = time(false);
+    }
     const bool allConnected = connected == clients;
     const bool interest = relevant > 0 && relevant < double(entities);
     const bool snapshotsOk = snapshots >= uint64_t(frames) * uint64_t(clients) * 9 / 10;
@@ -285,6 +313,8 @@ int RunNetBench(int argc, char** argv)
                 perClientBps / std::max(1.0, perClientPps), sealFull, Net::MaxPacketSize - Net::SealOverhead, sealSmall * perClientPps * clients / settings.TickRate / 1e6);
     std::printf("  handshake keys      %8.1f us   (both sides: 2 X25519 key pairs, 4 agreements)\n", handshake);
     std::printf("  entities per client %8.1f of %d   (interest)\n", relevant, entities);
+    std::printf("  lag compensation    %8.3f ms a tick with %d hitboxes in the history (1 s); a rewound raycast %.1f us, one against now %.1f us\n", hitboxTick,
+                entities, rewoundNs / 1000.0, plainNs / 1000.0);
     const double updatesPerClient = updates / double(std::max<size_t>(1, infos.size())) / seconds;
     std::printf("  entity updates      %8.0f /s per client   (%.1f B each with the headers)\n", updatesPerClient, perClientBps / std::max(1.0, updatesPerClient));
     std::printf("  snapshots           %8llu sent   (%d frames x %d clients)\n", (unsigned long long)snapshots, frames, clients);
@@ -304,11 +334,13 @@ int RunNetBench(int argc, char** argv)
             "    \"PacketsPerClientPerSecond\": {{ \"Value\": {:.1f}, \"Unit\": \"packets\" }},\n    \"SealOverheadPerPacket\": {{ \"Value\": {}, \"Unit\": \"B\" }},\n"
             "    \"SealOpenSnapshotPacketNs\": {{ \"Value\": {:.0f}, \"Unit\": \"ns\" }},\n    \"SealOpenFullPacketNs\": {{ \"Value\": {:.0f}, \"Unit\": \"ns\" }},\n"
             "    \"HandshakeKeysNs\": {{ \"Value\": {:.0f}, \"Unit\": \"ns\" }},\n"
-            "    \"EntityUpdatesPerClientPerSecond\": {{ \"Value\": {:.0f}, \"Unit\": \"updates\" }},\n"
-            "    \"BytesPerEntityUpdate\": {{ \"Value\": {:.2f}, \"Unit\": \"B\" }}\n  }},\n"
+            "    \"EntityUpdatesPerClientPerSecond\": {{ \"Value\": {:.0f}, \"Unit\": \"updates/s\" }},\n"
+            "    \"BytesPerEntityUpdate\": {{ \"Value\": {:.2f}, \"Unit\": \"B\" }},\n"
+            "    \"SessionTickWithHitboxesMs\": {{ \"Ms\": {:.4f} }},\n    \"RewoundRaycastNs\": {{ \"Value\": {:.0f}, \"Unit\": \"ns\" }},\n"
+            "    \"RaycastNowNs\": {{ \"Value\": {:.0f}, \"Unit\": \"ns\" }}\n  }},\n"
             "  \"Invariants\": {{ \"Connected\": {}, \"Interest\": {}, \"SnapshotsEveryTick\": {}, \"PositionsMatch\": {} }}\n}}\n",
             build, clients, entities, seconds, radius, budget, precision, serverAvg, Percentile(serverMs, 0.95), tickAvg, Percentile(tickMs, 0.95), clientAvg, perClientBps, relevant,
-            perClientPps, Net::SealOverhead, sealSmall, sealFull, handshake * 1000.0, updatesPerClient, perClientBps / std::max(1.0, updatesPerClient), allConnected, interest,
+            perClientPps, Net::SealOverhead, sealSmall, sealFull, handshake * 1000.0, updatesPerClient, perClientBps / std::max(1.0, updatesPerClient), hitboxTick, rewoundNs, plainNs, allConnected, interest,
             snapshotsOk, positionsOk);
         FileSystem::WriteTextFile(json, text);
         std::printf("\nJSON: %s\n", json.c_str());

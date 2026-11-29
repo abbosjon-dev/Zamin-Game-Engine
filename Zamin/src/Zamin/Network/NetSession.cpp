@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <limits>
 #include <cmath>
 #include <format>
 
@@ -529,7 +530,12 @@ namespace Zamin::Net {
         struct RewindFrame
         {
             double Time = 0;
-            std::map<uint32_t, Pose> Poses;
+            std::vector<std::pair<uint32_t, Pose>> Poses; // by network id
+            const Pose* Find(uint32_t netId) const
+            {
+                auto it = std::lower_bound(Poses.begin(), Poses.end(), netId, [](const auto& p, uint32_t id) { return p.first < id; });
+                return it != Poses.end() && it->first == netId ? &it->second : nullptr;
+            }
         };
         std::deque<RewindFrame> Rewind;
         double RewindWork = 0;
@@ -1451,13 +1457,11 @@ namespace Zamin::Net {
                 // The client's own entities are where it has them now (predicted); the others where it saw them.
                 if (id.Owner != client || client == 0)
                 {
-                    auto a = before ? before->Poses.find(id.NetId) : std::map<uint32_t, Pose>::const_iterator();
-                    auto b = after ? after->Poses.find(id.NetId) : std::map<uint32_t, Pose>::const_iterator();
-                    const bool hasA = before && a != before->Poses.end(), hasB = after && b != after->Poses.end();
-                    if (hasA && hasB)
-                        pose = after->Time > before->Time ? Mix(a->second, b->second, float((at - before->Time) / (after->Time - before->Time))) : a->second;
-                    else if (hasA) pose = a->second;
-                    else if (hasB) pose = b->second;
+                    const Pose* a = before ? before->Find(id.NetId) : nullptr;
+                    const Pose* b = after ? after->Find(id.NetId) : nullptr;
+                    if (a && b) pose = after->Time > before->Time ? Mix(*a, *b, float((at - before->Time) / (after->Time - before->Time))) : *a;
+                    else if (a) pose = *a;
+                    else if (b) pose = *b;
                 }
                 out.push_back({ ent, pose });
             }
@@ -1505,27 +1509,46 @@ namespace Zamin::Net {
             hit.Point = (struck.Is2D() ? glm::vec3(glm::vec2(origin), struck.Center.z) : origin) + d * hit.Distance;
         }
         Impl& s = *m_Impl;
-        ++s.Stats.Rewinds;
-        s.Stats.LastRewindSeconds = seconds;
-        const double us = (Seconds() - start) * 1e6;
-        s.Stats.RewindUs += (us - s.Stats.RewindUs) / double(std::min<uint64_t>(s.Stats.Rewinds, 100));
-        if (m_ShowLagCompensation)
+        if (compensate && m_Role == Role::Server)
+        {
+            ++s.Stats.Rewinds; // (the rewound ones: a check against now is no rewind)
+            s.Stats.LastRewindSeconds = seconds;
+            const double us = (Seconds() - start) * 1e6;
+            s.Stats.RewindUs += (us - s.Stats.RewindUs) / double(std::min<uint64_t>(s.Stats.Rewinds, 100));
+        }
+        if (m_ShowLagCompensation && compensate && m_Role == Role::Server)
         {
             // The ray, every hitbox where the shooter saw it (cyan) and where it is now (red), the hit.
-            const float shown = 2.0f;
+            const float shown = 1.5f;
             const glm::vec3 d = glm::length(direction) > 0 ? glm::normalize(direction) : glm::vec3(1, 0, 0);
             DebugDraw::Line(origin, origin + d * (hit.Hit ? hit.Distance : maxDistance), hit.Hit ? DebugColor::Yellow : DebugColor::Gray, shown, false);
+            // The target: the one hit, else the hitbox the ray passed closest to (where the shooter saw it).
+            Entity shown_target = hit.Target;
+            Pose shown_pose;
+            float closest = std::numeric_limits<float>::max();
             for (const auto& [ent, pose] : poses)
             {
                 if (ent == ignore) continue;
-                const auto& t = ent.GetComponent<TransformComponent>();
-                const Hitbox then = HitboxOf(ent, pose), now = HitboxOf(ent, Pose{ t.Translation, t.Rotation, t.Scale });
-                if (glm::length(then.Center - origin) > maxDistance + 5.0f) continue;
+                const glm::vec3 to = pose.Position - origin;
+                const float along = std::clamp(glm::dot(to, d), 0.0f, maxDistance);
+                const float off = glm::length(to - d * along);
+                if (ent == hit.Target || (!hit.Hit && off < closest))
+                {
+                    closest = off;
+                    shown_target = ent;
+                    shown_pose = pose;
+                    if (ent == hit.Target) break;
+                }
+            }
+            if (shown_target)
+            {
+                const auto& t = shown_target.GetComponent<TransformComponent>();
+                const Hitbox then = HitboxOf(shown_target, shown_pose), now = HitboxOf(shown_target, Pose{ t.Translation, t.Rotation, t.Scale });
                 DrawHitbox(now, DebugColor::Red, shown);
-                DrawHitbox(then, ent == hit.Target ? DebugColor::Green : DebugColor::Cyan, shown);
+                DrawHitbox(then, hit.Hit ? DebugColor::Green : DebugColor::Cyan, shown);
                 DebugDraw::Line(then.Center, now.Center, DebugColor::White, shown, false);
             }
-            if (hit.Hit)
+            if (hit.Hit && seconds > 0)
             {
                 DebugDraw::Cross(hit.Point, 0.3f, DebugColor::Green, shown, false);
                 DebugDraw::Text(hit.Point + glm::vec3(0.3f, 0.5f, 0.0f), std::format("rewound {:.0f} ms{}", seconds * 1000.0, hit.Clamped ? " (capped)" : ""),
@@ -2501,6 +2524,7 @@ namespace Zamin::Net {
         {
             Impl::RewindFrame frame;
             frame.Time = GetServerTime();
+            frame.Poses.reserve(s.Rewind.empty() ? 16 : s.Rewind.back().Poses.size() + 8);
             for (Scene* scene : Scenes())
             {
                 auto& reg = scene->GetRegistry();
@@ -2509,7 +2533,7 @@ namespace Zamin::Net {
                         if (const auto& id = reg.get<NetworkIdentityComponent>(ent); id.NetId)
                         {
                             const auto& t = reg.get<TransformComponent>(ent);
-                            frame.Poses[id.NetId] = Pose{ t.Translation, t.Rotation, t.Scale };
+                            frame.Poses.push_back({ id.NetId, Pose{ t.Translation, t.Rotation, t.Scale } });
                         }
                 };
                 record(reg.view<NetworkIdentityComponent, CircleCollider2DComponent>());
@@ -2518,6 +2542,8 @@ namespace Zamin::Net {
                 record(reg.view<NetworkIdentityComponent, BoxCollider3DComponent>());
                 record(reg.view<NetworkIdentityComponent, CapsuleCollider3DComponent>());
             }
+            std::sort(frame.Poses.begin(), frame.Poses.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+            frame.Poses.erase(std::unique(frame.Poses.begin(), frame.Poses.end(), [](const auto& a, const auto& b) { return a.first == b.first; }), frame.Poses.end());
             s.Rewind.push_back(std::move(frame));
             while (!s.Rewind.empty() && s.Rewind.front().Time < s.Rewind.back().Time - m_Settings.RewindHistorySeconds - 1e-9) s.Rewind.pop_front();
             s.Stats.RewindFrames = s.Rewind.size();

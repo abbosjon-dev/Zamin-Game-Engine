@@ -179,7 +179,8 @@ namespace Zamin::Net {
         Pose p;
         p.Position = glm::mix(a.Position, b.Position, k);
         p.Scale = glm::mix(a.Scale, b.Scale, k);
-        p.Rotation = glm::eulerAngles(glm::slerp(glm::quat(a.Rotation), glm::quat(b.Rotation), k));
+        // (Most entities do not turn between two ticks: no slerp for them.)
+        p.Rotation = a.Rotation == b.Rotation ? a.Rotation : glm::eulerAngles(glm::slerp(glm::quat(a.Rotation), glm::quat(b.Rotation), k));
         return p;
     }
 

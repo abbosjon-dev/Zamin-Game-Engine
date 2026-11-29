@@ -303,8 +303,8 @@ namespace Zamin::Net {
             std::vector<std::pair<Entity, Pose>> m_Saved;
             double m_Seconds = 0;
         };
-        /// Debug drawing of every rewound raycast (DebugDraw, 2 s): the ray, the hitbox where the shooter saw it
-        /// (cyan), where it is now (red) and the hit point.
+        /// Debug drawing of every rewound (compensated) raycast (DebugDraw, 1.5 s): the ray, the target's hitbox (the one hit, else
+        /// the one the ray passed closest to) where the shooter saw it (cyan; green: hit), where it is now (red), the hit.
         void SetShowLagCompensation(bool show) { m_ShowLagCompensation = show; }
         bool GetShowLagCompensation() const { return m_ShowLagCompensation; }
         /// @}

@@ -234,7 +234,7 @@ try:
         wait_value(f"network/client/{client}/ready", lambda v: v >= 2, 60)
     wait_value("network/clientsReady", lambda v: v >= 2, 30)
     # The snapshots are quantized (1 mm, the panel says so) and the bandwidth is shown.
-    assert value("network/precisionMm") == 1.0, value("network/precisionMm")
+    assert abs(value("network/precisionMm") - 1.0) < 1e-6, value("network/precisionMm")
     assert 0 < value("network/bytesPerSnapshot") < 900, value("network/bytesPerSnapshot")
     passed.append(f"Load on every side: the Arena again as generation 2, both client processes loaded it and are ready; snapshots quantized to 1 mm, "
                   f"{value('network/bytesPerSnapshot'):.0f} B on average")

@@ -757,7 +757,7 @@ TEST(NetLagCompensationHitsWhereTheShooterSawTheTarget)
     }
     CHECK(hits == 5 && plainHits == 0);
     const auto stats = r.g.Server.Net->GetStats();
-    CHECK(stats.Rewinds >= 12 && stats.RewindUs > 0 && stats.RewindFrames >= 28 && stats.RewindFrames <= 32);
+    CHECK(stats.Rewinds == 6 && stats.RewindUs > 0 && stats.RewindFrames >= 28 && stats.RewindFrames <= 32);
     // A standing target: both hit (nothing to compensate).
     r.Speed = 0;
     r.Move(30);
@@ -777,6 +777,12 @@ TEST(NetLagCompensationHitsWhereTheShooterSawTheTarget)
     DebugDraw::Clear();
     gun = r.Fire();
     CHECK(gun->Compensated.Hit && DebugDraw::GetLines().size() > 4);
+    // The hitbox now in red, where the shooter saw it in green (hit), the ray in yellow.
+    auto drawn = [](const glm::vec4& color) {
+        return std::count_if(DebugDraw::GetLines().begin(), DebugDraw::GetLines().end(), [&](const DebugDrawLine& l) { return l.Color == color; });
+    };
+    // (Only the compensated check draws: the shot's uncompensated one does not.)
+    CHECK(drawn(DebugColor::Red) >= 8 && drawn(DebugColor::Green) >= 8 && drawn(DebugColor::Yellow) == 1 && drawn(DebugColor::Red) < 2 * drawn(DebugColor::Green));
     r.g.Server.Net->SetShowLagCompensation(false);
 }
 

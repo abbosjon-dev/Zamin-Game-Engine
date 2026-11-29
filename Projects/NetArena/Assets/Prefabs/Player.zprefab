@@ -74,6 +74,10 @@
                         "Type": "Int",
                         "Value": 0
                     },
+                    "Hits": {
+                        "Type": "Int",
+                        "Value": 0
+                    },
                     "Tint": {
                         "Type": "Vec4",
                         "Value": [

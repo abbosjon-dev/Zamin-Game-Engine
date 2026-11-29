@@ -24,6 +24,7 @@
 #include <GLFW/glfw3.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <format>
@@ -416,6 +417,8 @@ namespace Zamin {
     //   ZAMIN_MAX_FRAMES=N           close the app after N frames (the frame rate is never limited then,
     //                                unless ZAMIN_ALLOW_THROTTLE=1)
     //   ZAMIN_SCREENSHOT=path.png    save the back buffer at the last frame
+    //   ZAMIN_MAX_SECONDS=S          close the app (as its window's close button does) once S seconds of wall
+    //                                time have passed since its first frame (long-session soaks: Tests/soak.py)
     void Application::HandleAutomation()
     {
         if (!m_ScreenshotRequest.empty())
@@ -426,6 +429,18 @@ namespace Zamin {
             std::vector<uint8_t> pixels = RenderCommand::ReadDefaultFramebuffer(w, h);
             if (Image::WritePNG(path, w, h, 4, pixels.data(), true))
                 ZM_CORE_INFO("Screenshot saved: {}", path);
+        }
+        static const char* maxSecondsEnv = std::getenv("ZAMIN_MAX_SECONDS");
+        if (maxSecondsEnv)
+        {
+            static const auto started = std::chrono::steady_clock::now();
+            static const double maxSeconds = std::atof(maxSecondsEnv);
+            if (m_Running && maxSeconds > 0.0 && std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count() >= maxSeconds)
+            {
+                ZM_CORE_INFO("ZAMIN_MAX_SECONDS: {} s reached - closing", maxSeconds);
+                m_Running = false;
+                return;
+            }
         }
         static const char* maxFramesEnv = std::getenv("ZAMIN_MAX_FRAMES");
         if (!maxFramesEnv)

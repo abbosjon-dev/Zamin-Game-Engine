@@ -1134,7 +1134,7 @@ namespace Zamin {
         std::error_code ec;
         if (file.empty() || !std::filesystem::is_regular_file(file, ec))
             return; // not saved yet: what is in memory counts as saved
-        if (FileSystem::WriteTextFile(file, ProjectSerializer::ConfigToString(m_Saved)))
+        if (FileSystem::WriteTextFileAtomic(file, ProjectSerializer::ConfigToString(m_Saved)))
         {
             // The file is in the current format now.
             m_Saved.FileVersion = ProjectMigration::CurrentVersion;

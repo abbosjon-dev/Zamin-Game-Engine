@@ -1,5 +1,6 @@
 #include "Zamin/Renderer/RendererAPI.h"
 
+#include "Zamin/Platform/OpenGL/GLObjects.h"
 #include <glad/glad.h>
 
 #include <algorithm>
@@ -58,7 +59,7 @@ namespace Zamin {
             // Core profile requires a bound VAO even for attribute-less draws.
             static GLuint emptyVAO = 0;
             if (!emptyVAO)
-                glGenVertexArrays(1, &emptyVAO);
+                GL::GenVertexArrays(1, &emptyVAO);
             glBindVertexArray(emptyVAO);
             glDrawArrays(GL_TRIANGLES, 0, (GLsizei)vertexCount);
         }

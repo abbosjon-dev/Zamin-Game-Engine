@@ -5,6 +5,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <cerrno>
 #include <fstream>
 
@@ -62,25 +63,51 @@ namespace Zamin {
 
         bool WriteFileAtomic(const fs::path& path, std::string_view text)
         {
+            return FileSystem::WriteTextFileAtomic(path, std::string(text));
+        }
+
+        std::string InterruptedWriteTarget(std::string_view name)
+        {
+            auto hex = [](std::string_view t, bool decimal) {
+                return !t.empty() && std::all_of(t.begin(), t.end(), [&](char c) { return std::isdigit((unsigned char)c) || (!decimal && std::isxdigit((unsigned char)c)); });
+            };
+            if (name.ends_with(".tmp") && name.size() > 4)
+            {
+                std::string_view base = name.substr(0, name.size() - 4);
+                // "<name>.<number>.tmp" (fonts, terrain) or "<name>.tmp"
+                if (const size_t dot = base.rfind('.'); dot != std::string_view::npos && dot > 0 && hex(base.substr(dot + 1), true))
+                    return std::string(base.substr(0, dot));
+                return std::string(base);
+            }
+            if (const size_t at = name.rfind(".tmp-"); at != std::string_view::npos && at > 0 && hex(name.substr(at + 5), false))
+                return std::string(name.substr(0, at));
+            return {};
+        }
+
+        size_t RemoveInterruptedWrites(const fs::path& folder)
+        {
+            size_t removed = 0;
             std::error_code ec;
-            fs::create_directories(path.parent_path(), ec);
-            fs::path temp = path;
-            temp += ".tmp";
+            for (auto it = fs::recursive_directory_iterator(folder, fs::directory_options::skip_permission_denied, ec);
+                 !ec && it != fs::recursive_directory_iterator(); it.increment(ec))
             {
-                std::ofstream out(temp, std::ios::binary | std::ios::trunc);
-                if (!out)
-                    return false;
-                out.write(text.data(), (std::streamsize)text.size());
-                if (!out)
-                    return false;
+                const std::string name = it->path().filename().string();
+                if (it->is_directory(ec))
+                {
+                    if (name == "Build" || name == "Binaries" || (name.starts_with('.') && name != ".zamin"))
+                        it.disable_recursion_pending();
+                    continue;
+                }
+                if (!it->is_regular_file(ec))
+                    continue;
+                const std::string target = InterruptedWriteTarget(name);
+                if (target.empty() || !fs::is_regular_file(it->path().parent_path() / target, ec))
+                    continue;
+                std::error_code removeError;
+                if (fs::remove(it->path(), removeError))
+                    removed++;
             }
-            fs::rename(temp, path, ec);
-            if (ec)
-            {
-                fs::remove(temp, ec);
-                return false;
-            }
-            return true;
+            return removed;
         }
 
         RecoveryDecision DecideRecovery(const RecoveryCheck& check, bool kept)

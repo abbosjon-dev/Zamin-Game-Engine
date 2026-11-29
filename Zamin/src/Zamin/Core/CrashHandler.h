@@ -30,6 +30,7 @@ namespace Zamin {
     struct CrashReportSummary
     {
         std::string Application, Product, Version, Engine, Time, Reason, LogFile;
+        std::string Context; // what the program was doing (SetContext), "" when none
         std::vector<std::string> Backtrace;  // the frames, as written
         std::vector<std::string> LastLog;    // the last log lines before the crash
     };
@@ -89,6 +90,12 @@ namespace Zamin {
         static void SetAbortReason(std::string_view reason);
         static std::string GetAbortReason();   // "" when none was set
         static void ClearAbortReason();
+
+        // What the program is doing now, written in the report's "Context:" line (the editor: "Play mode (the game's
+        // code is running) - the edit scene's unsaved changes are in <autosave>"). Main thread, not from the handler;
+        // one line, at most ~2 KB; "" clears it.
+        static void SetContext(std::string_view context);
+        static std::string GetContext();
 
         // The report written by this process ("" before a crash; tests read it in a forked child).
         static std::filesystem::path GetLastReportPath();

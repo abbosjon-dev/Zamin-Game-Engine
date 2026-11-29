@@ -195,7 +195,7 @@ namespace Zamin {
                 const int changed = RenameTag(text, from, to);
                 if (changed <= 0)
                     continue;
-                if (FileSystem::WriteTextFile(full, text))
+                if (FileSystem::WriteTextFileAtomic(full, text))
                     written++;
                 else if (errors)
                     errors->push_back(std::format("{}: could not write", file.generic_string()));

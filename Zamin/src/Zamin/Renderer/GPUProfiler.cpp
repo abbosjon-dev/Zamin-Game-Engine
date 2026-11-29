@@ -1,4 +1,5 @@
 #include "Zamin/Renderer/GPUProfiler.h"
+#include "Zamin/Platform/OpenGL/GLObjects.h"
 #include <glad/glad.h>
 #include <algorithm>
 #include <array>
@@ -78,8 +79,8 @@ namespace Zamin {
             if (s_Stats.Supported)
                 for (auto& slot : s_Slots)
                 {
-                    glGenQueries(1, &slot.Begin);
-                    glGenQueries(1, &slot.End);
+                    GL::GenQueries(1, &slot.Begin);
+                    GL::GenQueries(1, &slot.End);
                 }
         }
         if (!s_Stats.Supported) return;
@@ -111,8 +112,8 @@ namespace Zamin {
         if (s_Stats.Supported)
             for (auto& slot : s_Slots)
             {
-                if (slot.Begin) glDeleteQueries(1, &slot.Begin);
-                if (slot.End) glDeleteQueries(1, &slot.End);
+                if (slot.Begin) GL::DeleteQueries(1, &slot.Begin);
+                if (slot.End) GL::DeleteQueries(1, &slot.End);
             }
         s_Slots = {};
         s_History = {};

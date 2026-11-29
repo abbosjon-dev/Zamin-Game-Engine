@@ -20,6 +20,9 @@
 #include "AssetUsageCache.h"
 #include "SceneThumbnails.h"
 #include "SubScenePreviews.h"
+#include "EditorSoakTest.h"
+
+#include <Zamin/Core/SoakStats.h>
 
 #include <array>
 #include <atomic>
@@ -148,6 +151,14 @@ namespace Zamin {
         void RestoreSmokeState();
         void FinishSmokeTest(bool completed);
         std::unique_ptr<EditorSmokeTest> m_SmokeTest;
+        // ---- the long-session soak (EditorSoakTest.cpp, ZAMIN_EDITOR_SOAK=<seconds>): a cycle of panels, edits with
+        // undo / redo, Play / Stop, hot reload, reimport, world cells and saves repeated until the time is up.
+        void StartSoakTest(double seconds);
+        std::vector<EditorSoakStep> BuildSoakSteps();
+        void UpdateSoakTest(); // each frame, before the UI is drawn
+        std::unique_ptr<EditorSoakTest> m_SoakTest;
+        // ZAMIN_SOAK_STATS / ZAMIN_SOAK_SECONDS / ZAMIN_SOAK_FILE: memory, descriptors, threads, GPU objects, frame times.
+        SoakRecorder m_Soak;
 
         // ---- clipboard / prefabs
         void CopySelectedEntity();
@@ -364,6 +375,16 @@ namespace Zamin {
         // (a crashed session is told from a closed one) and the recovery prompt on opening a scene.
         void AcquireProjectLock();
         void ReleaseProjectLock();
+        // The crash handler (fatal signals, uncaught exceptions): a report next to the editor's logs, the
+        // player's crash window about it; the report's context line says what the editor was doing (Play: the
+        // game's code was running) and where the unsaved edits are kept (UpdateCrashContext, every frame).
+        void InstallCrashHandler();
+        void UpdateCrashContext();
+        std::string m_CrashContext;
+        // Play: the game's code threw (a C++ exception out of its module): logged, Play stops at the end of
+        // the frame and the editor goes on (the edit scene was never touched by the game).
+        void OnGameCodeException(std::string_view where, std::string_view what);
+        bool m_StopPlayAfterException = false;
         std::filesystem::path GetAutosavePath() const;
         void UpdateAutosave();
         bool WriteAutosave(bool manual);

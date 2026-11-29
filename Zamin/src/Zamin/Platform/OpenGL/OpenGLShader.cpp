@@ -3,6 +3,7 @@
 #include "Zamin/Renderer/ShaderCache.h"
 #include "Zamin/Utils/FileSystem.h"
 
+#include "Zamin/Platform/OpenGL/GLObjects.h"
 #include <glad/glad.h>
 #include <glm/gtc/type_ptr.hpp>
 
@@ -55,7 +56,7 @@ namespace Zamin {
             ShaderCache::RecordMiss(elapsed());
         }
 
-        ~OpenGLShader() override { if (m_RendererID) glDeleteProgram(m_RendererID); }
+        ~OpenGLShader() override { if (m_RendererID) GL::DeleteProgram(m_RendererID); }
 
         void Bind() const override { glUseProgram(m_RendererID); }
         void Unbind() const override { glUseProgram(0); }
@@ -142,14 +143,14 @@ namespace Zamin {
             std::vector<uint8_t> binary;
             if (!ShaderCache::Load(key, format, binary))
                 return false;
-            GLuint program = glCreateProgram();
+            GLuint program = GL::CreateProgram();
             glProgramBinary(program, (GLenum)format, binary.data(), (GLsizei)binary.size());
             GLint ok = 0;
             glGetProgramiv(program, GL_LINK_STATUS, &ok);
             while (glGetError() != GL_NO_ERROR) {} // (an unknown format reports GL_INVALID_ENUM)
             if (!ok)
             {
-                glDeleteProgram(program);
+                GL::DeleteProgram(program);
                 ShaderCache::Remove(key);
                 ShaderCache::RecordRejected();
                 ZM_CORE_WARN("Shader '{}': the saved binary does not fit the driver - it is recompiled", m_Name);
@@ -186,7 +187,7 @@ namespace Zamin {
                 return;
             }
 
-            GLuint program = glCreateProgram();
+            GLuint program = GL::CreateProgram();
             glAttachShader(program, vs);
             glAttachShader(program, fs);
             if (retrievable)
@@ -202,7 +203,7 @@ namespace Zamin {
                 std::vector<char> log(len + 1);
                 glGetProgramInfoLog(program, len, &len, log.data());
                 ZM_CORE_ERROR("Shader '{}' link error:\n{}", m_Name, log.data());
-                glDeleteProgram(program);
+                GL::DeleteProgram(program);
                 program = 0;
             }
             // A failed link already deleted the program. Detaching from zero would

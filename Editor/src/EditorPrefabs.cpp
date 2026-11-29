@@ -497,7 +497,7 @@ namespace Zamin {
             {
                 const std::string text = FileSystem::ReadTextFile(args[1]);
                 if (!text.empty())
-                    FileSystem::WriteTextFile(Project::GetAssetFileSystemPath(args[0]), text);
+                    FileSystem::WriteTextFileAtomic(Project::GetAssetFileSystemPath(args[0]), text);
                 continue;
             }
             if (op == "check")

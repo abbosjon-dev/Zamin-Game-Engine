@@ -1,6 +1,7 @@
 #include "Zamin/Core/MemoryStats.h"
 #include "Zamin/Renderer/Framebuffer.h"
 
+#include "Zamin/Platform/OpenGL/GLObjects.h"
 #include <glad/glad.h>
 
 namespace Zamin {
@@ -117,11 +118,11 @@ namespace Zamin {
         void Release()
         {
             if (!m_RendererID) return;
-            glDeleteFramebuffers(1, &m_RendererID);
+            GL::DeleteFramebuffers(1, &m_RendererID);
             if (!m_ColorAttachments.empty())
-                glDeleteTextures((GLsizei)m_ColorAttachments.size(), m_ColorAttachments.data());
+                GL::DeleteTextures((GLsizei)m_ColorAttachments.size(), m_ColorAttachments.data());
             if (m_DepthAttachment)
-                glDeleteTextures(1, &m_DepthAttachment);
+                GL::DeleteTextures(1, &m_DepthAttachment);
             m_ColorAttachments.clear();
             m_DepthAttachment = 0;
             m_RendererID = 0;
@@ -144,14 +145,14 @@ namespace Zamin {
         {
             Release();
 
-            glGenFramebuffers(1, &m_RendererID);
+            GL::GenFramebuffers(1, &m_RendererID);
             glBindFramebuffer(GL_FRAMEBUFFER, m_RendererID);
 
             const GLsizei w = (GLsizei)m_Specification.Width, h = (GLsizei)m_Specification.Height;
 
             m_ColorAttachments.resize(m_ColorAttachmentSpecs.size());
             if (!m_ColorAttachments.empty())
-                glGenTextures((GLsizei)m_ColorAttachments.size(), m_ColorAttachments.data());
+                GL::GenTextures((GLsizei)m_ColorAttachments.size(), m_ColorAttachments.data());
 
             for (size_t i = 0; i < m_ColorAttachments.size(); i++)
             {
@@ -180,7 +181,7 @@ namespace Zamin {
 
             if (m_DepthAttachmentSpec.TextureFormat != FramebufferTextureFormat::None)
             {
-                glGenTextures(1, &m_DepthAttachment);
+                GL::GenTextures(1, &m_DepthAttachment);
                 glBindTexture(GL_TEXTURE_2D, m_DepthAttachment);
                 if (m_DepthAttachmentSpec.TextureFormat == FramebufferTextureFormat::DEPTH32F)
                 {

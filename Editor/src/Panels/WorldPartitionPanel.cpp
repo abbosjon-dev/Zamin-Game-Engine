@@ -47,6 +47,7 @@ namespace Zamin {
             if (file.empty() || !Partition().Open(Project::GetAssetDirectory(), file, s.Error))
             {
                 if (s.Error.empty()) s.Error = Tr("Asset papkasi ichidagi .zworld yolini kiriting");
+                else ZM_ERROR("The world {} could not be opened: {}", s.Path, s.Error);
                 Partition().Close();
             }
         }

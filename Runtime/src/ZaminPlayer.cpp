@@ -23,6 +23,7 @@
 #include <Zamin/UI/UIAudit.h>
 #include <Zamin/Scene/WorldTour.h>
 #include <Zamin/Network/NetGame.h>
+#include <Zamin/Core/SoakStats.h>
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -192,11 +193,11 @@ namespace Zamin {
             if (std::getenv("ZAMIN_PLAYER_NO_INSTANCING"))
                 Renderer3D::SetInstancing(false);
             ConfigureUIAudit();
-            // ZAMIN_SOAK_STATS=N (automation: the slices' attract-loop soak, Tests/slice_bench.py --soak): every N frames a
-            // "SOAK frame=... scene=... rss=<MiB> entities=... engine=<MiB>" line - the process's resident memory, the active
-            // scene's entities and the memory the engine tracks, sampled to find growth across the game's loops.
-            if (const char* soak = std::getenv("ZAMIN_SOAK_STATS"))
-                m_SoakEvery = std::clamp(std::atoi(soak), 0, 100000);
+            // ZAMIN_SOAK_STATS=<frames> / ZAMIN_SOAK_SECONDS=<s> [ZAMIN_SOAK_FILE=<jsonl>] (automation: the long-session soak,
+            // Tests/soak.py, and the slices' attract-loop soak, Tests/slice_bench.py --soak): a "SOAK frame=... scene=... rss=<MiB>
+            // entities=... engine=<MiB> heap=... fds=... threads=... gl=... p50=..." line every that many frames / seconds - the
+            // process's memory, descriptors, threads, GPU objects and frame times, sampled to find growth across a long run.
+            m_Soak.ConfigureFromEnvironment("player");
             // ZAMIN_WORLD_TOUR=<file.ztour> (automation: world streaming acceptance): the primary camera follows that
             // repeatable path - positions by frame number, see WorldTour - from the game's first frame;
             // ZAMIN_WORLD_REPORT=<file.json> gets every frame's time, the streaming / upload work, RSS and the tracked
@@ -596,7 +597,7 @@ namespace Zamin {
             }
         }
 
-        int m_SoakEvery = 0, m_SoakFrame = 0;
+        SoakRecorder m_Soak;
 
         // ZAMIN_WORLD_TOUR / ZAMIN_WORLD_REPORT: the repeatable camera path and its report.
         std::filesystem::path m_TourFile, m_TourReportFile;
@@ -647,13 +648,11 @@ namespace Zamin {
         }
         void RunSoakStats()
         {
-            if (m_SoakEvery <= 0 || !m_Scenes || !m_Scenes->GetActiveScene() || ++m_SoakFrame % m_SoakEvery != 0)
+            if (!m_Soak.Frame() || !m_Scenes || !m_Scenes->GetActiveScene())
                 return;
             Scene& scene = *m_Scenes->GetActiveScene();
-            const MemoryStats::ProcessMemory process = MemoryStats::GetProcessMemory(0.0);
-            constexpr double MiB = 1024.0 * 1024.0;
-            ZM_INFO("SOAK frame={} scene={} rss={:.1f} entities={} engine={:.1f}", m_SoakFrame, scene.GetName(), double(process.Resident) / MiB,
-                    scene.GetRegistry().view<IDComponent>().size(), double(MemoryStats::GetTrackedTotal()) / MiB);
+            m_Soak.Sample(scene.GetName(), scene.GetRegistry().view<IDComponent>().size(),
+                          { { "scenes", double(m_Scenes->GetSceneCount()) } });
         }
 
         // Plays the scripted input of this frame (seen by the next Input::Update).
@@ -1531,6 +1530,9 @@ namespace Zamin {
                          15.0f * scale, dim, 1.9f);
                 // (A failed assert's reason is long: the expression, the message, file:line.)
                 wrapped("Reason: " + m_Summary.Reason, 18.0f * scale, red, 3, 2.0f);
+                // What the program was doing (the editor: Play mode, where the unsaved edits are kept).
+                if (!m_Summary.Context.empty())
+                    wrapped(m_Summary.Context, 15.0f * scale, white, 3, 1.9f);
             }
             else
                 line("The report could not be read.", 18.0f * scale, red, 2.0f);
@@ -1674,8 +1676,15 @@ namespace Zamin {
         auto lastStatus = next;
         bool wasConnected = false;
         int exitCode = 0;
+        SoakRecorder soak; // ZAMIN_SOAK_STATS / ZAMIN_SOAK_SECONDS (Tests/soak.py --net)
+        soak.ConfigureFromEnvironment(session.IsServer() ? "server" : "client");
         while (!s_HeadlessStop)
         {
+            if (soak.Frame())
+                if (const Ref<Scene>& active = scenes.GetActiveScene())
+                    soak.Sample(active->GetName(), active->GetRegistry().view<IDComponent>().size(),
+                                { { "clients", double(session.IsServer() ? session.GetClients().size() : session.IsConnected() ? 1 : 0) },
+                                  { "networked", double(session.GetStats().NetworkedEntities) } });
             Input::Update();
             bot.Update(dt);
             scenes.UpdateAsyncLoads(8.0f);

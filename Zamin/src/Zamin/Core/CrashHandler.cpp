@@ -78,6 +78,9 @@ namespace Zamin {
         // Why the program is about to abort (SetAbortReason: a failed assert), named in the report.
         char s_AbortReason[ArgSize] = {};
         std::atomic<int> s_AbortReasonSet{ 0 };
+        // What the program is doing (SetContext): two buffers, the handler reads the one s_Context names.
+        char s_ContextText[2][ArgSize] = {};
+        std::atomic<int> s_Context{ -1 };
 
 #if ZM_CRASH_HANDLER_SUPPORTED
         constexpr int s_Signals[] = { SIGSEGV, SIGABRT, SIGFPE, SIGILL, SIGBUS };
@@ -643,6 +646,31 @@ namespace Zamin {
         s_AbortReasonSet.store(1);
     }
 
+    void CrashHandler::SetContext(std::string_view context)
+    {
+        if (context.empty())
+        {
+            s_Context.store(-1);
+            return;
+        }
+        // The buffer the handler is not reading: the other one (a crash while this runs reads the old text).
+        const int next = s_Context.load() == 0 ? 1 : 0;
+        char* out = s_ContextText[next];
+        const size_t length = std::min(context.size(), sizeof(s_ContextText[next]) - 1);
+        std::memcpy(out, context.data(), length);
+        out[length] = '\0';
+        for (size_t i = 0; i < length; i++)
+            if (out[i] == '\n' || out[i] == '\r')
+                out[i] = ' ';
+        s_Context.store(next);
+    }
+
+    std::string CrashHandler::GetContext()
+    {
+        const int at = s_Context.load();
+        return at < 0 ? std::string() : std::string(s_ContextText[at]);
+    }
+
     std::string CrashHandler::GetAbortReason()
     {
         return s_AbortReasonSet.load() == 1 ? std::string(s_AbortReason) : std::string();
@@ -692,6 +720,12 @@ namespace Zamin {
             Append(line, sizeof(line), DescribeSignal(signal));
             Append(line, sizeof(line), "\n");
             Write(fd, line);
+        }
+        if (const int context = s_Context.load(); context >= 0)
+        {
+            Write(fd, "Context: ");
+            Write(fd, s_ContextText[context]);
+            Write(fd, "\n");
         }
         line[0] = '\0';
         Append(line, sizeof(line), "Signal: ");
@@ -855,7 +889,7 @@ namespace Zamin {
                 {
                     std::string game;
                     if (value("Program: ", out.Application) || value("Engine: ", out.Engine) || value("Time: ", out.Time) ||
-                        value("Reason: ", out.Reason) || value("Log file: ", out.LogFile))
+                        value("Reason: ", out.Reason) || value("Log file: ", out.LogFile) || value("Context: ", out.Context))
                         break;
                     if (value("Game: ", game))
                     {

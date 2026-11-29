@@ -4,6 +4,7 @@
 #include "Zamin/Renderer/RenderCommand.h"
 #include "Zamin/Renderer/Shader.h"
 #include "Zamin/Core/MemoryStats.h"
+#include "Zamin/Platform/OpenGL/GLObjects.h"
 #include <glad/glad.h>
 #include <algorithm>
 #include <chrono>
@@ -199,18 +200,18 @@ void main(){uint i=gl_GlobalInvocationID.x;
         {
             for (auto& r : Readbacks)
             {
-                if (r.Fence) glDeleteSync(r.Fence);
-                if (r.Buffer) glDeleteBuffers(1, &r.Buffer);
+                if (r.Fence) GL::DeleteSync(r.Fence);
+                if (r.Buffer) GL::DeleteBuffers(1, &r.Buffer);
             }
             for (auto& t : Timers)
                 if (t.Begin)
                 {
-                    glDeleteQueries(1, &t.Begin);
-                    glDeleteQueries(1, &t.End);
+                    GL::DeleteQueries(1, &t.Begin);
+                    GL::DeleteQueries(1, &t.End);
                 }
-            if (Program) glDeleteProgram(Program);
+            if (Program) GL::DeleteProgram(Program);
             for (GLuint* id : { &InputBuffer, &HistoryBuffer, &CellBuffer, &Commands[0], &Commands[1] })
-                if (*id) glDeleteBuffers(1, id);
+                if (*id) GL::DeleteBuffers(1, id);
         }
         bool InitGPU()
         {
@@ -230,7 +231,7 @@ void main(){uint i=gl_GlobalInvocationID.x;
                 glDeleteShader(shader);
                 return false;
             }
-            Program = glCreateProgram();
+            Program = GL::CreateProgram();
             glAttachShader(Program, shader);
             glLinkProgram(Program);
             glDeleteShader(shader);
@@ -240,17 +241,17 @@ void main(){uint i=gl_GlobalInvocationID.x;
                 char log[2048]{};
                 glGetProgramInfoLog(Program, 2048, nullptr, log);
                 Stats.Error = log;
-                glDeleteProgram(Program);
+                GL::DeleteProgram(Program);
                 Program = 0;
                 return false;
             }
-            glGenBuffers(1, &InputBuffer);
-            glGenBuffers(1, &HistoryBuffer);
-            glGenBuffers(1, &CellBuffer);
-            glGenBuffers(2, Commands);
+            GL::GenBuffers(1, &InputBuffer);
+            GL::GenBuffers(1, &HistoryBuffer);
+            GL::GenBuffers(1, &CellBuffer);
+            GL::GenBuffers(2, Commands);
             for (auto& r : Readbacks)
             {
-                glGenBuffers(1, &r.Buffer);
+                GL::GenBuffers(1, &r.Buffer);
                 glBindBuffer(GL_COPY_WRITE_BUFFER, r.Buffer);
                 glBufferData(GL_COPY_WRITE_BUFFER, 4 * sizeof(Command), nullptr, GL_STREAM_READ);
             }
@@ -261,8 +262,8 @@ void main(){uint i=gl_GlobalInvocationID.x;
             if (TimersSupported)
                 for (auto& t : Timers)
                 {
-                    glGenQueries(1, &t.Begin);
-                    glGenQueries(1, &t.End);
+                    GL::GenQueries(1, &t.Begin);
+                    GL::GenQueries(1, &t.End);
                 }
             return true;
         }
@@ -355,7 +356,7 @@ void main(){uint i=gl_GlobalInvocationID.x;
                             Stats.CountFrame = r.Frame;
                             Stats.CountsAvailable = true;
                         }
-                        glDeleteSync(r.Fence);
+                        GL::DeleteSync(r.Fence);
                         r.Fence = nullptr;
                     }
                 }
@@ -591,7 +592,7 @@ void main(){uint i=gl_GlobalInvocationID.x;
         for (auto& r : d.Readbacks)
             if (r.Fence)
             {
-                glDeleteSync(r.Fence);
+                GL::DeleteSync(r.Fence);
                 r.Fence = nullptr;
             }
         if (!partsSame && d.Program) d.WriteCommands();
@@ -696,7 +697,7 @@ void main(){uint i=gl_GlobalInvocationID.x;
                         glCopyBufferSubData(GL_COPY_READ_BUFFER, GL_COPY_WRITE_BUFFER, 0, (set * 2) * sizeof(Command), sizeof(Command));
                         glCopyBufferSubData(GL_COPY_READ_BUFFER, GL_COPY_WRITE_BUFFER, FarCommand * sizeof(Command), (set * 2 + 1) * sizeof(Command), sizeof(Command));
                     }
-                    read.Fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+                    read.Fence = GL::FenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
                     read.Frame = d.Frame;
                     break;
                 }

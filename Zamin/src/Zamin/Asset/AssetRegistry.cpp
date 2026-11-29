@@ -847,7 +847,7 @@ namespace Zamin {
         std::error_code ec;
         if (fs::is_regular_file(file, ec) && FileSystem::ReadTextFile(file) == text)
             return true;
-        return FileSystem::WriteTextFile(file, text);
+        return FileSystem::WriteTextFileAtomic(file, text);
     }
 
     std::optional<AssetRegistry::Snapshot> AssetRegistry::LoadSnapshot(const fs::path& file, std::string* error)

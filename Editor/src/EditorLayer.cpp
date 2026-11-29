@@ -113,6 +113,7 @@ namespace Zamin {
         InstallAssertHandler();
         LoadViewSettings();
         LoadPreferences();
+        InstallCrashHandler(); // (after the preferences: the log file is open)
 
         m_SceneHierarchyPanel.OnFocusRequested = [this](Entity e) { FocusEntity(e); };
         // Play mode with several scenes: the hierarchy shows the one picked there.
@@ -459,6 +460,7 @@ namespace Zamin {
     // ================================================================== update
     void EditorLayer::OnUpdate(Timestep ts)
     {
+        UpdateCrashContext(); // (what a crash report says the editor was doing)
         ApplyTerrainAutomation();
         RebuildStaleAtlases();
         // The UI's look (accent, font size, the play-mode tint) between two frames.
@@ -1233,11 +1235,29 @@ namespace Zamin {
             if (viewSettingsBefore.ToJson() != m_ViewSettings.ToJson())
                 m_ViewSettingsOverride = ViewSettingsOverride{ viewSettingsBefore, m_ViewSettings };
         }
+        // ZAMIN_EDITOR_SAVE=<frame>: the scene saved (Ctrl+S) in that frame (automation: crash / recovery tests).
+        if (const char* save = std::getenv("ZAMIN_EDITOR_SAVE"); save && frame == std::max(6, std::atoi(save)))
+            SaveScene();
         // ZAMIN_EDITOR_OPEN_ALL_PANELS=1: the smoke test (EditorSmokeTest.cpp) begins once the other hooks
         // (ZAMIN_EDITOR_SCENE ...) have had a few frames.
         if (frame == 10)
             if (const char* smoke = std::getenv("ZAMIN_EDITOR_OPEN_ALL_PANELS"); smoke && *smoke && std::string_view(smoke) != "0")
                 StartSmokeTest();
+        // ZAMIN_EDITOR_SOAK=<seconds>: the long-session soak (EditorSoakTest.cpp) - its cycles until the time is up.
+        if (frame == 10)
+        {
+            m_Soak.ConfigureFromEnvironment("editor");
+            if (const char* soak = std::getenv("ZAMIN_EDITOR_SOAK"); soak && std::atof(soak) > 0.0)
+            {
+                if (!m_Soak.IsEnabled()) // (the samples come after every cycle; the frame times are collected meanwhile)
+                    m_Soak.Configure("editor", 0, 86400.0, std::getenv("ZAMIN_SOAK_FILE") ? fs::path(std::getenv("ZAMIN_SOAK_FILE")) : fs::path());
+                StartSoakTest(std::atof(soak));
+            }
+        }
+        if (m_Soak.Frame() && !m_SoakTest)
+            m_Soak.Sample(m_ActiveScene ? m_ActiveScene->GetName() : std::string(),
+                          m_ActiveScene ? m_ActiveScene->GetRegistry().view<IDComponent>().size() : 0,
+                          { { "undo_entries", double(m_UndoHistory.GetEntries().size()) } });
 
         // ZAMIN_EDITOR_CAMERA_SHAKE="intensity,duration,frequency[,frame]": the game camera shakes at that
         // frame (30; after ZAMIN_EDITOR_PLAY has started the game), the same call as a script's ShakeCamera.
@@ -1781,11 +1801,23 @@ namespace Zamin {
                     m_ActiveScene->OnUpdateSimulation(ts, m_EditorCamera, options);
                     break;
                 case SceneState::Play:
-                    // Every loaded scene's frame (additive ones, DontDestroyOnLoad), drawn together.
-                    if (m_RuntimeScenes)
-                        m_RuntimeScenes->OnUpdate(ts);
-                    else
-                        m_ActiveScene->OnUpdateRuntime(ts);
+                    // Every loaded scene's frame (additive ones, DontDestroyOnLoad), drawn together. An exception the
+                    // game's code throws stops Play (below), not the editor.
+                    try
+                    {
+                        if (m_RuntimeScenes)
+                            m_RuntimeScenes->OnUpdate(ts);
+                        else
+                            m_ActiveScene->OnUpdateRuntime(ts);
+                    }
+                    catch (const std::exception& e)
+                    {
+                        OnGameCodeException("update", e.what());
+                    }
+                    catch (...)
+                    {
+                        OnGameCodeException("update", "an exception that is not a std::exception");
+                    }
                     break;
             }
         }
@@ -1809,6 +1841,12 @@ namespace Zamin {
         else
             m_TransparentOrder.clear();
 
+        if (m_StopPlayAfterException)
+        {
+            m_StopPlayAfterException = false;
+            if (m_SceneState == SceneState::Play)
+                OnSceneStop();
+        }
         if (m_SceneState == SceneState::Play && m_RuntimeScenes && m_RuntimeScenes->IsQuitRequested())
         {
             // The game's Quit: in the editor Play stops.
@@ -4815,6 +4853,13 @@ namespace Zamin {
         bool written = false;
         // The scene's own values, not the Animation window's preview pose.
         m_AnimationPanel.WithoutPreview([&]() { written = serializer.Serialize(path); });
+        if (!written)
+        {
+            // (Written atomically: a failed save - a full disk, a read-only folder - leaves the old file whole, and the
+            // edits stay in the editor and in its autosave copy.)
+            ZM_ERROR("The scene was not saved: {} - the file on disk is unchanged (is the disk full or the folder read-only?)", path.string());
+            ShowViewportMessage(TrFormat("Sahna saqlanmadi: {} (diskdagi fayl o'zgarmadi)", path.filename().string()));
+        }
         if (written)
         {
             ZM_INFO("Scene saved: {}", path.filename().string());
@@ -5065,6 +5110,14 @@ namespace Zamin {
         }
         if (m_SceneState == SceneState::Simulate)
             OnSceneStop();
+        // The game's code is about to run in this process: unsaved edits get their safety copy first, so a crash in
+        // Play (the game's C++ module) cannot take them - the next start offers the copy back (Autosave preference).
+        if (m_Preferences.Autosave.Enabled && m_SceneDirty && Project::GetActive() && m_EditorScene)
+        {
+            CommitUndo();
+            if (m_UndoHistory.GetCurrent().Scene && m_UndoHistory.GetCurrent().Scene != m_AutosavedScene)
+                WriteAutosave(false);
+        }
         // Konsol > "O'yin boshlanganda tozalash": the game's run starts with an empty console.
         if (m_ConsolePanel.GetPreferences().ClearOnPlay)
             Log::Clear();
@@ -5127,8 +5180,19 @@ namespace Zamin {
         m_RuntimeScenes = std::make_unique<SceneManager>();
         m_RuntimeScenes->OnViewportResize((uint32_t)m_ViewportSize.x, (uint32_t)m_ViewportSize.y);
         playTiming.WallMilliseconds = ElapsedMilliseconds(playClock);
-        m_RuntimeScenes->Start(m_ActiveScene, m_EditorScenePath.empty() ? fs::path() : fs::path(Project::GetAssetRelativePath(m_EditorScenePath)),
-                               &playTiming);
+        try
+        {
+            m_RuntimeScenes->Start(m_ActiveScene, m_EditorScenePath.empty() ? fs::path() : fs::path(Project::GetAssetRelativePath(m_EditorScenePath)),
+                                   &playTiming);
+        }
+        catch (const std::exception& e)
+        {
+            OnGameCodeException("start", e.what());
+        }
+        catch (...)
+        {
+            OnGameCodeException("start", "an exception that is not a std::exception");
+        }
         m_RuntimeActiveSerial = m_RuntimeScenes->GetActiveSceneSerial();
         m_RuntimeReportSerial = m_RuntimeScenes->GetLoadReportSerial();
         m_SceneHierarchyPanel.SetSceneManager(m_RuntimeScenes.get());
@@ -6304,6 +6368,7 @@ namespace Zamin {
     {
         // The smoke test's next step (ZAMIN_EDITOR_OPEN_ALL_PANELS), before anything is drawn.
         UpdateSmokeTest();
+        UpdateSoakTest();
         // ZAMIN_EDITOR_TEXT_LOG=<file>: every text the UI draws is appended to that file (ImGui's text log), frame
         // after frame - a tool reads what the editor really shows (for example that the English editor shows no
         // Uzbek text; with ZAMIN_EDITOR_OPEN_ALL_PANELS every window and page passes by).

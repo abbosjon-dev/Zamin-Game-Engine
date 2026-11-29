@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "Zamin/Platform/OpenGL/GLObjects.h"
 #include <glad/glad.h>
 #include <stb_image.h>
 
@@ -229,7 +230,7 @@ namespace Zamin {
     static GLuint MakePixelTexture(const uint8_t (&pixel)[4])
     {
         GLuint id = 0;
-        glGenTextures(1, &id);
+        GL::GenTextures(1, &id);
         glBindTexture(GL_TEXTURE_2D, id);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
@@ -261,10 +262,10 @@ namespace Zamin {
     {
         if (!JobSystem::IsWorkerThread())
         {
-            glDeleteTextures(1, &id);
+            GL::DeleteTextures(1, &id);
             return;
         }
-        AsyncLoader::QueueUpload(&s_DeferredDeleteOwner, [id] { glDeleteTextures(1, &id); });
+        AsyncLoader::QueueUpload(&s_DeferredDeleteOwner, [id] { GL::DeleteTextures(1, &id); });
     }
 
     class OpenGLTexture2D : public Texture2D
@@ -447,7 +448,7 @@ namespace Zamin {
                 // Sampling and the last level before the first image: a driver that sizes a texture's storage
                 // from its filter when level 0 arrives (Mesa) then allocates the whole chain once, instead
                 // of moving the base level into a larger allocation when the other levels appear.
-                glGenTextures(1, &m_RendererID);
+                GL::GenTextures(1, &m_RendererID);
                 ApplySampling();
                 if (!image->Mips.empty())
                     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, (GLint)image->Mips.size());
@@ -675,7 +676,7 @@ namespace Zamin {
 
         void Allocate()
         {
-            glGenTextures(1, &m_RendererID);
+            GL::GenTextures(1, &m_RendererID);
             DefineStorage();
         }
 

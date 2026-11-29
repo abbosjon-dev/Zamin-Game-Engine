@@ -304,7 +304,7 @@ namespace Zamin {
         std::error_code ec;
         if (path.has_parent_path())
             fs::create_directories(path.parent_path(), ec);
-        return FileSystem::WriteTextFile(path, SerializeToString(data));
+        return FileSystem::WriteTextFileAtomic(path, SerializeToString(data));
     }
 
     // The notes last written to the console per file (with the file's write time): written again

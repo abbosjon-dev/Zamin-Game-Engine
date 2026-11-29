@@ -138,7 +138,38 @@ namespace Zamin {
             return false;
         }
         out.write((const char*)data, (std::streamsize)size);
-        return (bool)out;
+        // The buffered end goes out at close: a full disk shows only there (checked, not left to the destructor).
+        out.flush();
+        out.close();
+        if (!out)
+        {
+            ZM_CORE_ERROR("The file was not written completely: '{}'", path.string());
+            return false;
+        }
+        return true;
+    }
+
+    bool FileSystem::WriteBinaryFileAtomic(const std::filesystem::path& path, const void* data, size_t size)
+    {
+        if (path.empty())
+            return false;
+        std::filesystem::path temp = path;
+        temp += std::format(".tmp-{:x}", (uint64_t)std::chrono::steady_clock::now().time_since_epoch().count());
+        if (!WriteBinaryFile(temp, data, size))
+        {
+            std::error_code ec;
+            std::filesystem::remove(temp, ec);
+            return false;
+        }
+        std::error_code ec;
+        std::filesystem::rename(temp, path, ec);
+        if (ec)
+        {
+            std::filesystem::remove(temp, ec);
+            ZM_CORE_ERROR("The file was not replaced atomically: '{}'", path.string());
+            return false;
+        }
+        return true;
     }
 
     std::vector<uint8_t> FileSystem::ReadBinaryFile(const std::filesystem::path& path)

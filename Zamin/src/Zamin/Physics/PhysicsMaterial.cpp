@@ -105,7 +105,7 @@ namespace Zamin {
 
     bool PhysicsMaterial::Save(const fs::path& file, const PhysicsMaterialData& data)
     {
-        return FileSystem::WriteTextFile(file, ToJson(data));
+        return FileSystem::WriteTextFileAtomic(file, ToJson(data));
     }
 
     bool PhysicsMaterial::Load(const fs::path& file, PhysicsMaterialData& out, std::string* error)

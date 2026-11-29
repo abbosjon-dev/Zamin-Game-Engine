@@ -568,6 +568,7 @@ namespace Zamin {
         catch (const std::exception& e)
         {
             m_Error = e.what();
+            ZM_ERROR("The visual graph {} could not be opened: {}", path.string(), m_Error);
         }
     }
     void VisualGraphPanel::LogQA(const std::string& name) const

@@ -617,7 +617,7 @@ namespace Zamin {
     // ------------------------------------------------------------------ files
     bool ParticlePresets::Save(const std::filesystem::path& file, const ParticlePreset& preset)
     {
-        return FileSystem::WriteTextFile(file, ToString(preset));
+        return FileSystem::WriteTextFileAtomic(file, ToString(preset));
     }
 
     bool ParticlePresets::Load(const std::filesystem::path& file, ParticlePreset& out, std::string* error)

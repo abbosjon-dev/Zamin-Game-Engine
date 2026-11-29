@@ -825,7 +825,7 @@ namespace Zamin {
                     return PercentEncode(uri);
                 });
             }
-            if (replaced > 0 && FileSystem::WriteTextFile(file, text))
+            if (replaced > 0 && FileSystem::WriteTextFileAtomic(file, text))
             {
                 result.UpdatedFiles.push_back(file);
                 result.UpdatedReferences += replaced;

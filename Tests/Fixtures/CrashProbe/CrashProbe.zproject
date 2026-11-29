@@ -1,0 +1,11 @@
+{
+    "Version": 2,
+    "Project": {
+        "Name": "CrashProbe",
+        "StartScene": "Scenes/Main.zscene",
+        "AssetDirectory": "Assets",
+        "SourceDirectory": "Source",
+        "ScriptModulePath": "Binaries/libCrashProbe.so",
+        "EngineVersion": "0.1.0"
+    }
+}

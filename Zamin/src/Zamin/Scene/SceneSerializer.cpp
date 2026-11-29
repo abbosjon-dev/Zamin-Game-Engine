@@ -4061,7 +4061,7 @@ namespace Zamin {
         // Stored already migrated: the player reads the current format straight away.
         SceneMigrationJson::Migrate(root);
         const std::vector<uint8_t> bytes = MakeBinary(root, text.size());
-        if (!FileSystem::WriteBinaryFile(GetBinaryCachePath(sceneFile), bytes.data(), bytes.size()))
+        if (!FileSystem::WriteBinaryFileAtomic(GetBinaryCachePath(sceneFile), bytes.data(), bytes.size()))
             return fail("the cache could not be written");
         return true;
     }

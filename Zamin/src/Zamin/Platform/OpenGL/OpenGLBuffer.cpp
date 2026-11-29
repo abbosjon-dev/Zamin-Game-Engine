@@ -2,6 +2,7 @@
 #include "Zamin/Core/MemoryStats.h"
 #include "Zamin/Renderer/VertexArray.h"
 
+#include "Zamin/Platform/OpenGL/GLObjects.h"
 #include <glad/glad.h>
 
 #include <algorithm>
@@ -14,7 +15,7 @@ namespace Zamin {
     public:
         explicit OpenGLVertexBuffer(uint32_t size) : m_Size(size)
         {
-            glGenBuffers(1, &m_RendererID);
+            GL::GenBuffers(1, &m_RendererID);
             glBindBuffer(GL_ARRAY_BUFFER, m_RendererID);
             glBufferData(GL_ARRAY_BUFFER, size, nullptr, GL_DYNAMIC_DRAW);
             m_Memory.Set(size);
@@ -22,13 +23,13 @@ namespace Zamin {
 
         OpenGLVertexBuffer(const void* vertices, uint32_t size) : m_Size(size)
         {
-            glGenBuffers(1, &m_RendererID);
+            GL::GenBuffers(1, &m_RendererID);
             glBindBuffer(GL_ARRAY_BUFFER, m_RendererID);
             glBufferData(GL_ARRAY_BUFFER, size, vertices, GL_STATIC_DRAW);
             m_Memory.Set(size);
         }
 
-        ~OpenGLVertexBuffer() override { glDeleteBuffers(1, &m_RendererID); }
+        ~OpenGLVertexBuffer() override { GL::DeleteBuffers(1, &m_RendererID); }
 
         void Bind() const override { glBindBuffer(GL_ARRAY_BUFFER, m_RendererID); }
         void Unbind() const override { glBindBuffer(GL_ARRAY_BUFFER, 0); }
@@ -77,14 +78,14 @@ namespace Zamin {
     public:
         OpenGLIndexBuffer(const uint32_t* indices, uint32_t count) : m_Count(count)
         {
-            glGenBuffers(1, &m_RendererID);
+            GL::GenBuffers(1, &m_RendererID);
             // GL_ARRAY_BUFFER so creation does not depend on the currently bound VAO.
             glBindBuffer(GL_ARRAY_BUFFER, m_RendererID);
             glBufferData(GL_ARRAY_BUFFER, count * sizeof(uint32_t), indices, GL_STATIC_DRAW);
             m_Memory.Set((uint64_t)count * sizeof(uint32_t));
         }
 
-        ~OpenGLIndexBuffer() override { glDeleteBuffers(1, &m_RendererID); }
+        ~OpenGLIndexBuffer() override { GL::DeleteBuffers(1, &m_RendererID); }
 
         void Bind() const override { glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_RendererID); }
         void Unbind() const override { glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0); }
@@ -117,8 +118,8 @@ namespace Zamin {
     class OpenGLVertexArray : public VertexArray
     {
     public:
-        OpenGLVertexArray() { glGenVertexArrays(1, &m_RendererID); }
-        ~OpenGLVertexArray() override { glDeleteVertexArrays(1, &m_RendererID); }
+        OpenGLVertexArray() { GL::GenVertexArrays(1, &m_RendererID); }
+        ~OpenGLVertexArray() override { GL::DeleteVertexArrays(1, &m_RendererID); }
 
         void Bind() const override { glBindVertexArray(m_RendererID); }
         void Unbind() const override { glBindVertexArray(0); }
@@ -199,14 +200,14 @@ namespace Zamin {
     public:
         OpenGLUniformBuffer(uint32_t size, uint32_t binding) : m_Size(size), m_Binding(binding)
         {
-            glGenBuffers(1, &m_RendererID);
+            GL::GenBuffers(1, &m_RendererID);
             glBindBuffer(GL_UNIFORM_BUFFER, m_RendererID);
             glBufferData(GL_UNIFORM_BUFFER, size, nullptr, GL_DYNAMIC_DRAW);
             glBindBufferBase(GL_UNIFORM_BUFFER, binding, m_RendererID);
             m_Memory.Set(size);
         }
 
-        ~OpenGLUniformBuffer() override { glDeleteBuffers(1, &m_RendererID); }
+        ~OpenGLUniformBuffer() override { GL::DeleteBuffers(1, &m_RendererID); }
 
         void SetData(const void* data, uint32_t size, uint32_t offset) override
         {

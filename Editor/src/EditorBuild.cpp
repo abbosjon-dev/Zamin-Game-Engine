@@ -571,7 +571,14 @@ namespace Zamin {
                         const StripResult result = BinaryStrip::Strip(binary);
                         if (!result.Ok)
                         {
-                            warn(std::format("strip: {} - {}", binary.filename().string(), result.Error));
+                            // A full disk is not a binary strip could not shrink: the folder is short of space - an error.
+                            if (result.Error.find("No space left") != std::string::npos)
+                            {
+                                fail(std::format("strip: {} - {}", binary.filename().string(), result.Error));
+                                ok = false;
+                            }
+                            else
+                                warn(std::format("strip: {} - {}", binary.filename().string(), result.Error));
                             continue;
                         }
                         before += result.SizeBefore;
@@ -586,8 +593,13 @@ namespace Zamin {
 
             // (It also points the desktop entry next to it at the icon in the folder it runs from: below.)
             fs::path launcher = outputDirectory / (name + ".sh");
-            FileSystem::WriteTextFile(launcher, ExportFiles::MakeLauncherScript("Game/" + projectFile.filename().string(), name + ".desktop",
-                                                                                iconFile.empty() ? std::string() : name + ".png"));
+            if (!FileSystem::WriteTextFile(launcher, ExportFiles::MakeLauncherScript("Game/" + projectFile.filename().string(), name + ".desktop",
+                                                                                     iconFile.empty() ? std::string() : name + ".png")))
+            {
+                // (A launcher cut short by a full disk would still be there: the folder check below cannot tell.)
+                fail(TrFormat("{} yozilmadi", launcher.filename().string()));
+                ok = false;
+            }
             fs::permissions(launcher, fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec |
                                           fs::perms::others_read | fs::perms::others_exec, ec);
 

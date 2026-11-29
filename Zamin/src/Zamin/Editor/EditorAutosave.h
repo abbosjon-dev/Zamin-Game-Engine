@@ -43,9 +43,17 @@ namespace Zamin {
         // editor is not in the middle of something (a drag, a field being typed into, play mode).
         bool IsDue(const AutosaveSettings& settings, double now, double lastTime, bool hasNewChanges, bool busy);
 
-        // Written to a temporary file and renamed over the old copy: a crash while writing never
-        // leaves half a scene behind.
+        // Written to a temporary file and renamed over the old copy (FileSystem::WriteTextFileAtomic): a crash
+        // while writing never leaves half a scene behind, and a write that fails (a full disk) leaves the old copy.
         bool WriteFileAtomic(const std::filesystem::path& path, std::string_view text);
+
+        // The temporary files of atomic writes a crashed session left behind (under `folder`, recursively): a file
+        // named "<name>.tmp", "<name>.tmp-<hex>" or "<name>.<number>.tmp" next to its "<name>" - the write was cut
+        // before its rename, "<name>" is intact. Only such pairs are touched (a lone "notes.tmp" is the user's).
+        // Returns how many were deleted. Folders named Build or Binaries and hidden ones other than .zamin are skipped.
+        size_t RemoveInterruptedWrites(const std::filesystem::path& folder);
+        // "<name>" for such a temporary file name ("" when it is not one).
+        std::string InterruptedWriteTarget(std::string_view fileName);
 
         // ---- recovery
         enum class RecoveryDecision

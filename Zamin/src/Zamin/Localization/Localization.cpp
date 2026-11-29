@@ -898,7 +898,7 @@ namespace Zamin {
         for (const StringTable& t : Languages)
         {
             const std::filesystem::path file = directory / (t.Language + ".json");
-            if (!FileSystem::WriteTextFile(file, t.ToJson() + "\n"))
+            if (!FileSystem::WriteTextFileAtomic(file, t.ToJson() + "\n"))
             {
                 ok = false;
                 if (errors)

@@ -208,7 +208,7 @@ namespace Zamin {
         std::error_code ec;
         if (fs::is_regular_file(metaPath, ec) && FileSystem::ReadTextFile(metaPath) == text)
             return true;
-        return FileSystem::WriteTextFile(metaPath, text);
+        return FileSystem::WriteTextFileAtomic(metaPath, text);
     }
 
 }

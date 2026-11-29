@@ -7,6 +7,8 @@
 #include "EditorLayer.h"
 #include "UI.h"
 
+#include <Zamin/Core/CrashHandler.h>
+#include <Zamin/Core/LogFile.h>
 #include <Zamin/Utils/FileSystem.h>
 #include <Zamin/Utils/PlatformUtils.h>
 
@@ -69,7 +71,12 @@ namespace Zamin {
         const State state = EditorAutosave::CheckLock(lock, EditorAutosave::GetCurrentProcessId(), EditorAutosave::IsProcessAlive);
         m_PreviousSessionCrashed = state == State::Crashed;
         if (state == State::Crashed)
+        {
             ZM_WARN("The editor stopped last time without closing this project - autosaved copies are checked");
+            // Saves the crash cut short left their temporary files next to the intact originals.
+            if (const size_t removed = EditorAutosave::RemoveInterruptedWrites(directory); removed > 0)
+                ZM_INFO("Temporary files of interrupted saves deleted: {} (the files they were for are intact)", removed);
+        }
         else if (state == State::OtherInstance)
             ZM_WARN("This project is also open in another editor window (process {}) - editing at the same time can lose changes",
                     lock ? lock->ProcessId : 0);
@@ -88,6 +95,59 @@ namespace Zamin {
         if (auto lock = EditorAutosave::ReadLock(lockPath); lock && lock->ProcessId == EditorAutosave::GetCurrentProcessId())
             EditorAutosave::RemoveLock(lockPath);
         m_LockedProject.clear();
+    }
+
+    // ------------------------------------------------------------------ crashes
+    void EditorLayer::InstallCrashHandler()
+    {
+        if (std::getenv("ZAMIN_NO_CRASH_HANDLER"))
+            return;
+        CrashHandlerSettings crash;
+        crash.ReportDirectory = LogFile::IsOpen() ? LogFile::GetDirectory() : GetEditorLogDirectory();
+        crash.Application = "Zamin Editor";
+        crash.Product = "Zamin Editor";
+        crash.Version = Application::GetEngineVersion();
+        crash.LogFile = LogFile::IsOpen() ? LogFile::GetPath() : fs::path();
+        // The window about it: the player's crash window (next to the editor), else zenity / kdialog / xmessage.
+        // Automation runs (CI) get no window unless ZAMIN_CRASH_DIALOG=1 asks for it.
+        crash.ShowDialog = !Application::IsAutomationRun() || std::getenv("ZAMIN_CRASH_DIALOG");
+        if (const fs::path player = FileSystem::GetExecutableDirectory() / "ZaminPlayer"; fs::exists(player))
+        {
+            crash.DialogProgram = player;
+            crash.DialogArguments = { "--crash-dialog" };
+        }
+        if (CrashHandler::Install(crash))
+            ZM_INFO("Crash reports: {}", crash.ReportDirectory.string());
+        UpdateCrashContext();
+    }
+
+    void EditorLayer::UpdateCrashContext()
+    {
+        if (!CrashHandler::IsInstalled())
+            return;
+        const std::string scene = m_EditorScenePath.empty() ? std::string("an unsaved scene") : m_EditorScenePath.filename().string();
+        std::string context;
+        if (!Project::GetActive())
+            context = "The launcher (no project open)";
+        else if (m_SceneState == SceneState::Play)
+            context = std::format("Play mode: the game's code was running ({}). The edit scene was not changed by the game{}", scene,
+                                  m_SceneDirty ? std::format("; its unsaved edits are in {} - the next start offers them back", GetAutosavePath().string())
+                                               : " and has no unsaved edits");
+        else
+            context = std::format("{} mode, scene {}{}", m_SceneState == SceneState::Simulate ? "Simulate" : "Edit", scene,
+                                  m_SceneDirty ? std::format(" with unsaved edits (the last autosave: {})", GetAutosavePath().string()) : "");
+        if (context != m_CrashContext)
+        {
+            m_CrashContext = context;
+            CrashHandler::SetContext(context);
+        }
+    }
+
+    void EditorLayer::OnGameCodeException(std::string_view where, std::string_view what)
+    {
+        ZM_ERROR("The game's code threw an exception during Play ({}): {} - Play stopped; the edit scene is unchanged", where, what);
+        ShowViewportMessage(Tr("O'yin kodi istisno tashladi: o'yin to'xtatildi (sahna o'zgarmadi)"));
+        m_StopPlayAfterException = true;
     }
 
     // ------------------------------------------------------------------ copies
@@ -271,6 +331,8 @@ namespace Zamin {
         m_SceneDirty = true;
         m_AssetUsage.MarkDirty();
         m_UndoHistory.CommitEdit(TakeSnapshot(), CaptureUndoSelection(), Tr("Avtosaqlashdan tiklandi"), (double)GetUnixTime());
+        ZM_INFO("The autosaved copy of the scene '{}' was restored: {} (not saved to the scene's file yet)", m_Recovery.SceneName,
+                m_Recovery.Autosave.string());
         m_UndoSelectionRevision = m_SceneHierarchyPanel.GetSelection().GetRevision();
         m_UndoHistoryScroll = true;
         // The copy now belongs to this session (written again with the next change, deleted on save);

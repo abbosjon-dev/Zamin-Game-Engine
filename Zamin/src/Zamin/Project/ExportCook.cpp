@@ -241,7 +241,7 @@ namespace Zamin {
                     {
                         std::error_code e;
                         fs::create_directories(in.CacheDirectory, e);
-                        FileSystem::WriteBinaryFile(cached, w.Bytes.data(), w.Bytes.size());
+                        FileSystem::WriteBinaryFileAtomic(cached, w.Bytes.data(), w.Bytes.size());
                     }
                 }
                 // Native methods that would not bind with the module the editor has loaded now.

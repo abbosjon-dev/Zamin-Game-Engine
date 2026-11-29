@@ -164,11 +164,11 @@ namespace Zamin {
         if (then <= 0)
             return {};
         const int64_t seconds = std::max<int64_t>(now - then, 0);
-        if (seconds < 60) return "hozirgina";
+        if (seconds < 60) return Tr("hozirgina");
         if (seconds < 3600) return TrFormat("{} daqiqa oldin", seconds / 60);
         if (seconds < 86400) return TrFormat("{} soat oldin", seconds / 3600);
         const int64_t days = seconds / 86400;
-        if (days == 1) return "kecha";
+        if (days == 1) return Tr("kecha");
         if (days < 7) return TrFormat("{} kun oldin", days);
         if (days < 31) return TrFormat("{} hafta oldin", days / 7);
         // Older: the date.

@@ -654,7 +654,7 @@ namespace Zamin {
 
     bool EditorViewSettings::Save(const std::filesystem::path& path) const
     {
-        return FileSystem::WriteTextFile(path, ToJson());
+        return FileSystem::WriteTextFileAtomic(path, ToJson());
     }
 
     bool EditorViewSettings::Load(const std::filesystem::path& path)

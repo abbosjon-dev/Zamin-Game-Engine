@@ -231,7 +231,9 @@ namespace Zamin {
                                                  (path.empty() || Project::GetAssetFileSystemPath(path).lexically_normal() == Project::GetAssetFileSystemPath(project->GetConfig().StartScene).lexically_normal()))
         {
             std::string error;
-            if (!LoadStreamingWorld(project->GetConfig().StreamingWorld, error)) ZM_CORE_ERROR("World streaming: {}", error);
+            if (!LoadStreamingWorld(project->GetConfig().StreamingWorld, error))
+                ZM_CORE_ERROR("World streaming: the world {} could not be opened - the game runs without its cells: {}",
+                              project->GetConfig().StreamingWorld.generic_string(), error);
         }
     }
 

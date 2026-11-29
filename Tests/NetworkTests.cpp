@@ -1143,6 +1143,7 @@ TEST(NetPredictionAndReconciliationConvergeUnderLatencyAndLoss)
     // A cheating input (a diagonal of length 1.41) is refused, not applied.
     Writer cheat;
     cheat.U8(10);
+    cheat.VarU(0); // the scene generation
     cheat.VarU(0);
     cheat.VarU(1);
     cheat.VarU(1000000);
@@ -1405,7 +1406,7 @@ TEST(NetGraphRpcsReplicatedVariablesAndConnectionEvents)
 TEST(NetGraphFormat7ValidationAndMigration)
 {
     using namespace Visual;
-    // Format 6 files (no RPCs) load unchanged and are written back as format 7.
+    // Format 6 files (no RPCs) load unchanged and are written back as the current format (8).
     Graph old;
     old.Variables["Score"] = { Type::Number, 2.0 };
     Node start;
@@ -1416,10 +1417,10 @@ TEST(NetGraphFormat7ValidationAndMigration)
     j["Version"] = 6;
     Graph loaded = Graph::Parse(j);
     CHECK(loaded.SourceVersion == 6 && loaded.Variables.at("Score").Default == 2.0 && !loaded.Variables.at("Score").Replicated);
-    CHECK(loaded.Serialize()["Version"] == 7 && !loaded.Serialize().contains("Rpcs"));
+    CHECK(loaded.Serialize()["Version"] == 8 && !loaded.Serialize().contains("Rpcs"));
     // Networking in an older file is refused.
     auto net = NetGraph().Serialize();
-    CHECK(net["Version"] == 7 && net["Rpcs"].size() == 2 && net["Variables"]["Total"]["Replicated"] == true);
+    CHECK(net["Version"] == 8 && net["Rpcs"].size() == 2 && net["Variables"]["Total"]["Replicated"] == true);
     auto older = net;
     older["Version"] = 6;
     bool refused = false;

@@ -150,6 +150,7 @@ namespace Zamin::Net {
             case DisconnectReason::Shutdown: return "server shut down";
             case DisconnectReason::WrongPassword: return "wrong password";
             case DisconnectReason::ServerKeyMismatch: return "the server's key is not the pinned one (a man in the middle, or a new server identity)";
+            case DisconnectReason::LoadTimeout: return "did not load the server's scene in time";
         }
         return "unknown";
     }

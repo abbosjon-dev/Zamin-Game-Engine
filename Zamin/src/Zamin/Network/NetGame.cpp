@@ -164,6 +164,18 @@ namespace Zamin::Net {
         }
     }
 
+    bool Launch(Session& session, SceneManager& scenes, const SessionSettings& settings, const LaunchOptions& options, std::string* error)
+    {
+        if (!scenes.GetActiveScene())
+        {
+            if (error) *error = "no scene is running";
+            return false;
+        }
+        if (!Launch(session, *scenes.GetActiveScene(), settings, options, error)) return false;
+        session.Follow(scenes);
+        return true;
+    }
+
     nlohmann::json Report(const Session& session)
     {
         using json = nlohmann::json;
@@ -176,7 +188,12 @@ namespace Zamin::Net {
         r["Stats"] = { { "NetworkedEntities", st.NetworkedEntities }, { "SnapshotsSent", st.SnapshotsSent }, { "SnapshotsReceived", st.SnapshotsReceived },
                        { "SnapshotsDropped", st.SnapshotsDropped }, { "SnapshotBytes", st.SnapshotBytes }, { "RpcsSent", st.RpcsSent }, { "RpcsReceived", st.RpcsReceived },
                        { "RpcsRejected", st.RpcsRejected }, { "InputsReceived", st.InputsReceived }, { "InputsMissed", st.InputsMissed }, { "Corrections", st.Corrections },
-                       { "TickMs", st.TickMs }, { "AverageTickMs", st.AverageTickMs }, { "MaxTickMs", st.MaxTickMs } };
+                       { "TickMs", st.TickMs }, { "AverageTickMs", st.AverageTickMs }, { "MaxTickMs", st.MaxTickMs },
+                       { "SceneGeneration", st.SceneGeneration }, { "SceneChanges", st.SceneChanges }, { "LastSceneLoadMs", st.LastSceneLoadMs },
+                       { "LoadTimeouts", st.LoadTimeouts } };
+        r["Scenes"] = json::array();
+        for (const NetScene& scene : session.GetScenes())
+            r["Scenes"].push_back({ { "Path", scene.Path }, { "Additive", scene.Additive }, { "Generation", scene.Generation } });
         auto connection = [](const ConnectionStats& c) {
             return json{ { "RttMs", c.RttMs }, { "LossPercent", c.LossPercent }, { "SentBytesPerSecond", c.SentBytesPerSecond },
                          { "ReceivedBytesPerSecond", c.ReceivedBytesPerSecond }, { "BytesSent", c.BytesSent }, { "BytesReceived", c.BytesReceived },
@@ -190,6 +207,9 @@ namespace Zamin::Net {
             entry["Id"] = c.Id;
             entry["Connected"] = c.Connected;
             entry["Relevant"] = c.Relevant;
+            entry["Ready"] = c.Ready;
+            entry["ReadyGeneration"] = c.ReadyGeneration;
+            entry["LoadMs"] = c.LoadMs;
             r["Clients"].push_back(std::move(entry));
         }
         r["Entities"] = session.DescribeEntities();

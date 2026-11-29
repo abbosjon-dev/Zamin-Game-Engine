@@ -5,12 +5,14 @@ fixed coordinates.
 
 Phase 1 - graph RPCs: in the Visual Script window the node library's "Network RPC" entry for the graph's Horn RPC adds
 a Call Server RPC node; the Network RPCs section creates an RPC (Wave), gives it a parameter and the graph is saved:
-the file has the RPC, its handler (Event.Rpc) and the call node, and it validates in the engine's format 7.
+the file has the RPC, its handler (Event.Rpc) and the call node, and it validates in the engine's format 8.
 Phase 2 - Play with clients: the Network panel turns on "Play: the editor hosts" with 3 players (2 client processes,
-without windows here), the 100 ms / 5% loss link preset and a password; Play: the panel lists both clients connected (RTT
-measured; they pinned the host's key and gave the password), the graph spawned a player for each (the host's too); the
-Security section says the session is encrypted with the host's key, and a test client with the wrong password is
-refused with that reason; Stop ends the session and the client processes.
+without windows here), the 100 ms / 5% loss link preset and a password; Play (the project's Lobby): the panel lists both
+clients connected (RTT measured; they pinned the host's key and gave the password); the lobby starts the Arena on every
+side - a networked scene change: the panel shows generation 1 with both clients ready, and the graph spawned a player in
+the new scene for each (the host's too, Event.NetworkSceneLoaded); the panel's "Load on every side" loads the Arena
+again (generation 2) and both clients follow; the Security section says the session is encrypted with the host's key,
+and a test client with the wrong password is refused with that reason; Stop ends the session and the client processes.
 
     xvfb-run -a -s '-screen 0 1600x1000x24 -nolisten tcp' python3 Tests/network_editor_test.py
 Requires xdotool and ImageMagick (import). ZAMIN_BUILD_DIR chooses the build (default build). Screenshots and the
@@ -174,13 +176,13 @@ try:
     press("rpcs/Wave/Add call node", "properties")
     press("header/Save")
     g = graph()
-    assert g["Version"] == 7, g["Version"]
+    assert g["Version"] == 8, g["Version"]
     wave = g["Rpcs"]["Wave"]
     assert wave["Kind"] == "Server" and [p["Name"] for p in wave["Params"]] == ["Value1"], wave
     assert any(n["Kind"] == "Event.Rpc" and n["Inputs"].get("Name") == "Wave" for n in g["Nodes"])
     assert any(n["Kind"] == "Net.CallServerRpc" and n["Inputs"].get("Name") == "Wave" for n in g["Nodes"])
     assert g["Variables"]["Joins"]["Replicated"] is True
-    passed.append("Network RPCs: Wave created with a Number parameter, its handler and a call node; format 7 saved")
+    passed.append("Network RPCs: Wave created with a Number parameter, its handler and a call node; format 8 saved")
     shot("network-graph-rpc.png")
 except BaseException:
     shot("network-graph-failure.png")
@@ -205,8 +207,15 @@ try:
     rtts = {k: v for k, v in data()["Values"].items() if k.startswith("network/client/") and k.endswith("/rttMs")}
     assert len(rtts) >= 2, rtts
     wait_value("network/client/1/rttMs", lambda v: v > 50, 30)
+    # The lobby starts the arena on every side: generation 1, both clients ready in it.
+    wait_value("network/sceneGeneration", lambda v: v >= 1, 60)
+    assert value("network/scene") == "Scenes/Arena.zscene", value("network/scene")
+    wait_value("network/clientsReady", lambda v: v >= 2, 60)
+    for client in (1, 2):
+        wait_value(f"network/client/{client}/ready", lambda v: v >= 1, 30)
     text = (work / "editor-play.log").read_text()
-    for needle in ("NETARENA player spawned for client 0", "NETARENA player spawned for client 1", "NETARENA player spawned for client 2"):
+    for needle in ("NETARENA player spawned in the new scene for client 0", "NETARENA player spawned in the new scene for client 1",
+                   "NETARENA player spawned in the new scene for client 2"):
         until = time.time() + 20
         while needle not in text and time.time() < until:
             time.sleep(.5)
@@ -214,8 +223,17 @@ try:
         assert needle in text, needle
     assert value("network/entities") >= 3 + 6, value("network/entities")  # 3 players, 6 coins, the arena and the rules
     passed.append(f"Play with 3 players: {int(clients)} clients connected through the 100 ms / 5% link, RTT {', '.join(f'{v:.0f} ms' for v in rtts.values())}; "
-                  f"the graph spawned a player for the host and each client")
+                  f"the lobby loaded the Arena on every side (generation 1, both clients ready) and the graph spawned a player in it for the host and each client")
     shot("network-editor-play.png")
+    # The panel loads the arena again on every side (a new round): generation 2, the clients follow and are ready.
+    typed("network/Network scene path", "Scenes/Arena.zscene")
+    press("network/Load scene everywhere")
+    wait_value("network/sceneGeneration", lambda v: v >= 2, 30)
+    shot("network-editor-scene-change.png")
+    for client in (1, 2):
+        wait_value(f"network/client/{client}/ready", lambda v: v >= 2, 60)
+    wait_value("network/clientsReady", lambda v: v >= 2, 30)
+    passed.append("Load on every side: the Arena again as generation 2, both client processes loaded it and are ready")
     # Security: encrypted, the host's identity (the one its key file holds), the clients pinned it and gave the password.
     assert value("network/encrypted") == 1, value("network/encrypted")
     key = value("network/serverKey")
@@ -244,4 +262,4 @@ finally:
 
 for line in passed:
     print("PASS", line)
-print(f"network editor test: {len(passed)}/5 passed; screenshots in {out}")
+print(f"network editor test: {len(passed)}/6 passed; screenshots in {out}")

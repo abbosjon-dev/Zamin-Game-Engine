@@ -52,7 +52,8 @@ namespace Zamin::Net {
         Shutdown,       ///< the server stopped
         WrongPassword,  ///< the server wants another password (TransportSettings::Password)
         ServerKeyMismatch, ///< client: the server's public key is not the pinned one (a man in the middle?)
-        Last = ServerKeyMismatch,
+        LoadTimeout,    ///< it did not load the server's scenes in time (SessionSettings::SceneLoadTimeout)
+        Last = LoadTimeout,
     };
     const char* DisconnectReasonName(DisconnectReason reason);
 

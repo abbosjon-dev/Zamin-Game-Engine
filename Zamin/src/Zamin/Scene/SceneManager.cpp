@@ -136,6 +136,8 @@ namespace Zamin {
     void SceneManager::StartScene(const Ref<Scene>& scene, SceneLoadTiming* timing)
     {
         Adopt(scene);
+        if (m_StartHook)
+            m_StartHook(*scene);
         scene->OnRuntimeStart();
         if (timing)
         {
@@ -389,6 +391,10 @@ namespace Zamin {
         return decode;
     }
 
+    static bool s_Headless = false;
+    void SceneManager::SetHeadless(bool headless) { s_Headless = headless; }
+    bool SceneManager::IsHeadless() { return s_Headless; }
+
     Ref<Scene> SceneManager::LoadNow(const fs::path& path, std::string* error, SceneLoadTiming* timing)
     {
         const fs::path file = ToAssetFile(ResolveScenePath(path));
@@ -413,9 +419,12 @@ namespace Zamin {
         // The images the scene names are decoded on the job system's workers first, side by side (they were
         // decoded one after the other inside ResolveAssets: most of a scene's start-up, task 495); the
         // uploads below then only send them to the GPU, in the same order as before.
-        std::vector<fs::path> decoded = PredecodeSceneImages(file);
-        scene->ResolveAssets();
-        TextureLibrary::DropPredecoded(decoded); // what no component took
+        if (!s_Headless)
+        {
+            std::vector<fs::path> decoded = PredecodeSceneImages(file);
+            scene->ResolveAssets();
+            TextureLibrary::DropPredecoded(decoded); // what no component took
+        }
         if (timing)
         {
             (*timing)[SceneLoadTiming::Stage::Assets] += ElapsedMilliseconds(assets);
@@ -1197,7 +1206,7 @@ namespace Zamin {
                         return fail(op.m_Job->GetError());
                     // The images that are not loaded yet are decoded ahead on the worker (not with background
                     // loading on: the entities' LoadAsync decodes them on the job system's workers instead).
-                    if (!AsyncLoader::IsEnabled())
+                    if (!AsyncLoader::IsEnabled() && !s_Headless)
                         for (const std::string& image : op.m_Images)
                         {
                             fs::path file = Project::GetAssetFileSystemPath(image);
@@ -1248,8 +1257,9 @@ namespace Zamin {
                     if (!op.m_Job->GetError().empty())
                         return fail(op.m_Job->GetError());
                     AssetImportLog::Clear(op.m_File);
-                    for (Entity e : op.m_Scene->GetEntitiesInOrder())
-                        op.m_ResolveOrder.push_back(e.GetUUID());
+                    if (!s_Headless) // (headless: nothing to upload)
+                        for (Entity e : op.m_Scene->GetEntitiesInOrder())
+                            op.m_ResolveOrder.push_back(e.GetUUID());
                     op.m_Stage = Stage::Resolving;
                     break;
                 }

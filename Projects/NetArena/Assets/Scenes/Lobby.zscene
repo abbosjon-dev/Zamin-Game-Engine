@@ -1,0 +1,279 @@
+{
+    "Scene": "Lobby",
+    "Version": 5,
+    "Settings": {
+        "DrawSky": false,
+        "Ambient": 0.6,
+        "Exposure": 1.0,
+        "Gravity": [
+            0.0,
+            0.0
+        ],
+        "Post": {
+            "Tonemap": 1,
+            "Bloom": true,
+            "BloomThreshold": 0.9,
+            "BloomKnee": 0.5,
+            "BloomIntensity": 0.6,
+            "BloomRadius": 1.0,
+            "Vignette": 0.25,
+            "ChromaticAberration": 0.0,
+            "FilmGrain": 0.0,
+            "Saturation": 1.1,
+            "Contrast": 1.05,
+            "Brightness": 0.0,
+            "Tint": [
+                1,
+                1,
+                1
+            ],
+            "FXAA": false
+        },
+        "Lighting2D": {
+            "AmbientColor": [
+                0.5,
+                0.55,
+                0.8
+            ],
+            "AmbientIntensity": 0.6
+        }
+    },
+    "RootOrder": [
+        9400000000000001,
+        9400000000000002,
+        9400000000000003,
+        9400000000000004,
+        9400000000000005,
+        9400000000000006
+    ],
+    "Entities": [
+        {
+            "Entity": 9400000000000001,
+            "Tag": "Camera",
+            "Transform": {
+                "Translation": [
+                    0.0,
+                    0.0,
+                    10.0
+                ],
+                "Rotation": [
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                "Scale": [
+                    1.0,
+                    1.0,
+                    1.0
+                ]
+            },
+            "Camera": {
+                "ProjectionType": 1,
+                "PerspectiveFOV": 0.7854,
+                "PerspectiveNear": 0.1,
+                "PerspectiveFar": 1000,
+                "OrthographicSize": 16.0,
+                "OrthographicNear": -100,
+                "OrthographicFar": 100,
+                "Primary": true,
+                "FixedAspectRatio": false,
+                "ClearColor": [
+                    0.03,
+                    0.04,
+                    0.08,
+                    1.0
+                ]
+            }
+        },
+        {
+            "Entity": 9400000000000002,
+            "Tag": "Floor",
+            "Transform": {
+                "Translation": [
+                    0.0,
+                    0.0,
+                    -1.0
+                ],
+                "Rotation": [
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                "Scale": [
+                    22.6,
+                    12.6,
+                    1.0
+                ]
+            },
+            "SpriteRenderer": {
+                "Color": [
+                    0.07,
+                    0.09,
+                    0.15,
+                    1.0
+                ],
+                "Texture": "",
+                "Tiling": 1.0,
+                "SortingOrder": -10,
+                "PixelArt": false,
+                "FlipX": false,
+                "FlipY": false
+            }
+        },
+        {
+            "Entity": 9400000000000003,
+            "Tag": "Title",
+            "Transform": {
+                "Translation": [
+                    0.0,
+                    2.2,
+                    0.0
+                ],
+                "Rotation": [
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                "Scale": [
+                    1.1,
+                    1.1,
+                    1.0
+                ]
+            },
+            "Text": {
+                "Text": "Net Arena",
+                "Color": [
+                    0.95,
+                    0.95,
+                    1.0,
+                    1.0
+                ],
+                "Kerning": 0.0,
+                "LineSpacing": 0.0,
+                "AlignH": "Center",
+                "AlignV": "Middle",
+                "Font": ""
+            }
+        },
+        {
+            "Entity": 9400000000000004,
+            "Tag": "Status",
+            "Transform": {
+                "Translation": [
+                    0.0,
+                    -0.4,
+                    0.0
+                ],
+                "Rotation": [
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                "Scale": [
+                    0.5,
+                    0.5,
+                    1.0
+                ]
+            },
+            "Text": {
+                "Text": "Waiting for players",
+                "Color": [
+                    0.6,
+                    0.8,
+                    1.0,
+                    1.0
+                ],
+                "Kerning": 0.0,
+                "LineSpacing": 0.0,
+                "AlignH": "Center",
+                "AlignV": "Middle",
+                "Font": ""
+            }
+        },
+        {
+            "Entity": 9400000000000005,
+            "Tag": "Lobby",
+            "Transform": {
+                "Translation": [
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                "Rotation": [
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                "Scale": [
+                    1.0,
+                    1.0,
+                    1.0
+                ]
+            },
+            "NetworkIdentity": {
+                "AlwaysRelevant": true,
+                "RelevanceRadius": 0.0
+            },
+            "NativeScript": {
+                "Class": "LobbyDirector",
+                "Fields": {
+                    "MinPlayers": {
+                        "Type": "Int",
+                        "Value": 2
+                    },
+                    "Countdown": {
+                        "Type": "Float",
+                        "Value": 1.5
+                    },
+                    "MaxWait": {
+                        "Type": "Float",
+                        "Value": 8.0
+                    },
+                    "Arena": {
+                        "Type": "String",
+                        "Value": "Scenes/Arena.zscene"
+                    },
+                    "Status": {
+                        "Type": "Entity",
+                        "Value": 9400000000000004
+                    }
+                }
+            }
+        },
+        {
+            "Entity": 9400000000000006,
+            "Tag": "Hint",
+            "Transform": {
+                "Translation": [
+                    0.0,
+                    -7.0,
+                    0.0
+                ],
+                "Rotation": [
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                "Scale": [
+                    0.36,
+                    0.36,
+                    1.0
+                ]
+            },
+            "Text": {
+                "Text": "The lobby: the server starts the arena on every side once the players are in",
+                "Color": [
+                    0.55,
+                    0.6,
+                    0.75,
+                    1.0
+                ],
+                "Kerning": 0.0,
+                "LineSpacing": 0.0,
+                "AlignH": "Center",
+                "AlignV": "Middle",
+                "Font": ""
+            }
+        }
+    ]
+}

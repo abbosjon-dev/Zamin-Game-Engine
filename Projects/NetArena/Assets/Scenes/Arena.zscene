@@ -159,6 +159,10 @@
             "Type": "Int",
             "Value": 6
           },
+          "RoundSeconds": {
+            "Type": "Float",
+            "Value": 120.0
+          },
           "Scoreboard": {
             "Type": "Entity",
             "Value": 9300000000000009

@@ -107,6 +107,15 @@ namespace Zamin {
             m_Reported = true;
         }
     }
+    // Event.NetworkSceneLoaded: Client (the player now in the new scenes), Generation and Scene (the first of the set).
+    void VisualGraphHost::EmitNetworkSceneLoaded(double client)
+    {
+        auto* session = Net::Session::Of(GetScene());
+        const auto scenes = session ? session->GetScenes() : std::vector<Net::NetScene>{};
+        Emit("NetworkSceneLoaded", { { "Client", client }, { "Generation", double(session ? session->GetSceneGeneration() : 0) },
+                                     { "Scene", scenes.empty() ? std::string() : scenes.front().Path } });
+    }
+
     void VisualGraphHost::OnDisable()
     {
         Emit("Disable");
@@ -291,6 +300,20 @@ namespace Zamin {
                 if (!Net::IsServer(GetScene())) return V{ { "Value", 0ull } }; // only the server spawns: nothing on a client
                 Entity spawned = session ? session->Spawn(s("Path"), vec("Position"), uint32_t(owner)) : Instantiate(s("Path"), vec("Position"));
                 return V{ { "Value", spawned ? (uint64_t)spawned.GetUUID() : 0ull } };
+            }
+            if (k == "Net.ServerLoadScene")
+            {
+                const auto mode = a.at("Additive").get<bool>() ? LoadSceneMode::Additive : LoadSceneMode::Single;
+                if (!Net::IsServer(GetScene())) return V{ { "Value", false } }; // the server loads; a client follows
+                if (!session)
+                {
+                    LoadScene(s("Path"), mode); // no network: the game loads it itself
+                    return V{ { "Value", true } };
+                }
+                std::string error;
+                const bool ok = session->LoadScene(s("Path"), mode, &error);
+                if (!ok) ZM_CORE_WARN("[Graph {}] Net.ServerLoadScene {}: {}", GetName(), s("Path"), error);
+                return V{ { "Value", ok } };
             }
             if (k.starts_with("Net.Call") && k.ends_with("Rpc"))
             {

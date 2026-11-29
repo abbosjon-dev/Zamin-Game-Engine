@@ -1,10 +1,13 @@
 // Net Arena - the networking sample of Zamin Engine (docs/Networking.md, docs/Samples.md).
 //
-// A 2D arena for 2+ players. The server is the authority: the ArenaRules graph spawns a player for every client that
-// connects (Net.Spawn), the ArenaDirector keeps coins on the field (Net::Spawn), and a player's Collect is a server RPC
-// the server checks (the coin must be within reach of where the server has the player) before it adds to the
-// replicated Score and multicasts a Burst effect to everyone. Movement is client-side predicted
-// (NetworkTransformComponent Predict); the others are interpolated.
+// A 2D arena for 2+ players. The game starts in the Lobby: the server's LobbyDirector waits for the players and then
+// loads the Arena on every side (Net::LoadScene - a networked scene change: the clients load it behind their loading
+// screen, the server waits for each). In the Arena the server is the authority: the ArenaRules graph spawns a player
+// for every client in it (Event.NetworkSceneLoaded for the ones that came from the lobby, Event.ClientConnected for
+// late joiners), the ArenaDirector keeps coins on the field (Net::Spawn) and starts a new round (the Arena again) every
+// RoundSeconds, and a player's Collect is a server RPC the server checks (the coin must be within reach of where the
+// server has the player) before it adds to the replicated Score and multicasts a Burst effect to everyone. Movement is
+// client-side predicted (NetworkTransformComponent Predict); the others are interpolated.
 //
 //   ZaminPlayer Projects/NetArena --server                  a dedicated server on port 7777 (no window)
 //   ZaminPlayer Projects/NetArena --connect 127.0.0.1:7777  a player (more than one: start it again)
@@ -173,27 +176,83 @@ private:
     float m_Age = 0.0f;
 };
 
+// The lobby: the server starts the arena once MinPlayers players are in (Countdown seconds later), or after MaxWait
+// seconds with anyone; the countdown is replicated, every side shows it. Alone (no network) it goes straight on.
+class LobbyDirector : public ScriptableEntity
+{
+public:
+    int MinPlayers = 2;
+    float Countdown = 1.5f, MaxWait = 8.0f;
+    std::string Arena = "Scenes/Arena.zscene";
+    EntityRef Status;
+    int Players = 0;      // replicated: who is in
+    float StartsIn = -1;  // replicated: seconds until the arena (-1: waiting)
+
+    void OnUpdate(Timestep dt) override
+    {
+        auto* session = Net::SessionOf(*this);
+        if (Net::IsServer(*this) && !m_Started)
+        {
+            m_Waited += dt;
+            int players = session && session->IsHost() ? 1 : 0;
+            if (session)
+                for (const auto& c : session->GetClients()) players += c.Connected && c.Ready ? 1 : 0;
+            else players = 1;
+            Players = players;
+            const bool enough = players >= MinPlayers || (players > 0 && m_Waited >= MaxWait) || !session;
+            StartsIn = enough ? (StartsIn < 0 ? (session ? Countdown : 0.5f) : StartsIn - float(dt)) : -1.0f;
+            if (enough && StartsIn <= 0.0f)
+            {
+                m_Started = true;
+                ZM_INFO("NETARENA lobby: {} player(s), the arena starts", players);
+                Net::LoadScene(*this, Arena);
+            }
+        }
+        if (Entity e = Resolve(Status); e && e.HasComponent<TextComponent>())
+            e.GetComponent<TextComponent>().Text = StartsIn >= 0 ? std::format("{} player(s) - the arena starts in {:.1f} s", Players, std::max(0.0f, StartsIn))
+                                                                 : std::format("Waiting for players ({}/{})", Players, MinPlayers);
+    }
+
+private:
+    float m_Waited = 0.0f;
+    bool m_Started = false;
+};
+
 // The arena: the server keeps Coins coins on the field (new ones where a pseudo-random sequence says); every side
 // shows the scoreboard and its own status (role, RTT, bandwidth). Alone, it spawns the local player.
 class ArenaDirector : public ScriptableEntity
 {
 public:
     int Coins = 6;
+    float RoundSeconds = 0.0f; // > 0: the server starts a new round (the arena again, on every side) this often
     EntityRef Scoreboard, Status;
+    int Round = 1; // replicated
 
     void OnStart() override
     {
+        // (A test knob: NETARENA_ROUND_SECONDS overrides the scene's round length.)
+        if (const char* round = std::getenv("NETARENA_ROUND_SECONDS")) RoundSeconds = float(std::atof(round));
+        if (Net::IsServer(*this)) Round = s_Round;
         if (!Net::SessionOf(*this))
         {
             Net::Spawn(*this, "Prefabs/Player.zprefab", { 0.0f, 0.0f, 0.0f });
             ZM_INFO("NETARENA no network: playing alone");
         }
+        else ZM_INFO("NETARENA arena round {} ({})", Round, Net::IsServer(*this) ? "server" : "client");
     }
 
     void OnUpdate(Timestep dt) override
     {
         if (Net::IsServer(*this))
         {
+            m_Time += dt;
+            if (RoundSeconds > 0.0f && m_Time >= RoundSeconds && Net::SessionOf(*this) && !m_Next)
+            {
+                m_Next = true;
+                ++s_Round;
+                ZM_INFO("NETARENA round {} over: the next round loads on every side", Round);
+                Net::LoadScene(*this, "Scenes/Arena.zscene");
+            }
             int have = int(::Coins(GetScene()).size());
             for (; have < Coins; ++have)
             {
@@ -229,13 +288,16 @@ public:
                                      c.ReceivedBytesPerSecond / 1024.0);
             }
             else status = session->IsReconnecting() ? "Reconnecting..." : "Connecting...";
+            status += std::format(" | round {}", Round);
         }
         if (Entity e = Resolve(Status); e && e.HasComponent<TextComponent>()) e.GetComponent<TextComponent>().Text = status;
     }
 
 private:
     uint32_t m_Seed = 20261128u;
-    float m_Refresh = 0.0f;
+    float m_Refresh = 0.0f, m_Time = 0.0f;
+    bool m_Next = false;
+    static inline int s_Round = 1;
 };
 
 ZM_REGISTER_SCRIPT(NetPlayer,
@@ -246,7 +308,18 @@ ZM_REGISTER_SCRIPT(NetPlayer,
 
 ZM_REGISTER_SCRIPT(NetSpark, ZM_FIELD_RANGE(NetSpark, Lifetime, 0.05f, 5.0f))
 
+ZM_REGISTER_SCRIPT(LobbyDirector,
+    ZM_FIELD_RANGE(LobbyDirector, MinPlayers, 1, 16).Tooltip("Players the arena waits for"),
+    ZM_FIELD_RANGE(LobbyDirector, Countdown, 0.0f, 30.0f).Tooltip("Seconds from enough players to the arena"),
+    ZM_FIELD_RANGE(LobbyDirector, MaxWait, 1.0f, 600.0f).Tooltip("After this long the arena starts with whoever is in"),
+    ZM_FIELD(LobbyDirector, Arena).Tooltip("The scene every side loads"),
+    ZM_FIELD(LobbyDirector, Status),
+    ZM_REPLICATED(LobbyDirector, Players).Tooltip("Players in (the server's count)"),
+    ZM_REPLICATED(LobbyDirector, StartsIn).Tooltip("Seconds until the arena starts (-1: waiting)"))
+
 ZM_REGISTER_SCRIPT(ArenaDirector,
     ZM_FIELD_RANGE(ArenaDirector, Coins, 1, 64).Tooltip("Coins the server keeps on the field"),
+    ZM_FIELD_RANGE(ArenaDirector, RoundSeconds, 0.0f, 3600.0f).Tooltip("A new round (the arena loaded again on every side) this often; 0: one round"),
+    ZM_REPLICATED(ArenaDirector, Round).Tooltip("The round (the server's count)"),
     ZM_FIELD(ArenaDirector, Scoreboard),
     ZM_FIELD(ArenaDirector, Status))

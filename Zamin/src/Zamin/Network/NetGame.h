@@ -54,6 +54,9 @@ namespace Zamin::Net {
     /// Starts the session on the running scene as the options say; false with a reason (bad address, port taken,
     /// bad conditioner text).
     bool Launch(Session& session, Scene& scene, const SessionSettings& settings, const LaunchOptions& options, std::string* error = nullptr);
+    /// The same on the manager's active scene, then Session::Follow: the session lives across the game's scene
+    /// changes (the server drives them, the clients follow).
+    bool Launch(Session& session, SceneManager& scenes, const SessionSettings& settings, const LaunchOptions& options, std::string* error = nullptr);
 
     /// A client's session file: "<client id> <resume secret in hex>" (readable by its owner only); Save writes it
     /// whenever the session is connected (call it every frame - it writes only on a change). A file of networking

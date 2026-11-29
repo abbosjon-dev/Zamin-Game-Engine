@@ -110,6 +110,8 @@ namespace Zamin::Visual {
     constexpr size_t MaxRpcs = 32, MaxRpcParams = 16;
     // The networking nodes (Net.*, Event.Rpc/Rep/ClientConnected/ClientDisconnected): format 7 and later.
     bool IsNetworkNode(const std::string& kind);
+    // The networking nodes of format 8: Net.ServerLoadScene, Event.NetworkSceneLoaded, Net.RewoundRaycast.
+    bool IsVersion8Node(const std::string& kind);
     // One named value of an enum. Values are integers within +-2^53 (exact in JSON); names and values are unique.
     struct EnumEntry
     {
@@ -285,7 +287,10 @@ namespace Zamin::Visual {
         // Version 7 added networking: RPC definitions ("Rpcs", the Event.Rpc/Net.Call*Rpc nodes), replicated variables
         // (the "Replicated" key) and the Net.* / Event.Rep / Event.Client* nodes; version 1-6 files load unchanged
         // and are written back as version 7.
-        static constexpr int FormatVersion = 7;
+        // Version 8 added networked scene changes and lag compensation: the Net.ServerLoadScene,
+        // Event.NetworkSceneLoaded and Net.RewoundRaycast nodes (Version8Node); version 1-7 files load unchanged and are
+        // written back as version 8; a version 7 file with these nodes is refused.
+        static constexpr int FormatVersion = 8;
         int SourceVersion = FormatVersion; // the version the graph was parsed from
         std::vector<Node> Nodes;
         std::vector<Link> Links;

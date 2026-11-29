@@ -6,6 +6,7 @@
 #include <Zamin/Network/NetGame.h>
 #include <Zamin/Project/Project.h>
 #include <Zamin/Scene/Scene.h>
+#include <Zamin/Scene/SceneManager.h>
 #include <Zamin/Utils/FileSystem.h>
 #include <imgui.h>
 #include <imgui_stdlib.h>
@@ -44,6 +45,9 @@ namespace Zamin {
             std::vector<pid_t> Processes;
             std::vector<std::filesystem::path> Logs;
             std::string Error;
+            // A scene the host loads on every side (Session::LoadScene) from the panel.
+            std::string LoadPath;
+            bool LoadAdditive = false;
         } s;
 
         // A client process: ZaminPlayer <project> --connect 127.0.0.1:<port> --scene <scene> (--headless, conditioner,
@@ -121,7 +125,7 @@ namespace Zamin {
 
     bool* NetworkPanelOpen() { return &s.Open; }
 
-    void NetworkPlayStarted(Scene& scene, const std::filesystem::path& scenePath)
+    void NetworkPlayStarted(SceneManager& scenes, const std::filesystem::path& scenePath)
     {
         s.Error.clear();
         if (!s.Enabled || !Project::GetActive()) return;
@@ -132,7 +136,7 @@ namespace Zamin {
         options.Password = s.Password;
         options.ServerIdentity = Net::DefaultServerIdentity(Project::GetActive()->GetConfig());
         std::string error;
-        if (!Net::Launch(*s.Session, scene, Net::SettingsFor(Project::GetActive()->GetConfig()), options, &error))
+        if (!Net::Launch(*s.Session, scenes, Net::SettingsFor(Project::GetActive()->GetConfig()), options, &error))
         {
             s.Error = error;
             ZM_ERROR("Network: the host could not start: {}", error);
@@ -189,9 +193,44 @@ namespace Zamin {
             GraphLayout::RecordValue("network/clients", double(connected));
             GraphLayout::RecordValue("network/entities", double(stats.NetworkedEntities));
             GraphLayout::RecordValue("network/rpcsReceived", double(stats.RpcsReceived));
-            if (ImGui::BeginTable("clients", 7, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit))
+            // The networked game's scenes: the generation, who has loaded it.
+            const auto scenes = s.Session->GetScenes();
+            const size_t ready = size_t(std::count_if(clients.begin(), clients.end(), [](const Net::SessionClient& x) { return x.Connected && x.Ready; }));
+            std::string sceneList;
+            for (const auto& scene : scenes)
+                sceneList += std::format("{}{}{}", sceneList.empty() ? "" : ", ", scene.Path.empty() ? "?" : std::filesystem::path(scene.Path).stem().string(), scene.Additive ? " (+)" : "");
+            ImGui::Text("%s", TrFormat("Sahna: {} | avlod {} | {}/{} mijoz tayyor", sceneList, s.Session->GetSceneGeneration(), ready, connected).c_str());
+            if (!s.Session->IsSceneReady())
             {
-                for (const char* column : { "ID", "Address", "RTT", "Loss", "Down KB/s", "Up KB/s", "Entities" }) ImGui::TableSetupColumn(column);
+                ImGui::SameLine();
+                ImGui::TextColored({ 1.0f, 0.8f, 0.35f, 1.0f }, "%s", Tr("Xost sahnani yuklamoqda"));
+            }
+            GraphLayout::RecordValue("network/sceneGeneration", double(s.Session->GetSceneGeneration()));
+            GraphLayout::RecordValue("network/scene", scenes.empty() ? std::string() : scenes.front().Path);
+            GraphLayout::RecordValue("network/clientsReady", double(ready));
+            if (stats.LastSceneLoadMs > 0) ImGui::TextDisabled("%s", TrFormat("Oxirgi sahna almashuvi: xost {:.0f} ms", stats.LastSceneLoadMs).c_str());
+            if (s.LoadPath.empty())
+                for (const auto& build : Project::GetActive()->GetConfig().BuildScenes)
+                    if (build.Enabled && (scenes.empty() || build.Path != scenes.front().Path))
+                    {
+                        s.LoadPath = build.Path;
+                        break;
+                    }
+            ImGui::SetNextItemWidth(220);
+            ImGui::InputText(Tr("Sahna fayli###Network scene path"), &s.LoadPath);
+            GraphLayout::Record(Tr("Sahna fayli###Network scene path"));
+            ImGui::SameLine();
+            ImGui::Checkbox(Tr("Qo'shimcha###Network scene additive"), &s.LoadAdditive);
+            ImGui::SameLine();
+            if (GraphLayout::SmallButton(Tr("Hamma tomonda yuklash###Load scene everywhere")))
+            {
+                std::string why;
+                if (s.Session->LoadScene(s.LoadPath, s.LoadAdditive ? LoadSceneMode::Additive : LoadSceneMode::Single, &why)) s.Error.clear();
+                else s.Error = why;
+            }
+            if (ImGui::BeginTable("clients", 8, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit))
+            {
+                for (const char* column : { "ID", "Address", "RTT", "Loss", "Down KB/s", "Up KB/s", "Entities", "Scene" }) ImGui::TableSetupColumn(column);
                 ImGui::TableHeadersRow();
                 for (const auto& client : clients)
                 {
@@ -212,7 +251,12 @@ namespace Zamin {
                     ImGui::Text("%.2f", KB(client.Stats.ReceivedBytesPerSecond));
                     ImGui::TableNextColumn();
                     ImGui::Text("%zu", client.Relevant);
+                    ImGui::TableNextColumn();
+                    if (client.Ready) ImGui::Text("%s", TrFormat("tayyor ({} | {:.0f} ms)", client.ReadyGeneration, client.LoadMs).c_str());
+                    else ImGui::TextColored({ 1.0f, 0.8f, 0.35f, 1.0f }, "%s", Tr("Yuklamoqda"));
                     GraphLayout::RecordValue(std::format("network/client/{}/rttMs", client.Id), client.Stats.RttMs);
+                    GraphLayout::RecordValue(std::format("network/client/{}/ready", client.Id), client.Ready ? double(client.ReadyGeneration) : -1.0);
+                    GraphLayout::RecordValue(std::format("network/client/{}/downKBps", client.Id), KB(client.Stats.SentBytesPerSecond));
                 }
                 ImGui::EndTable();
             }

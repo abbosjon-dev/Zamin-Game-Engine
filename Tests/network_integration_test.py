@@ -3,7 +3,9 @@
 
 A real dedicated server and two headless bot clients of Projects/NetArena run as separate ZaminPlayer processes on
 localhost, every side's packets through the link conditioner (latency 50 +- 10 ms each way: about 100 +- 20 ms of
-round trip, 5% loss each way). The bots collect coins (a server RPC the server checks; the server multicasts a burst
+round trip, 5% loss each way). The game starts in the Lobby; once both clients are in, the server loads the Arena on
+every side (a networked scene change: generation 1) and every 9 s a new round (the Arena again: generation 2, 3 ...).
+The bots collect coins (a server RPC the server checks; the server multicasts a burst
 effect back). Midway one client is killed with SIGKILL and started again with its saved session file: it must resume
 its session (the same client id, its player and score kept). The session is encrypted (transport version 2): the
 server has an identity key file and a password, the clients pin its public key (--server-key <server.pub>) and give
@@ -16,6 +18,9 @@ the password; two more clients are refused - one with the wrong password, one pi
   - RPC effects: coins were collected (server), and the multicast bursts reached both clients;
   - the graph: the replicated Joins counter's Event.Rep ran on the clients (BLUEPRINT_NET joins=...);
   - reconnect: the restarted client resumed the same client id;
+  - scene changes: the server told both clients of the Arena (generation 1) and each loaded it and said it was ready
+    (the time from "load" to "ready" is in summary.json), the rounds changed the scene again on every side, and the
+    killed client - restarted in the Lobby, its start scene - was told the server's current scene and loaded it;
   - RTT 60..250 ms and a bandwidth figure per client are reported (summary.json);
   - security: the server says its packets are encrypted and names the key the clients pinned; the wrong password and
     the wrong pinned key are refused with their reasons (exit code 4).
@@ -62,7 +67,7 @@ def main():
             os.remove(os.path.join(out, name))
     home = os.path.join(out, "home")
     os.makedirs(home, exist_ok=True)
-    env = dict(os.environ, HOME=home, ZAMIN_NET_STATE_LOG="30")
+    env = dict(os.environ, HOME=home, ZAMIN_NET_STATE_LOG="30", NETARENA_ROUND_SECONDS="9")
     port = free_port()
     seconds = args.seconds
     conditioner = "latency=50,jitter=10,loss=5"
@@ -167,7 +172,27 @@ def main():
         mine = [e for e in reports["B2"]["Entities"] if e["Name"] == "Player" and str(e["Owner"]) == again.group(1)]
         check("reconnect: its player came back with it", len(mine) == 1, json.dumps(mine)[:120])
 
-    summary = {"Seconds": round(elapsed, 1), "Conditioner": conditioner, "Collected": collected, "ComparedTicks": len(common), "Clients": {}}
+    # Networked scene changes: lobby -> arena with both clients, the rounds, the restarted client into the changed scene.
+    told = re.search(r"Scene generation 1: Scenes/Arena.zscene - (\d+) client\(s\) told", logs["server"])
+    check("scenes: the server loaded the Arena on every side once both clients were in the lobby", told and told.group(1) == "2",
+          told.group(0) if told else "no scene change")
+    loads = {}
+    for name in ("A", "B1"):
+        m = re.search(r"Scene generation 1 loaded \((\d+) ms since the server said so\)", logs[name])
+        loads[name] = int(m.group(1)) if m else None
+    check("scenes: both clients loaded generation 1 and said they were ready", all(v is not None for v in loads.values()) and
+          len(re.findall(r"Client \d+ is ready for scene generation 1 ", logs["server"])) >= 2, str(loads))
+    generations = [int(g) for g in re.findall(r"Scene generation (\d+) is in on the server", logs["server"])]
+    rounds = [int(g) for g in re.findall(r"Scene generation (\d+) loaded", logs["A"])]
+    check("scenes: the rounds changed the scene again on every side", len(generations) >= 2 and len(rounds) >= 2 and max(rounds) >= 2,
+          f"server {generations}, A {rounds}")
+    late = re.search(r"Loading the server's scene Scenes/Arena.zscene \(generation (\d+)\)", logs["B2"])
+    check("scenes: the restarted client (in the Lobby at its start) was told the server's scene and loaded it",
+          late is not None and re.search(r"Scene generation \d+ loaded", logs["B2"]) is not None, late.group(0) if late else "")
+    check("scenes: no client was kicked for a slow load", "did not load scene generation" not in logs["server"])
+
+    summary = {"Seconds": round(elapsed, 1), "Conditioner": conditioner, "Collected": collected, "ComparedTicks": len(common), "Clients": {},
+               "SceneLoadMs": loads, "SceneGenerations": max(generations) if generations else 0}
     for name in ("A", "B2"):
         r = reports.get(name)
         if not r or "Connection" not in r:

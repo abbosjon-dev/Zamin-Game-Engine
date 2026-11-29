@@ -54,6 +54,7 @@ namespace Zamin {
             // The network session's connection events (Network/NetSession.h) are graph events of their own.
             if (m.Name == "Net.ClientConnected" || m.Name == "Net.ClientDisconnected")
                 return Emit(m.Name == "Net.ClientConnected" ? "ClientConnected" : "ClientDisconnected", { { "Client", m.Get<double>() } });
+            if (m.Name == "Net.SceneLoaded") return EmitNetworkSceneLoaded(m.Get<double>());
             Emit("Message", { { "Text", m.Name }, { "Payload", m.Get<std::string>() }, { "Other", m.Sender ? (uint64_t)m.Sender.GetUUID() : 0ull }, { "Number", m.Get<double>() } }); }
         void OnAnimationEvent(const AnimationEventInfo& e) override { Emit("AnimationEvent", { { "Text", e.Name }, { "Number", e.Time } }); }
         void OnSceneLoaded(const SceneEventInfo& e) override { Emit("SceneLoaded", { { "Text", e.Path }, { "Number", e.BuildIndex } }); }
@@ -63,6 +64,7 @@ namespace Zamin {
         void OnJointBreak(const JointBreak2D& e) override { Emit("JointBreak", { { "Number", e.Force } }); }
         void OnJointBreak3D(const JointBreak3D& e) override { Emit("JointBreak3D", { { "Number", e.Force } }); }
     private:
+        void EmitNetworkSceneLoaded(double client);
         Visual::Value Bridge(const std::string&, const std::map<std::string, Visual::Value>&);
         Visual::Value CallNative(Entity target, const std::map<std::string, Visual::Value>& args);
         // A native method bound to the live registry generation it was looked up in (re-bound after a module

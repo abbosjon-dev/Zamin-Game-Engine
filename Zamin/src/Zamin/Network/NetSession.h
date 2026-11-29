@@ -15,8 +15,15 @@
 ///
 /// The scene drives it: Scene::UpdateRuntime calls BeforeUpdate (receive, apply snapshots, predict, server ticks
 /// with the clients' inputs) and AfterUpdate (snapshots, inputs and acks out) of the session attached to it.
+///
+/// A session that follows a SceneManager (Follow) lives across scene changes: the server drives them (LoadScene, or
+/// any Single / Additive load of its own game) - every client gets "load these scenes, generation N", loads them in
+/// the background and answers "ready for N"; the server sends a client no snapshot of the new scenes before that
+/// answer (and kicks it after SceneLoadTimeout). Late joiners get the server's scenes the same way. Networked
+/// entities in the DontDestroyOnLoad scene survive the change on every side.
 
 #include "Zamin/Network/NetTransport.h"
+#include "Zamin/Scene/SceneManager.h"
 #include "Zamin/Scene/Entity.h"
 #include "Zamin/Scripting/ScriptMethod.h"
 
@@ -34,6 +41,7 @@
 
 namespace Zamin {
     class Scene;
+    struct ScriptMessage;
     class ScriptableEntity;
     struct NetworkTransformComponent;
 }
@@ -41,8 +49,9 @@ namespace Zamin {
 namespace Zamin::Net {
 
     /// The version of the session's own messages (snapshots, inputs, RPCs): part of the handshake check together
-    /// with the game's ProtocolVersion.
-    constexpr uint16_t SessionProtocol = 1;
+    /// with the game's ProtocolVersion. 2: scene generations (networked scene changes), entity references by
+    /// network id, the client's view time for lag compensation, quantized transforms.
+    constexpr uint16_t SessionProtocol = 2;
 
     enum class Role { None, Server, Client };
 
@@ -62,6 +71,29 @@ namespace Zamin::Net {
         /// Every this many ticks, a "NETSTATE tick=..." line with the server's state of every entity (the server:
         /// what it sends; a client: what it decoded) - tests compare the lines of both sides (0: off).
         uint32_t StateLogEvery = 0;
+        /// Server: a client that has not loaded the server's scenes this many seconds after it was told to is
+        /// kicked (DisconnectReason::LoadTimeout).
+        double SceneLoadTimeout = 30.0;
+    };
+
+    /// A scene of the networked game: the server's set (GetScenes), the first one loaded Single, the others
+    /// Additive in order. Generation: the scene change that loaded it (0: the scene the session started with).
+    struct NetScene
+    {
+        std::string Path;     ///< relative to the assets ("": the server does not know its file)
+        bool Additive = false;
+        uint32_t Generation = 0;
+        bool operator==(const NetScene&) const = default;
+    };
+
+    /// Client: the scene change it is loading (the Player's loading screen).
+    struct SceneLoadState
+    {
+        bool Loading = false;     ///< told to load scenes it does not have yet
+        uint32_t Generation = 0;  ///< the server's generation it is loading
+        std::string Path;         ///< the scene loading now
+        float Progress = 0.0f;    ///< 0..1 of that scene (AsyncOperation::GetProgress)
+        double Seconds = 0;       ///< since it was told
     };
 
     /// One line of the session's own log (the Network panel, the dedicated server's console).
@@ -83,6 +115,10 @@ namespace Zamin::Net {
         double LastCorrection = 0;        ///< client: how far the last one moved it
         double TickMs = 0, AverageTickMs = 0, MaxTickMs = 0; ///< server: the session's work in a tick
         double InterpolationDelay = 0;    ///< client: seconds the remote entities are shown behind the server
+        uint32_t SceneGeneration = 0;     ///< the server's scene generation (client: the one it has loaded)
+        uint64_t SceneChanges = 0;        ///< scene changes this side went through
+        double LastSceneLoadMs = 0;       ///< the last change: server - its own load; client - told to ready
+        uint64_t LoadTimeouts = 0;        ///< server: clients kicked for not loading in time
     };
 
     /// A client as the server sees it.
@@ -95,6 +131,9 @@ namespace Zamin::Net {
         size_t Relevant = 0;              ///< entities in its last snapshot
         uint32_t AckedTick = 0;
         uint64_t RpcsRejected = 0, InputsRejected = 0;
+        bool Ready = false;               ///< it has loaded the server's scenes (it gets snapshots)
+        uint32_t ReadyGeneration = 0;     ///< the last generation it was ready for
+        double LoadMs = 0;                ///< how long its last scene change took (told to ready, as the server saw it)
     };
 
     /// How this side's connection(s) are protected (the Network panel, reports).
@@ -133,6 +172,12 @@ namespace Zamin::Net {
                          const Crypto::Key& resumeSecret = {}, std::string* error = nullptr);
         /// Says goodbye (clients) or stops serving (every client gets Shutdown); the scene is detached.
         void Stop();
+        /// Follows the scene manager the session's scene belongs to (call it after StartServer / StartClient; the
+        /// manager must outlive the session or Stop it first): the session lives across its scene changes, every
+        /// scene it runs (additive, DontDestroyOnLoad) is part of the networked game, a client loads the scenes the
+        /// server has (in the background) and the server follows its own game's scene loads.
+        void Follow(SceneManager& manager);
+        SceneManager* GetSceneManager() const { return m_Manager; }
 
         Role GetRole() const { return m_Role; }
         bool IsServer() const { return m_Role == Role::Server; }
@@ -174,6 +219,25 @@ namespace Zamin::Net {
         bool IsOwner(Entity entity) const;
         /// @}
 
+        /// @name Scenes
+        /// @{
+        /// Server: loads a scene on every side (Single: instead of the loaded ones; Additive: next to them) - its own
+        /// in the background, the clients' when they hear of it; false with a reason (a client, no SceneManager to
+        /// follow, not a scene file). The game's own LoadScene on the server does the same. Without a session the
+        /// game loads it itself (Net::LoadScene).
+        bool LoadScene(const std::string& path, LoadSceneMode mode = LoadSceneMode::Single, std::string* error = nullptr);
+        /// Server: unloads an additive scene on every side.
+        bool UnloadScene(const std::string& path, std::string* error = nullptr);
+        /// The server's scene generation (it grows with every scene change); a client: the generation it has loaded.
+        uint32_t GetSceneGeneration() const;
+        /// The networked game's scenes: the server's set (a client: the set it was last told).
+        std::vector<NetScene> GetScenes() const;
+        /// Client: the scene change it is loading (Loading false: none).
+        SceneLoadState GetSceneLoad() const;
+        /// Server: every scene of the current generation is in on this side.
+        bool IsSceneReady() const;
+        /// @}
+
         /// @name RPCs
         /// @{
         /// Calls an RPC of the entity's script: a C++ method registered with ZM_SERVER_RPC / ZM_CLIENT_RPC /
@@ -201,8 +265,11 @@ namespace Zamin::Net {
         void SetInputSource(std::function<glm::vec2(Entity)> source) { m_InputSource = std::move(source); }
         /// Lines the session logs also go here (the dedicated server prints them).
         void SetLogSink(std::function<void(const std::string&)> sink) { m_LogSink = std::move(sink); }
-        /// Called after the scene was destroyed under the session (it is detached).
-        void OnSceneDestroyed();
+        /// Called when a scene of the session is destroyed: a followed one is let go (the session goes on); the
+        /// session's only scene stops it.
+        void OnSceneDestroyed(Scene& scene);
+        /// Scene::UpdateRuntime of a scene of this session (once a frame: only the primary scene's runs it).
+        bool IsPrimary(const Scene& scene);
 
         /// The movement a predicted NetworkTransform makes in one tick (both sides run exactly this).
         static glm::vec3 Move(const NetworkTransformComponent& transform, glm::vec3 position, glm::vec2 input, float dt);
@@ -216,9 +283,23 @@ namespace Zamin::Net {
         void Log(std::string text);
         bool Attach(Scene& scene, std::string* error);
         void Detach();
+        void Link(Scene& scene);
+        void Unlink(Scene& scene);
+        void OnManagerEvent(const ScriptMessage& message);
+        // Every scene of the networked game (the followed manager's, else the session's one).
+        std::vector<Scene*> Scenes() const;
+        Entity Lookup(UUID uuid) const;
+        void AdoptSceneObjects(Scene& scene);
+        void Announce();
+        void ClientScenePump(double now);
+        void ClientSceneChanged(double now);
+        void ServerSceneChanged(double now);
 
         Role m_Role = Role::None;
         Scene* m_Scene = nullptr;
+        SceneManager* m_Manager = nullptr;
+        std::vector<uint64_t> m_ManagerSubscriptions;
+        std::vector<Scene*> m_Linked;
         SessionSettings m_Settings;
         uint32_t m_LocalClient = 0;
         bool m_Reconnecting = false;

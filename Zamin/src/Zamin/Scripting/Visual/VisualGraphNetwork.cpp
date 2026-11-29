@@ -35,8 +35,10 @@ namespace Zamin::Visual {
     }
     bool IsNetworkNode(const std::string& kind)
     {
-        return kind.starts_with("Net.") || kind == "Event.Rpc" || kind == "Event.Rep" || kind == "Event.ClientConnected" || kind == "Event.ClientDisconnected";
+        return kind.starts_with("Net.") || kind == "Event.Rpc" || kind == "Event.Rep" || kind == "Event.ClientConnected" || kind == "Event.ClientDisconnected" ||
+               kind == "Event.NetworkSceneLoaded";
     }
+    bool IsVersion8Node(const std::string& kind) { return kind == "Net.ServerLoadScene" || kind == "Event.NetworkSceneLoaded" || kind == "Net.RewoundRaycast"; }
     Definition Graph::DescribeRpc(const Node& n, Definition result) const
     {
         auto rpc = Rpcs.find(LiteralName(n));

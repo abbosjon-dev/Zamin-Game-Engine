@@ -62,6 +62,22 @@ namespace Zamin::Net {
         if (auto* s = SessionOf(self)) return s->Spawn(prefab, position, owner);
         return self.Instantiate(prefab, position);
     }
+    /// Server: loads a scene on every side (the clients follow: Session::LoadScene); without a session a plain
+    /// LoadScene. False (logged) on a client or when it cannot be loaded.
+    inline bool LoadScene(ScriptableEntity& self, const std::string& path, LoadSceneMode mode = LoadSceneMode::Single)
+    {
+        auto* s = SessionOf(self);
+        if (!s)
+        {
+            self.LoadScene(path, mode);
+            return true;
+        }
+        std::string error;
+        if (s->LoadScene(path, mode, &error)) return true;
+        ZM_CORE_WARN("Net::LoadScene {}: {}", path, error);
+        return false;
+    }
+
     /// Server: destroys a networked entity on every side; without a session a plain Destroy.
     inline void Despawn(ScriptableEntity& self, Entity entity)
     {

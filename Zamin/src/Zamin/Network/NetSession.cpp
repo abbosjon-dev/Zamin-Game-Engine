@@ -32,9 +32,13 @@ namespace Zamin::Net {
             Welcome = 1,   ///< server -> client, reliable: the client id, the tick rate, the inputs it had processed
             Snapshot = 2,  ///< server -> client, unreliable: entity states (delta against the acked snapshot)
             Rpc = 3,       ///< server -> client: a Client or Multicast RPC
+            SceneSet = 4,  ///< server -> client, reliable: the scenes of generation N (load them, then SceneReady)
+            SceneStart = 5, ///< server -> client, reliable: ready acknowledged - the scene objects destroyed meanwhile
             ClientTick = 10, ///< client -> server, unreliable: the newest snapshot it decoded and its recent inputs
             ServerRpc = 11,  ///< client -> server: a Server RPC
+            SceneReady = 12, ///< client -> server, reliable: it has the scenes of generation N
         };
+        constexpr size_t MaxScenes = 32;
         constexpr uint8_t RpcGraph = 1, RpcMulticast = 2;
         constexpr size_t HistorySize = 32;     // server: snapshots kept per client as delta baselines
         constexpr size_t ReceivedSize = 64;    // client: decoded snapshots kept as baselines
@@ -221,6 +225,14 @@ namespace Zamin::Net {
             return false;
         }
 
+        bool ValidScenePath(const std::string& path)
+        {
+            if (path.empty() || path.size() > 256 || !path.ends_with(".zscene") || path.find("..") != std::string::npos || path.front() == '/' ||
+                path.find('\\') != std::string::npos)
+                return false;
+            return std::none_of(path.begin(), path.end(), [](char c) { return c == 0; });
+        }
+
         bool ValidPrefabPath(const std::string& path)
         {
             if (path.empty() || path.size() > 256 || !path.ends_with(".zprefab") || path.find("..") != std::string::npos || path.front() == '/' ||
@@ -362,12 +374,13 @@ namespace Zamin::Net {
             return ok;
         }
 
-        void Broadcast(Scene& scene, const char* name, uint32_t client)
+        void Broadcast(const std::vector<Scene*>& scenes, const char* name, uint32_t client)
         {
             ScriptMessage message;
             message.Name = name;
             message.Payload = client;
-            scene.Broadcast(message);
+            for (Scene* scene : scenes)
+                if (scene && scene->IsRunning()) scene->Broadcast(message);
         }
     }
 
@@ -398,10 +411,11 @@ namespace Zamin::Net {
         std::shared_ptr<const std::vector<std::string>> Names;
         glm::vec3 Position{ 0.0f }, Rotation{ 0.0f }, Scale{ 1.0f };
         FieldValues Fields;
+        bool Persistent = false; ///< in the DontDestroyOnLoad scene (it survives scene changes on every side)
         bool operator==(const EntityState& o) const
         {
             return NetId == o.NetId && Owner == o.Owner && SceneId == o.SceneId && Prefab == o.Prefab && (Names == o.Names || (Names && o.Names && *Names == *o.Names)) &&
-                   Position == o.Position && Rotation == o.Rotation && Scale == o.Scale && Fields == o.Fields;
+                   Position == o.Position && Rotation == o.Rotation && Scale == o.Scale && Fields == o.Fields && Persistent == o.Persistent;
         }
     };
     using StatePtr = std::shared_ptr<const Session::EntityState>;
@@ -430,6 +444,10 @@ namespace Zamin::Net {
             uint64_t RpcsRejected = 0, InputsRejected = 0;
             uint32_t Malformed = 0;
             size_t Rotate = 0, Relevant = 0;
+            // Scenes: ready for the server's generation (it gets snapshots); told when; announced to the game.
+            bool Ready = false, Announced = false;
+            uint32_t ReadyGen = 0, EventGen = 0;
+            double ToldAt = 0, Deadline = 0, LoadMs = 0;
         };
         std::map<uint32_t, Remote> Clients;
         WorldState Current;
@@ -439,6 +457,18 @@ namespace Zamin::Net {
         std::set<UUID> Unreplicable; // warned about once
         double TickWork = 0;
         uint64_t TickCount = 0;
+        // Server scenes: the networked game's scene set, its generation, this side's own loads of it.
+        uint32_t Generation = 0;
+        std::vector<NetScene> SceneSet;
+        struct ServerLoad
+        {
+            Ref<AsyncOperation> Op;
+            NetScene Scene;
+        };
+        std::vector<ServerLoad> Loads;
+        bool ServerReady = true, SceneChanged = false, SingleChange = false;
+        double ServerToldAt = 0;
+        uint32_t HostEventGen = 0;
 
         // Client.
         std::deque<std::pair<uint32_t, WorldState>> Received;
@@ -481,6 +511,13 @@ namespace Zamin::Net {
         std::deque<QueuedRpc> QueuedRpcs;
         double ReconnectUntil = 0;
         bool Welcomed = false;
+        // Client scenes: what the server wants (generation, set) and what this side has; the load on its way.
+        bool Told = false, ReadySent = false, LoadFailed = false, NoManagerWarned = false;
+        uint32_t WantGen = 0, HaveGen = 0;
+        std::vector<NetScene> Want, Have;
+        Ref<AsyncOperation> Loading;
+        NetScene LoadingScene;
+        double TellTime = 0;
     };
 
     // ===================================================================== helpers
@@ -522,15 +559,15 @@ namespace Zamin::Net {
 
     void SceneBeforeUpdate(Scene& scene, float dt)
     {
-        if (auto* s = Session::Of(scene)) s->BeforeUpdate(dt);
+        if (auto* s = Session::Of(scene); s && s->IsPrimary(scene)) s->BeforeUpdate(dt);
     }
     void SceneAfterUpdate(Scene& scene, float dt)
     {
-        if (auto* s = Session::Of(scene)) s->AfterUpdate(dt);
+        if (auto* s = Session::Of(scene); s && s->GetScene() == &scene) s->AfterUpdate(dt);
     }
     void SceneDestroyed(Scene& scene)
     {
-        if (auto* s = Session::Of(scene)) s->OnSceneDestroyed();
+        if (auto* s = Session::Of(scene)) s->OnSceneDestroyed(scene);
     }
 
     void Session::Log(std::string text)
@@ -554,24 +591,180 @@ namespace Zamin::Net {
             return false;
         }
         m_Scene = &scene;
-        scene.GetRegistry().ctx().insert_or_assign(SceneLink{ this });
+        Link(scene);
         return true;
+    }
+
+    void Session::Link(Scene& scene)
+    {
+        scene.GetRegistry().ctx().insert_or_assign(SceneLink{ this });
+        if (std::find(m_Linked.begin(), m_Linked.end(), &scene) == m_Linked.end()) m_Linked.push_back(&scene);
+    }
+
+    void Session::Unlink(Scene& scene)
+    {
+        auto& ctx = scene.GetRegistry().ctx();
+        if (auto* link = ctx.find<SceneLink>(); link && link->Owner == this) ctx.erase<SceneLink>();
+        std::erase(m_Linked, &scene);
+        if (m_Scene == &scene) m_Scene = nullptr;
     }
 
     void Session::Detach()
     {
-        if (m_Scene)
+        for (Scene* scene : std::vector<Scene*>(m_Linked)) Unlink(*scene);
+        m_Linked.clear();
+        if (m_Manager)
         {
-            auto& ctx = m_Scene->GetRegistry().ctx();
-            if (auto* link = ctx.find<SceneLink>(); link && link->Owner == this) ctx.erase<SceneLink>();
+            for (uint64_t id : m_ManagerSubscriptions) m_Manager->GetEventBus().Unsubscribe(id);
+            m_Manager->SetSceneStartHook({});
         }
+        m_ManagerSubscriptions.clear();
+        m_Manager = nullptr;
         m_Scene = nullptr;
     }
 
-    void Session::OnSceneDestroyed()
+    void Session::OnSceneDestroyed(Scene& scene)
     {
+        if (m_Manager)
+        {
+            Unlink(scene); // a scene of the followed game went: the session goes on with the others
+            return;
+        }
         m_Scene = nullptr;
+        std::erase(m_Linked, &scene);
         Stop();
+    }
+
+    bool Session::IsPrimary(const Scene& scene)
+    {
+        if (m_Manager)
+        {
+            Scene* active = m_Manager->GetActiveScene().get();
+            if (active && active != m_Scene) Link(*active);
+            m_Scene = active;
+        }
+        return m_Scene == &scene;
+    }
+
+    std::vector<Scene*> Session::Scenes() const
+    {
+        std::vector<Scene*> out;
+        if (m_Manager)
+        {
+            for (const Ref<Scene>& scene : m_Manager->GetAllScenes()) out.push_back(scene.get());
+            if (m_Scene && std::find(out.begin(), out.end(), m_Scene) == out.end()) out.insert(out.begin(), m_Scene);
+        }
+        else if (m_Scene) out.push_back(m_Scene);
+        return out;
+    }
+
+    Entity Session::Lookup(UUID uuid) const
+    {
+        if (!uuid) return {};
+        if (m_Manager)
+        {
+            if (Entity e = m_Manager->FindEntityByUUID(uuid)) return e;
+        }
+        return m_Scene ? m_Scene->GetEntityByUUID(uuid) : Entity();
+    }
+
+    void Session::AdoptSceneObjects(Scene& scene)
+    {
+        // The entities a scene came with that have a Network Identity: both sides have them (matched by UUID); the
+        // server numbers them in UUID order.
+        auto& registry = scene.GetRegistry();
+        std::vector<std::pair<UUID, entt::entity>> found;
+        for (auto e : registry.view<NetworkIdentityComponent>())
+            if (!registry.get<NetworkIdentityComponent>(e).NetId) found.push_back({ registry.get<IDComponent>(e).ID, e });
+        std::sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return uint64_t(a.first) < uint64_t(b.first); });
+        for (auto& [uuid, e] : found)
+        {
+            auto& id = registry.get<NetworkIdentityComponent>(e);
+            id.SceneObject = true;
+            id.Owner = 0;
+            if (m_Role != Role::Server) continue; // (a client: the server's state names it)
+            id.NetId = m_Impl->NextNetId++;
+            m_Impl->Entities[id.NetId] = uuid;
+        }
+    }
+
+    void Session::Follow(SceneManager& manager)
+    {
+        if (m_Role == Role::None || m_Manager == &manager) return;
+        m_Manager = &manager;
+        // Every scene the manager starts from now on is part of the networked game before its scripts start.
+        manager.SetSceneStartHook([this](Scene& scene) {
+            Link(scene);
+            AdoptSceneObjects(scene);
+        });
+        for (const Ref<Scene>& scene : manager.GetAllScenes())
+            if (scene.get() != m_Scene)
+            {
+                Link(*scene);
+                AdoptSceneObjects(*scene);
+            }
+        auto& bus = manager.GetEventBus();
+        for (const char* name : { "SceneLoaded", "SceneUnloaded", "ActiveSceneChanged" })
+            m_ManagerSubscriptions.push_back(bus.Subscribe(name, [this](const ScriptMessage& m) { OnManagerEvent(m); }));
+        // The scene set both sides start with: the manager's file of the session's scene.
+        const std::string path = m_Scene ? manager.GetScenePath(m_Scene) : std::string();
+        if (m_Role == Role::Server) m_Impl->SceneSet = { NetScene{ path, false, m_Impl->Generation } };
+        else if (m_Impl->Have.empty() || m_Impl->HaveGen == 0) m_Impl->Have = { NetScene{ path, false, 0 } };
+        Log(std::format("Following the game's scenes ({})", path.empty() ? "the start scene has no file" : path));
+    }
+
+    void Session::OnManagerEvent(const ScriptMessage& m)
+    {
+        if (!m_Manager) return;
+        Impl& s = *m_Impl;
+        if (m.Name == "ActiveSceneChanged")
+        {
+            if (const auto* change = m.TryGet<ActiveSceneChange>(); change && change->Current.SceneRef) m_Scene = change->Current.SceneRef;
+            return;
+        }
+        const auto* info = m.TryGet<SceneEventInfo>();
+        if (!info || !info->SceneRef) return;
+        Scene* scene = info->SceneRef;
+        if (m.Name == "SceneUnloaded")
+        {
+            Unlink(*scene);
+            // The server's game closed an additive scene of the set by itself: every client closes it too.
+            if (m_Role == Role::Server && !info->Path.empty())
+                for (size_t i = 1; i < s.SceneSet.size(); ++i)
+                    if (s.SceneSet[i].Path == info->Path)
+                    {
+                        s.SceneSet.erase(s.SceneSet.begin() + std::ptrdiff_t(i));
+                        ++s.Generation;
+                        Announce();
+                        break;
+                    }
+            return;
+        }
+        // SceneLoaded. Sub-scenes come with the scene that has them (on every side), the persistent scene is local.
+        Link(*scene);
+        if (m_Manager->IsSubScene(scene) || m_Manager->IsDontDestroyOnLoadScene(scene)) return;
+        if (m_Role == Role::Server)
+        {
+            const bool additive = info->Mode == LoadSceneMode::Additive;
+            if (std::any_of(s.Loads.begin(), s.Loads.end(), [&](const Impl::ServerLoad& l) { return l.Scene.Path == info->Path && l.Scene.Additive == additive; }))
+                return; // one of the session's own: BeforeUpdate sees it done
+            // The server's game loaded a scene by itself (LoadScene, a script): every client follows.
+            if (info->Path.empty())
+            {
+                Log(std::format("The server loaded a scene without a file ('{}'): the clients cannot follow it", scene->GetName()));
+                return;
+            }
+            ++s.Generation;
+            if (additive) s.SceneSet.push_back({ info->Path, true, s.Generation });
+            else s.SceneSet = { NetScene{ info->Path, false, s.Generation } };
+            s.SingleChange |= !additive;
+            s.ServerToldAt = Now();
+            s.SceneChanged = true;
+            Announce();
+            return;
+        }
+        if (!s.Loading || s.Loading->GetScene().get() != scene)
+            Log(std::format("This client loaded '{}' by itself: the server's networked entities are not in it", info->Path.empty() ? scene->GetName() : info->Path));
     }
 
     Crypto::Key Session::GetResumeSecret() const { return m_Impl->Client ? m_Impl->Client->GetResumeSecret() : Crypto::Key{}; }
@@ -709,24 +902,15 @@ namespace Zamin::Net {
         m_Role = Role::Server;
         m_LocalClient = 0;
         // The scene's own networked entities: both sides have them (matched by UUID).
-        auto& registry = scene.GetRegistry();
-        std::vector<std::pair<UUID, entt::entity>> found;
-        for (auto e : registry.view<NetworkIdentityComponent>()) found.push_back({ registry.get<IDComponent>(e).ID, e });
-        std::sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return uint64_t(a.first) < uint64_t(b.first); });
-        for (auto& [uuid, e] : found)
-        {
-            auto& id = registry.get<NetworkIdentityComponent>(e);
-            id.NetId = m_Impl->NextNetId++;
-            id.Owner = 0;
-            id.SceneObject = true;
-            m_Impl->Entities[id.NetId] = uuid;
-        }
+        for (auto e : scene.GetRegistry().view<NetworkIdentityComponent>()) scene.GetRegistry().get<NetworkIdentityComponent>(e).NetId = 0;
+        AdoptSceneObjects(scene);
+        m_Impl->SceneSet = { NetScene{} };
         Log(std::format("Server started on port {} ({} Hz, up to {} clients, {} scene objects{})", local.Port, m_Settings.TickRate, m_Settings.Transport.MaxClients,
-                        found.size(), m_Settings.Host ? ", host plays as client 0" : ""));
+                        m_Impl->Entities.size(), m_Settings.Host ? ", host plays as client 0" : ""));
         Log(std::format("Encrypted ({}); server key {}{}{}", CipherSuite, Crypto::ToHex(m_Impl->Server->GetPublicKey()),
                         Crypto::IsZero(settings.Transport.ServerSecretKey) ? " (a new one this run: clients cannot pin it)" : "",
                         m_Settings.Transport.Password.empty() ? "" : "; a password is required"));
-        if (m_Settings.Host) Broadcast(scene, "Net.ClientConnected", 0);
+        if (m_Settings.Host) Broadcast(Scenes(), "Net.ClientConnected", 0);
         return true;
     }
 
@@ -756,13 +940,9 @@ namespace Zamin::Net {
         m_Role = Role::Client;
         m_LocalClient = 0;
         m_Reconnecting = false;
-        auto& registry = scene.GetRegistry();
-        for (auto e : registry.view<NetworkIdentityComponent>())
-        {
-            auto& id = registry.get<NetworkIdentityComponent>(e);
-            id.SceneObject = true;
-            id.NetId = 0; // the server's state names it
-        }
+        for (auto e : scene.GetRegistry().view<NetworkIdentityComponent>()) scene.GetRegistry().get<NetworkIdentityComponent>(e).NetId = 0;
+        AdoptSceneObjects(scene); // (the server's state names them)
+        m_Impl->Have = { NetScene{} };
         Log(std::format("Connecting to {}{} - {}", server.ToString(), resumeId ? std::format(" (resuming client {})", resumeId) : std::string(),
                         Crypto::IsZero(m_Settings.Transport.PinnedServerKey) ? "the server's key is trusted on first use"
                                                                             : "server key pinned: " + Crypto::Fingerprint(m_Settings.Transport.PinnedServerKey)));
@@ -797,10 +977,10 @@ namespace Zamin::Net {
         if (m_Role == Role::Client)
         {
             auto it = m_Impl->Locals.find(netId);
-            return it == m_Impl->Locals.end() || it->second.Hidden ? Entity() : m_Scene->GetEntityByUUID(it->second.Uuid);
+            return it == m_Impl->Locals.end() || it->second.Hidden ? Entity() : Lookup(it->second.Uuid);
         }
         auto it = m_Impl->Entities.find(netId);
-        return it == m_Impl->Entities.end() ? Entity() : m_Scene->GetEntityByUUID(it->second);
+        return it == m_Impl->Entities.end() ? Entity() : Lookup(it->second);
     }
 
     Entity Session::OwnedEntity(uint32_t client) const
@@ -808,14 +988,17 @@ namespace Zamin::Net {
         if (!m_Scene) return {};
         Entity best;
         uint32_t bestId = UINT32_MAX;
-        auto& registry = m_Scene->GetRegistry();
-        for (auto e : registry.view<NetworkIdentityComponent>())
+        for (Scene* scene : Scenes())
         {
-            const auto& id = registry.get<NetworkIdentityComponent>(e);
-            if (id.NetId && id.Owner == client && id.NetId < bestId && (client != 0 || !id.SceneObject))
+            auto& registry = scene->GetRegistry();
+            for (auto e : registry.view<NetworkIdentityComponent>())
             {
-                bestId = id.NetId;
-                best = { e, m_Scene };
+                const auto& id = registry.get<NetworkIdentityComponent>(e);
+                if (id.NetId && id.Owner == client && id.NetId < bestId && (client != 0 || !id.SceneObject))
+                {
+                    bestId = id.NetId;
+                    best = { e, scene };
+                }
             }
         }
         return best;
@@ -848,7 +1031,8 @@ namespace Zamin::Net {
             id.Owner = owner;
             id.Prefab = prefab;
             id.SceneObject = false;
-            scene.ResolveAssets();
+            if (!SceneManager::IsHeadless())
+                for (Entity e : entities) scene.ResolveEntityAssets(e); // (only what came: not the whole scene again)
             scene.OnEntitiesSpawned(entities);
             return root;
         }
@@ -878,8 +1062,224 @@ namespace Zamin::Net {
         if (m_Role != Role::Server || !m_Scene || !e) return false;
         auto* id = e.TryGetComponent<NetworkIdentityComponent>();
         if (!id || !id->NetId) return false;
-        m_Scene->DestroyEntityDeferred(e);
+        e.GetScene()->DestroyEntityDeferred(e);
         return true;
+    }
+
+    // ===================================================================== scenes
+    namespace {
+        void WriteSceneSet(Writer& w, uint32_t generation, const std::vector<NetScene>& set)
+        {
+            w.U8(uint8_t(Msg::SceneSet));
+            w.VarU(generation);
+            w.VarU(set.size());
+            for (const NetScene& scene : set)
+            {
+                w.String(scene.Path);
+                w.U8(scene.Additive ? 1 : 0);
+                w.VarU(scene.Generation);
+            }
+        }
+        // A client's scene matches the server's: the same file of the same change (the start scene: the same file,
+        // or one side does not know its file).
+        bool SameScene(const NetScene& have, const NetScene& want)
+        {
+            if (have.Additive != want.Additive) return false;
+            if (want.Generation == 0 && have.Generation == 0) return want.Path.empty() || have.Path.empty() || want.Path == have.Path;
+            return have.Path == want.Path && have.Generation == want.Generation;
+        }
+    }
+
+    void Session::Announce()
+    {
+        Impl& s = *m_Impl;
+        const double now = Now();
+        s.Stats.SceneGeneration = s.Generation;
+        Writer w;
+        WriteSceneSet(w, s.Generation, s.SceneSet);
+        for (auto& [client, r] : s.Clients)
+        {
+            // Not ready until it says so: no snapshots meanwhile; the next one is a full one.
+            r.Ready = false;
+            r.ToldAt = now;
+            r.Deadline = now + m_Settings.SceneLoadTimeout;
+            r.History.clear();
+            r.HasAck = false;
+            r.Inputs.clear();
+            if (r.Connected) s.Server->Send(client, w.Data(), true);
+        }
+        std::string list;
+        for (const NetScene& scene : s.SceneSet) list += std::format("{}{}{}", list.empty() ? "" : ", ", scene.Path, scene.Additive ? " (additive)" : "");
+        Log(std::format("Scene generation {}: {} - {} client(s) told", s.Generation, list, s.Clients.size()));
+    }
+
+    bool Session::LoadScene(const std::string& path, LoadSceneMode mode, std::string* error)
+    {
+        auto fail = [&](std::string text) {
+            if (error) *error = std::move(text);
+            return false;
+        };
+        if (m_Role != Role::Server) return fail(m_Role == Role::Client ? "the server loads the scenes (a client follows)" : "no session");
+        if (!m_Manager) return fail("the session follows no SceneManager (Session::Follow)");
+        if (!ValidScenePath(path)) return fail("not a scene file inside the assets: " + path);
+        Impl& s = *m_Impl;
+        const bool additive = mode == LoadSceneMode::Additive;
+        if (additive && std::any_of(s.SceneSet.begin(), s.SceneSet.end(), [&](const NetScene& n) { return n.Path == path; })) return fail("already loaded: " + path);
+        Ref<AsyncOperation> op = m_Manager->LoadSceneAsync(std::filesystem::path(path), mode);
+        if (!op) return fail("no such scene file: " + path);
+        ++s.Generation;
+        const NetScene scene{ path, additive, s.Generation };
+        if (additive) s.SceneSet.push_back(scene);
+        else s.SceneSet = { scene };
+        s.SingleChange |= !additive;
+        s.Loads.push_back({ op, scene });
+        s.ServerReady = false;
+        s.ServerToldAt = Now();
+        Announce();
+        return true;
+    }
+
+    bool Session::UnloadScene(const std::string& path, std::string* error)
+    {
+        Impl& s = *m_Impl;
+        auto it = std::find_if(s.SceneSet.begin() + (s.SceneSet.empty() ? 0 : 1), s.SceneSet.end(), [&](const NetScene& n) { return n.Path == path; });
+        if (m_Role != Role::Server || !m_Manager || it == s.SceneSet.end())
+        {
+            if (error) *error = m_Role != Role::Server ? "the server unloads the scenes" : "not an additive scene of the session: " + path;
+            return false;
+        }
+        s.SceneSet.erase(it); // (before the unload's event: it is not taken for the game's own)
+        if (!m_Manager->UnloadScene(path))
+        {
+            if (error) *error = "the scene manager has no such scene: " + path;
+            return false;
+        }
+        ++s.Generation;
+        Announce();
+        return true;
+    }
+
+    uint32_t Session::GetSceneGeneration() const { return m_Role == Role::Client ? m_Impl->HaveGen : m_Impl->Generation; }
+    std::vector<NetScene> Session::GetScenes() const { return m_Role == Role::Client ? m_Impl->Want : m_Impl->SceneSet; }
+    bool Session::IsSceneReady() const { return m_Role == Role::Client ? m_Impl->Told && m_Impl->HaveGen == m_Impl->WantGen && m_Impl->ReadySent : m_Impl->ServerReady; }
+
+    SceneLoadState Session::GetSceneLoad() const
+    {
+        SceneLoadState st;
+        const Impl& s = *m_Impl;
+        if (m_Role != Role::Client || !s.Told || s.HaveGen == s.WantGen) return st;
+        st.Loading = true;
+        st.Generation = s.WantGen;
+        st.Path = s.Loading ? s.LoadingScene.Path : (s.Want.empty() ? std::string() : s.Want.front().Path);
+        st.Progress = s.Loading ? s.Loading->GetProgress() : 0.0f;
+        st.Seconds = Now() - s.TellTime;
+        return st;
+    }
+
+    void Session::ServerSceneChanged(double now)
+    {
+        Impl& s = *m_Impl;
+        s.SceneChanged = false;
+        s.ServerReady = true;
+        ++s.Stats.SceneChanges;
+        s.Stats.LastSceneLoadMs = (now - s.ServerToldAt) * 1000.0;
+        // What went with the old scenes is forgotten (not "destroyed": the clients' scenes went too); what lives on
+        // (the DontDestroyOnLoad scene) keeps its network id.
+        for (auto it = s.Entities.begin(); it != s.Entities.end();)
+            it = Lookup(it->second) ? std::next(it) : s.Entities.erase(it);
+        s.Current.clear();
+        if (s.SingleChange) s.DestroyedSceneObjects.clear();
+        s.SingleChange = false;
+        for (auto& [client, r] : s.Clients)
+        {
+            r.History.clear();
+            r.HasAck = false;
+        }
+        Log(std::format("Scene generation {} is in on the server ({:.0f} ms); {} networked entities live on", s.Generation, s.Stats.LastSceneLoadMs, s.Entities.size()));
+    }
+
+    void Session::ClientSceneChanged(double now)
+    {
+        Impl& s = *m_Impl;
+        const bool changed = s.HaveGen != s.WantGen;
+        s.HaveGen = s.WantGen;
+        s.Stats.SceneGeneration = s.HaveGen;
+        if (!changed) return;
+        ++s.Stats.SceneChanges;
+        s.Stats.LastSceneLoadMs = (now - s.TellTime) * 1000.0;
+        // A new start: no baselines, no samples; the entities that live on (DontDestroyOnLoad) keep their network id.
+        s.Received.clear();
+        s.HaveApplied = false;
+        s.Gone.clear();
+        s.Pending.clear();
+        for (auto it = s.Locals.begin(); it != s.Locals.end();)
+        {
+            if (!it->second.Uuid || !Lookup(it->second.Uuid)) it = s.Locals.erase(it);
+            else
+            {
+                it->second.Samples.clear();
+                ++it;
+            }
+        }
+        Log(std::format("Scene generation {} loaded ({:.0f} ms since the server said so)", s.HaveGen, s.Stats.LastSceneLoadMs));
+        Broadcast(Scenes(), "Net.SceneLoaded", m_LocalClient);
+    }
+
+    void Session::ClientScenePump(double now)
+    {
+        Impl& s = *m_Impl;
+        if (!s.Told || !s.Client->IsConnected()) return;
+        if (s.Loading)
+        {
+            if (!s.Loading->IsDone()) return;
+            if (s.Loading->HasFailed())
+            {
+                if (!s.LoadFailed) Log(std::format("The server's scene {} could not be loaded: {}", s.LoadingScene.Path, s.Loading->GetError()));
+                s.LoadFailed = true;
+                s.Loading.reset();
+                return; // (the server gives up on this client after its scene load timeout)
+            }
+            if (s.LoadingScene.Additive) s.Have.push_back(s.LoadingScene);
+            else s.Have = { s.LoadingScene };
+            s.Loading.reset();
+        }
+        if (s.LoadFailed) return;
+        auto start = [&](const NetScene& scene) {
+            if (!m_Manager)
+            {
+                if (!s.NoManagerWarned) Log("The server's scenes cannot be loaded here: the session follows no SceneManager");
+                s.NoManagerWarned = true;
+                return;
+            }
+            s.Loading = m_Manager->LoadSceneAsync(std::filesystem::path(scene.Path), scene.Additive ? LoadSceneMode::Additive : LoadSceneMode::Single);
+            s.LoadingScene = scene;
+            if (!s.Loading)
+            {
+                Log("The server's scene is not in this game's files: " + scene.Path);
+                s.LoadFailed = true;
+            }
+            else Log(std::format("Loading the server's scene {} (generation {})", scene.Path, s.WantGen));
+        };
+        if (s.Want.empty()) return;
+        if (s.Have.empty() || !SameScene(s.Have.front(), s.Want.front())) return start(s.Want.front());
+        for (size_t i = 1; i < s.Want.size(); ++i)
+            if (std::none_of(s.Have.begin() + 1, s.Have.end(), [&](const NetScene& h) { return SameScene(h, s.Want[i]); })) return start(s.Want[i]);
+        for (size_t i = 1; i < s.Have.size(); ++i)
+            if (std::none_of(s.Want.begin() + 1, s.Want.end(), [&](const NetScene& w) { return SameScene(s.Have[i], w); }))
+            {
+                if (m_Manager) m_Manager->UnloadScene(s.Have[i].Path);
+                s.Have.erase(s.Have.begin() + std::ptrdiff_t(i));
+                return;
+            }
+        // It has what the server has: ready.
+        if (s.HaveGen != s.WantGen) ClientSceneChanged(now);
+        if (!s.ReadySent)
+        {
+            Writer w;
+            w.U8(uint8_t(Msg::SceneReady));
+            w.VarU(s.WantGen);
+            if (s.Client->Send(w.Data(), true)) s.ReadySent = true;
+        }
     }
 
     // ===================================================================== RPCs
@@ -933,7 +1333,7 @@ namespace Zamin::Net {
         bool ok = Run(t, name, args, 0, why);
         for (auto& [client, remote] : m_Impl->Clients)
         {
-            if (!remote.Connected) continue;
+            if (!remote.Connected || !remote.Ready) continue;
             const bool relevant = remote.History.empty() || remote.History.back().second.contains(netId);
             if (relevant && m_Impl->Server->Send(client, bytes, t.Reliable)) ++m_Impl->Stats.RpcsSent;
         }
@@ -949,7 +1349,6 @@ namespace Zamin::Net {
         const double now = Now();
         const double tickDt = 1.0 / double(s.TickRate);
         if (!std::isfinite(dt) || dt < 0) dt = 0;
-        auto& registry = m_Scene->GetRegistry();
 
         if (m_Role == Role::Server)
         {
@@ -969,16 +1368,22 @@ namespace Zamin::Net {
                     r.Inputs.clear();
                     r.RpcTokens = m_Settings.MaxRpcsPerSecond;
                     r.RpcRefill = now;
+                    // Not in the game until it has the server's scenes (it says so: SceneReady); the game hears of a
+                    // new client then (Net.ClientConnected).
+                    r.Ready = false;
+                    r.ToldAt = now;
+                    r.Deadline = now + m_Settings.SceneLoadTimeout;
+                    if (fresh) r.Announced = false;
                     Writer w;
                     w.U8(uint8_t(Msg::Welcome));
                     w.VarU(e.Client);
                     w.VarU(s.TickRate);
                     w.VarU(r.LastInput);
-                    w.VarU(s.DestroyedSceneObjects.size());
-                    for (uint64_t uuid : s.DestroyedSceneObjects) w.U64(uuid);
                     s.Server->Send(e.Client, w.Data(), true);
+                    Writer scenes;
+                    WriteSceneSet(scenes, s.Generation, s.SceneSet);
+                    s.Server->Send(e.Client, scenes.Data(), true);
                     Log(std::format("Client {} {}", e.Client, fresh ? "connected" : "resumed its session"));
-                    if (fresh) Broadcast(*m_Scene, "Net.ClientConnected", e.Client);
                 }
                 else if (e.Type == TransportEvent::Kind::Disconnected || e.Type == TransportEvent::Kind::Expired)
                 {
@@ -991,11 +1396,13 @@ namespace Zamin::Net {
                         continue;
                     }
                     Log(std::format("Client {} left ({})", e.Client, e.Type == TransportEvent::Kind::Expired ? "did not come back" : DisconnectReasonName(e.Reason)));
+                    const bool announced = it->second.Announced;
                     s.Clients.erase(it);
                     if (m_Settings.DespawnOwnedOnLeave)
-                        for (auto ent : registry.view<NetworkIdentityComponent>())
-                            if (auto& id = registry.get<NetworkIdentityComponent>(ent); id.Owner == e.Client && id.NetId) m_Scene->DestroyEntityDeferred({ ent, m_Scene });
-                    Broadcast(*m_Scene, "Net.ClientDisconnected", e.Client);
+                        for (Scene* scene : Scenes())
+                            for (auto ent : scene->GetRegistry().view<NetworkIdentityComponent>())
+                                if (auto& id = scene->GetRegistry().get<NetworkIdentityComponent>(ent); id.Owner == e.Client && id.NetId) scene->DestroyEntityDeferred({ ent, scene });
+                    if (announced) Broadcast(Scenes(), "Net.ClientDisconnected", e.Client);
                 }
                 else if (e.Type == TransportEvent::Kind::Message)
                 {
@@ -1007,6 +1414,7 @@ namespace Zamin::Net {
                     bool bad = !in.Ok();
                     if (type == uint8_t(Msg::ClientTick))
                     {
+                        const uint32_t generation = uint32_t(in.VarU(32));
                         const uint32_t ack = uint32_t(in.VarU(32));
                         const size_t count = in.Count(MaxInputsPerMessage);
                         const uint32_t first = count ? uint32_t(in.VarU(32)) : 0;
@@ -1025,6 +1433,8 @@ namespace Zamin::Net {
                                 r.AckedTick = ack;
                                 r.HasAck = true;
                             }
+                            // Inputs of another scene generation (it was still loading) move nothing.
+                            const bool current = r.Ready && generation == s.Generation;
                             for (auto& [seq, v] : inputs)
                             {
                                 if (glm::length(v) > 1.001f)
@@ -1033,10 +1443,31 @@ namespace Zamin::Net {
                                     ++s.Stats.InputsRejected;
                                     continue;
                                 }
+                                if (!current) continue;
                                 if (seq <= r.LastInput || seq > r.LastInput + MaxPendingInputs) continue;
                                 if (r.Inputs.emplace(seq, v).second) ++s.Stats.InputsReceived;
                             }
                             while (r.Inputs.size() > 64) r.Inputs.erase(r.Inputs.begin());
+                        }
+                    }
+                    else if (type == uint8_t(Msg::SceneReady))
+                    {
+                        const uint32_t generation = uint32_t(in.VarU(32));
+                        bad = bad || !in.AtEnd();
+                        if (!bad && generation == s.Generation && !r.Ready)
+                        {
+                            r.Ready = true;
+                            r.ReadyGen = generation;
+                            r.LoadMs = (now - r.ToldAt) * 1000.0;
+                            r.History.clear();
+                            r.HasAck = false;
+                            Writer w;
+                            w.U8(uint8_t(Msg::SceneStart));
+                            w.VarU(generation);
+                            w.VarU(s.DestroyedSceneObjects.size());
+                            for (uint64_t uuid : s.DestroyedSceneObjects) w.U64(uuid);
+                            s.Server->Send(e.Client, w.Data(), true);
+                            Log(std::format("Client {} is ready for scene generation {} ({:.0f} ms)", e.Client, generation, r.LoadMs));
                         }
                     }
                     else if (type == uint8_t(Msg::ServerRpc))
@@ -1086,6 +1517,58 @@ namespace Zamin::Net {
                     }
                 }
             }
+            // Scenes: the server's own loads, the clients that take too long, what the game hears of.
+            for (auto it = s.Loads.begin(); it != s.Loads.end();)
+            {
+                if (!it->Op->IsDone())
+                {
+                    ++it;
+                    continue;
+                }
+                if (it->Op->HasFailed())
+                {
+                    Log(std::format("The scene {} could not be loaded: {}", it->Scene.Path, it->Op->GetError()));
+                    std::erase(s.SceneSet, it->Scene);
+                    it = s.Loads.erase(it);
+                    ++s.Generation;
+                    Announce();
+                    continue;
+                }
+                it = s.Loads.erase(it);
+                s.SceneChanged = true;
+            }
+            if (s.SceneChanged && s.Loads.empty()) ServerSceneChanged(now);
+            for (auto& [client, r] : s.Clients)
+                if (r.Connected && !r.Ready && now > r.Deadline && s.Server->HasClient(client))
+                {
+                    Log(std::format("Client {} did not load scene generation {} in {:.0f} s: kicked", client, s.Generation, m_Settings.SceneLoadTimeout));
+                    ++s.Stats.LoadTimeouts;
+                    r.Deadline = now + 1e9;
+                    s.Server->Kick(client, DisconnectReason::LoadTimeout);
+                }
+            if (s.ServerReady)
+            {
+                if (m_Settings.Host && s.HostEventGen != s.Generation)
+                {
+                    s.HostEventGen = s.Generation;
+                    Broadcast(Scenes(), "Net.SceneLoaded", 0);
+                }
+                for (auto& [client, r] : s.Clients)
+                {
+                    if (!r.Ready || !r.Connected) continue;
+                    if (!r.Announced)
+                    {
+                        r.Announced = true;
+                        r.EventGen = r.ReadyGen;
+                        Broadcast(Scenes(), "Net.ClientConnected", client);
+                    }
+                    else if (r.EventGen != r.ReadyGen)
+                    {
+                        r.EventGen = r.ReadyGen;
+                        Broadcast(Scenes(), "Net.SceneLoaded", client);
+                    }
+                }
+            }
             // Fixed ticks: the clients' inputs move the entities they own.
             s.Accumulator = std::min(s.Accumulator + dt, tickDt * 5);
             while (s.Accumulator >= tickDt - 1e-9)
@@ -1093,15 +1576,19 @@ namespace Zamin::Net {
                 s.Accumulator -= tickDt;
                 ++s.Tick;
                 s.Ticked = true;
-                std::map<uint32_t, std::vector<entt::entity>> predicted;
-                for (auto ent : registry.view<NetworkIdentityComponent, NetworkTransformComponent>())
-                    if (registry.get<NetworkTransformComponent>(ent).Mode == NetworkTransformComponent::SyncMode::Predict && registry.get<NetworkIdentityComponent>(ent).NetId)
-                        predicted[registry.get<NetworkIdentityComponent>(ent).Owner].push_back(ent);
-                auto move = [&](const std::vector<entt::entity>& list, glm::vec2 input) {
-                    for (auto ent : list)
+                std::map<uint32_t, std::vector<Entity>> predicted;
+                for (Scene* scene : Scenes())
+                {
+                    auto& reg = scene->GetRegistry();
+                    for (auto ent : reg.view<NetworkIdentityComponent, NetworkTransformComponent>())
+                        if (reg.get<NetworkTransformComponent>(ent).Mode == NetworkTransformComponent::SyncMode::Predict && reg.get<NetworkIdentityComponent>(ent).NetId)
+                            predicted[reg.get<NetworkIdentityComponent>(ent).Owner].push_back({ ent, scene });
+                }
+                auto move = [&](const std::vector<Entity>& list, glm::vec2 input) {
+                    for (Entity ent : list)
                     {
-                        auto& t = registry.get<TransformComponent>(ent);
-                        t.Translation = Move(registry.get<NetworkTransformComponent>(ent), t.Translation, input, float(tickDt));
+                        auto& t = ent.GetComponent<TransformComponent>();
+                        t.Translation = Move(ent.GetComponent<NetworkTransformComponent>(), t.Translation, input, float(tickDt));
                     }
                 };
                 for (auto& [client, r] : s.Clients)
@@ -1123,7 +1610,7 @@ namespace Zamin::Net {
                 if (m_Settings.Host)
                     if (auto list = predicted.find(0); list != predicted.end() && !list->second.empty())
                     {
-                        Entity first{ list->second.front(), m_Scene };
+                        Entity first = list->second.front();
                         const auto& nt = first.GetComponent<NetworkTransformComponent>();
                         move(list->second, m_InputSource ? m_InputSource(first) : Input::GetVector(nt.MoveAction.empty() ? m_Settings.MoveAction : nt.MoveAction));
                     }
@@ -1170,9 +1657,6 @@ namespace Zamin::Net {
                     const uint32_t id = uint32_t(in.VarU(32));
                     const uint32_t rate = uint32_t(in.VarU(8));
                     const uint32_t lastInput = uint32_t(in.VarU(32));
-                    const size_t destroyed = in.Count(65536);
-                    std::vector<uint64_t> gone;
-                    for (size_t i = 0; i < destroyed && in.Ok(); ++i) gone.push_back(in.U64());
                     if (!in.AtEnd() || rate == 0 || rate > 120 || id != m_LocalClient)
                     {
                         ++s.Stats.MalformedMessages;
@@ -1181,15 +1665,59 @@ namespace Zamin::Net {
                     s.TickRate = rate;
                     s.InputSeq = std::max(s.InputSeq, lastInput);
                     s.Welcomed = true;
-                    for (uint64_t uuid : gone)
-                        if (Entity ent = m_Scene->GetEntityByUUID(UUID(uuid)); ent && ent.HasComponent<NetworkIdentityComponent>()) m_Scene->DestroyEntityDeferred(ent);
+                }
+                else if (type == uint8_t(Msg::SceneSet))
+                {
+                    const uint32_t generation = uint32_t(in.VarU(32));
+                    const size_t count = in.Count(MaxScenes);
+                    std::vector<NetScene> set;
+                    for (size_t i = 0; i < count && in.Ok(); ++i)
+                    {
+                        NetScene scene;
+                        scene.Path = in.String(256);
+                        const uint8_t additive = in.U8();
+                        scene.Generation = uint32_t(in.VarU(32));
+                        scene.Additive = additive == 1;
+                        if (additive > 1 || (!scene.Path.empty() && !ValidScenePath(scene.Path)) || scene.Additive != (i > 0)) in.Fail();
+                        set.push_back(std::move(scene));
+                    }
+                    if (!in.AtEnd() || set.empty())
+                    {
+                        ++s.Stats.MalformedMessages;
+                        continue;
+                    }
+                    if (!s.Told || generation != s.WantGen) s.TellTime = now;
+                    s.Told = true;
+                    s.WantGen = generation;
+                    s.Want = std::move(set);
+                    s.ReadySent = false;
+                    s.LoadFailed = false;
+                }
+                else if (type == uint8_t(Msg::SceneStart))
+                {
+                    const uint32_t generation = uint32_t(in.VarU(32));
+                    const size_t destroyed = in.Count(65536);
+                    std::vector<uint64_t> gone;
+                    for (size_t i = 0; i < destroyed && in.Ok(); ++i) gone.push_back(in.U64());
+                    if (!in.AtEnd())
+                    {
+                        ++s.Stats.MalformedMessages;
+                        continue;
+                    }
+                    // The scene objects the server destroyed before this client came in.
+                    if (generation == s.HaveGen)
+                        for (uint64_t uuid : gone)
+                            if (Entity ent = Lookup(UUID(uuid)); ent && ent.HasComponent<NetworkIdentityComponent>() && ent.GetComponent<NetworkIdentityComponent>().SceneObject)
+                                ent.GetScene()->DestroyEntityDeferred(ent);
                 }
                 else if (type == uint8_t(Msg::Snapshot))
                 {
+                    const uint32_t generation = uint32_t(in.VarU(32));
                     const uint32_t tick = uint32_t(in.VarU(32)), base = uint32_t(in.VarU(32)), lastInput = uint32_t(in.VarU(32));
                     const WorldState* baseline = nullptr;
                     static const WorldState empty;
-                    bool drop = !in.Ok();
+                    // Only the snapshots of the scenes this side has loaded (an old one may still be on its way).
+                    bool drop = !in.Ok() || generation != s.HaveGen || s.HaveGen != s.WantGen || !s.Told;
                     if (!drop && base)
                     {
                         auto found = std::find_if(s.Received.begin(), s.Received.end(), [&](const auto& r) { return r.first == base; });
@@ -1216,7 +1744,7 @@ namespace Zamin::Net {
                         const uint32_t netId = uint32_t(in.VarU(32));
                         const uint8_t flags = in.U8();
                         auto existing = state.find(netId);
-                        if (!netId || (flags & ~63) || (!(flags & 32) && existing == state.end()))
+                        if (!netId || (flags & ~127) || (!(flags & 32) && existing == state.end()))
                         {
                             in.Fail();
                             break;
@@ -1239,6 +1767,7 @@ namespace Zamin::Net {
                             next->Fields.assign(names->size(), json());
                         }
                         if (flags & 16) next->Owner = uint32_t(in.VarU(32));
+                        if (flags & 64) next->Persistent = in.U8() != 0;
                         if (flags & 1) next->Position = { in.F32(), in.F32(), in.F32() };
                         if (flags & 2) next->Rotation = { in.F32(), in.F32(), in.F32() };
                         if (flags & 4) next->Scale = { in.F32(), in.F32(), in.F32() };
@@ -1296,12 +1825,12 @@ namespace Zamin::Net {
                     for (const auto& [netId, st] : applied)
                     {
                         auto& local = s.Locals[netId];
-                        Entity ent = local.Uuid ? m_Scene->GetEntityByUUID(local.Uuid) : Entity();
+                        Entity ent = local.Uuid ? Lookup(local.Uuid) : Entity();
                         if (!ent)
                         {
                             if (st->SceneId)
                             {
-                                ent = m_Scene->GetEntityByUUID(UUID(st->SceneId));
+                                ent = Lookup(UUID(st->SceneId));
                                 if (ent && !ent.HasComponent<NetworkIdentityComponent>()) ent = {};
                             }
                             else ent = Instantiate(*m_Scene, st->Prefab, st->Position, netId, st->Owner);
@@ -1327,6 +1856,8 @@ namespace Zamin::Net {
                         auto& id = ent.GetComponent<NetworkIdentityComponent>();
                         id.NetId = netId;
                         id.Owner = st->Owner;
+                        // The server keeps it across scene changes: so does this side.
+                        if (st->Persistent && m_Manager && !m_Manager->IsDontDestroyOnLoadScene(ent.GetScene())) m_Manager->DontDestroyOnLoad(ent);
                         auto* nt = ent.TryGetComponent<NetworkTransformComponent>();
                         if (nt && nt->Mode == NetworkTransformComponent::SyncMode::Predict && st->Owner == m_LocalClient && m_LocalClient)
                         {
@@ -1353,7 +1884,7 @@ namespace Zamin::Net {
                             ++it;
                             continue;
                         }
-                        Entity ent = it->second.Uuid ? m_Scene->GetEntityByUUID(it->second.Uuid) : Entity();
+                        Entity ent = it->second.Uuid ? Lookup(it->second.Uuid) : Entity();
                         if (ent && it->second.SceneObject && !s.Gone.contains(it->first))
                         {
                             // Out of interest: the scene's own entity waits, hidden, until it is relevant again.
@@ -1363,7 +1894,7 @@ namespace Zamin::Net {
                             ++it;
                             continue;
                         }
-                        if (ent) m_Scene->DestroyEntityDeferred(ent);
+                        if (ent) ent.GetScene()->DestroyEntityDeferred(ent);
                         s.Gone.erase(it->first);
                         it = s.Locals.erase(it);
                     }
@@ -1418,7 +1949,7 @@ namespace Zamin::Net {
             {
                 auto local = s.Locals.find(netId);
                 if (local == s.Locals.end() || !local->second.Uuid || !st->Names) continue;
-                Entity ent = m_Scene->GetEntityByUUID(local->second.Uuid);
+                Entity ent = Lookup(local->second.Uuid);
                 if (!ent) continue;
                 auto& l = local->second;
                 l.Applied.resize(st->Fields.size());
@@ -1431,21 +1962,27 @@ namespace Zamin::Net {
                     }
             }
         }
+        ClientScenePump(now);
         if (!s.Client->IsConnected()) return;
         // Prediction: the owned predicted entities move from this client's input at the server's tick rate.
         s.Accumulator = std::min(s.Accumulator + dt, tickDt * 5);
         std::vector<Entity> own;
-        for (auto ent : registry.view<NetworkIdentityComponent, NetworkTransformComponent>())
+        for (Scene* scene : Scenes())
         {
-            const auto& id = registry.get<NetworkIdentityComponent>(ent);
-            if (id.NetId && id.Owner == m_LocalClient && m_LocalClient && registry.get<NetworkTransformComponent>(ent).Mode == NetworkTransformComponent::SyncMode::Predict)
-                own.push_back({ ent, m_Scene });
+            auto& reg = scene->GetRegistry();
+            for (auto ent : reg.view<NetworkIdentityComponent, NetworkTransformComponent>())
+            {
+                const auto& id = reg.get<NetworkIdentityComponent>(ent);
+                if (id.NetId && id.Owner == m_LocalClient && m_LocalClient && reg.get<NetworkTransformComponent>(ent).Mode == NetworkTransformComponent::SyncMode::Predict)
+                    own.push_back({ ent, scene });
+            }
         }
         while (s.Accumulator >= tickDt - 1e-9)
         {
             s.Accumulator -= tickDt;
             s.SendTick = true;
-            if (own.empty() || !s.Welcomed) continue;
+            // (No input while it loads the server's scenes: the server would not take it.)
+            if (own.empty() || !s.Welcomed || s.HaveGen != s.WantGen) continue;
             const auto& nt = own.front().GetComponent<NetworkTransformComponent>();
             glm::vec2 input = m_InputSource ? m_InputSource(own.front()) : Input::GetVector(nt.MoveAction.empty() ? m_Settings.MoveAction : nt.MoveAction);
             if (!std::isfinite(input.x) || !std::isfinite(input.y)) input = glm::vec2(0.0f);
@@ -1465,7 +2002,7 @@ namespace Zamin::Net {
         for (auto& [netId, local] : s.Locals)
         {
             if (!local.Uuid || local.Samples.empty()) continue;
-            Entity ent = m_Scene->GetEntityByUUID(local.Uuid);
+            Entity ent = Lookup(local.Uuid);
             if (!ent) continue;
             auto* nt = ent.TryGetComponent<NetworkTransformComponent>();
             const auto& id = ent.GetComponent<NetworkIdentityComponent>();
@@ -1506,7 +2043,6 @@ namespace Zamin::Net {
         ZM_PROFILE_SCOPE("Network");
         Impl& s = *m_Impl;
         const double now = Now();
-        auto& registry = m_Scene->GetRegistry();
         if (m_Role == Role::Client)
         {
             if (s.SendTick && s.Client->IsConnected())
@@ -1514,6 +2050,7 @@ namespace Zamin::Net {
                 s.SendTick = false;
                 Writer w;
                 w.U8(uint8_t(Msg::ClientTick));
+                w.VarU(s.HaveGen);
                 w.VarU(s.Received.empty() ? 0 : s.Received.back().first);
                 // The inputs the server has not acknowledged yet (consecutive: the first's number, then the values).
                 const size_t count = std::min(s.Pending.size(), MaxInputsPerMessage);
@@ -1543,7 +2080,7 @@ namespace Zamin::Net {
         std::map<uint32_t, std::pair<glm::vec3, const NetworkIdentityComponent*>> where;
         for (auto it = s.Entities.begin(); it != s.Entities.end();)
         {
-            Entity ent = m_Scene->GetEntityByUUID(it->second);
+            Entity ent = Lookup(it->second);
             auto* id = ent ? ent.TryGetComponent<NetworkIdentityComponent>() : nullptr;
             if (!id || id->NetId != it->first)
             {
@@ -1554,23 +2091,27 @@ namespace Zamin::Net {
             ++it;
         }
         // Entities that got a Network Identity some other way than Spawn: replicated when they came from a prefab.
-        for (auto ent : registry.view<NetworkIdentityComponent>())
+        for (Scene* scene : Scenes())
         {
-            auto& id = registry.get<NetworkIdentityComponent>(ent);
-            if (id.NetId) continue;
-            const UUID uuid = registry.get<IDComponent>(ent).ID;
-            if (id.Prefab.empty() || !ValidPrefabPath(id.Prefab))
+            auto& registry = scene->GetRegistry();
+            for (auto ent : registry.view<NetworkIdentityComponent>())
             {
-                if (s.Unreplicable.insert(uuid).second)
-                    Log(std::format("'{}' has a Network Identity but was not spawned with Net::Spawn: not replicated", registry.get<TagComponent>(ent).Tag));
-                continue;
+                auto& id = registry.get<NetworkIdentityComponent>(ent);
+                if (id.NetId) continue;
+                const UUID uuid = registry.get<IDComponent>(ent).ID;
+                if (id.Prefab.empty() || !ValidPrefabPath(id.Prefab))
+                {
+                    if (s.Unreplicable.insert(uuid).second)
+                        Log(std::format("'{}' has a Network Identity but was not spawned with Net::Spawn: not replicated", registry.get<TagComponent>(ent).Tag));
+                    continue;
+                }
+                id.NetId = s.NextNetId++;
+                s.Entities[id.NetId] = uuid;
             }
-            id.NetId = s.NextNetId++;
-            s.Entities[id.NetId] = uuid;
         }
         for (const auto& [netId, uuid] : s.Entities)
         {
-            Entity ent = m_Scene->GetEntityByUUID(uuid);
+            Entity ent = Lookup(uuid);
             const auto& id = ent.GetComponent<NetworkIdentityComponent>();
             const auto& t = ent.GetComponent<TransformComponent>();
             auto st = std::make_shared<EntityState>();
@@ -1581,6 +2122,7 @@ namespace Zamin::Net {
             st->Position = t.Translation;
             st->Rotation = t.Rotation;
             st->Scale = t.Scale;
+            st->Persistent = m_Manager && m_Manager->IsDontDestroyOnLoadScene(ent.GetScene());
             auto names = FieldNamesOf(ent, &st->Fields);
             auto previous = s.Current.find(netId);
             if (previous != s.Current.end() && previous->second->Names && *previous->second->Names == names) st->Names = previous->second->Names;
@@ -1597,7 +2139,8 @@ namespace Zamin::Net {
         size_t replicated = 0;
         for (auto& [client, r] : s.Clients)
         {
-            if (!r.Connected) continue;
+            // Nothing of these scenes before the client has them (and nothing while the server loads its own).
+            if (!r.Connected || !r.Ready || !s.ServerReady) continue;
             const WorldState* baseline = nullptr;
             uint32_t baseTick = 0;
             if (r.HasAck)
@@ -1657,15 +2200,16 @@ namespace Zamin::Net {
                 Writer w;
                 w.VarU(netId);
                 uint8_t flags = 0;
-                if (!base) flags = 32 | 16 | 1 | 2 | 4 | (cur->Fields.empty() ? 0 : 8);
+                if (!base) flags = 32 | 16 | 1 | 2 | 4 | (cur->Fields.empty() ? 0 : 8) | (cur->Persistent ? 64 : 0);
                 else
                 {
                     if (base->Owner != cur->Owner) flags |= 16;
+                    if (base->Persistent != cur->Persistent) flags |= 64;
                     if (base->Position != cur->Position) flags |= 1;
                     if (base->Rotation != cur->Rotation) flags |= 2;
                     if (base->Scale != cur->Scale) flags |= 4;
                     if (base->Fields != cur->Fields) flags |= 8;
-                    if (base->SceneId != cur->SceneId || base->Prefab != cur->Prefab || base->Fields.size() != cur->Fields.size()) flags = 32 | 16 | 1 | 2 | 4 | 8;
+                    if (base->SceneId != cur->SceneId || base->Prefab != cur->Prefab || base->Fields.size() != cur->Fields.size()) flags = 32 | 16 | 1 | 2 | 4 | 8 | (cur->Persistent ? 64 : 0);
                 }
                 w.U8(flags);
                 if (flags & 32)
@@ -1684,6 +2228,7 @@ namespace Zamin::Net {
                     for (const auto& name : *cur->Names) w.String(name);
                 }
                 if (flags & 16) w.VarU(cur->Owner);
+                if (flags & 64) w.U8(cur->Persistent ? 1 : 0);
                 auto vec = [&](const glm::vec3& v) {
                     w.F32(v.x);
                     w.F32(v.y);
@@ -1720,6 +2265,7 @@ namespace Zamin::Net {
             if (n) r.Rotate = full ? (r.Rotate + examined) % n : 0;
             Writer msg;
             msg.U8(uint8_t(Msg::Snapshot));
+            msg.VarU(s.Generation);
             msg.VarU(s.Tick);
             msg.VarU(baseTick);
             msg.VarU(r.LastInput);
@@ -1774,6 +2320,9 @@ namespace Zamin::Net {
             c.AckedTick = r.AckedTick;
             c.RpcsRejected = r.RpcsRejected;
             c.InputsRejected = r.InputsRejected;
+            c.Ready = r.Ready;
+            c.ReadyGeneration = r.ReadyGen;
+            c.LoadMs = r.LoadMs;
             out.push_back(c);
         }
         return out;
@@ -1783,14 +2332,13 @@ namespace Zamin::Net {
     {
         json out = json::array();
         if (!m_Scene) return out;
-        auto& registry = m_Scene->GetRegistry();
-        std::vector<std::pair<uint32_t, entt::entity>> list;
-        for (auto e : registry.view<NetworkIdentityComponent>())
-            if (registry.get<NetworkIdentityComponent>(e).NetId) list.push_back({ registry.get<NetworkIdentityComponent>(e).NetId, e });
-        std::sort(list.begin(), list.end());
-        for (const auto& [netId, e] : list)
+        std::vector<std::pair<uint32_t, Entity>> list;
+        for (Scene* scene : Scenes())
+            for (auto e : scene->GetRegistry().view<NetworkIdentityComponent>())
+                if (scene->GetRegistry().get<NetworkIdentityComponent>(e).NetId) list.push_back({ scene->GetRegistry().get<NetworkIdentityComponent>(e).NetId, Entity{ e, scene } });
+        std::sort(list.begin(), list.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+        for (const auto& [netId, ent] : list)
         {
-            Entity ent{ e, m_Scene };
             const auto& t = ent.GetComponent<TransformComponent>();
             FieldValues values;
             const auto names = FieldNamesOf(ent, &values);

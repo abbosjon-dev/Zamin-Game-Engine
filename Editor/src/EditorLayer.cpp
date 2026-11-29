@@ -5107,7 +5107,7 @@ namespace Zamin {
         m_SceneHierarchyPanel.SetSceneManager(m_RuntimeScenes.get());
         LoadPlayAdditiveScenes();
         // Play with clients (the Network panel): the editor hosts, the client processes join.
-        NetworkPlayStarted(*m_ActiveScene, m_EditorScenePath);
+        NetworkPlayStarted(*m_RuntimeScenes, m_EditorScenePath);
         ImGui::SetWindowFocus("###Viewport");
         UpdateWindowTitle();
     }

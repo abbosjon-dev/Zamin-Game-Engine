@@ -1118,6 +1118,7 @@ namespace Zamin {
                 // The strips below are the player's own: over the whole window.
                 RenderCommand::SetViewport(0, 0, w, h);
                 RenderLoadBanner(w, h);
+                RenderNetworkLoading(w, h, ts);
                 m_BannerTime -= ts;
                 RenderSplashCover(w, h, ts);
                 // The last pass: the frame on the screen with the gamma and the brightness.
@@ -1161,7 +1162,7 @@ namespace Zamin {
         }
 
         // --connect host:port: joins the server once the first scene runs (docs/Networking.md); the session follows
-        // that scene (a switch to another scene ends it).
+        // the game's scenes (the server's scene changes: the client loads them behind its loading screen).
         void UpdateNetwork(Timestep ts)
         {
             const auto& options = m_CommandLine.Network;
@@ -1184,7 +1185,7 @@ namespace Zamin {
                 launch.PasswordFile = options.PasswordFile;
                 launch.ServerIdentity = options.ServerIdentity.empty() ? Net::DefaultServerIdentity(Project::GetActive()->GetConfig()) : std::filesystem::path(options.ServerIdentity);
                 std::string error;
-                if (!Net::Launch(*m_Network, *m_Scenes->GetActiveScene(), Net::SettingsFor(Project::GetActive()->GetConfig()), launch, &error))
+                if (!Net::Launch(*m_Network, *m_Scenes, Net::SettingsFor(Project::GetActive()->GetConfig()), launch, &error))
                 {
                     ZM_ERROR("Network: {}", error);
                     m_BannerText = "Network: " + error;
@@ -1205,6 +1206,58 @@ namespace Zamin {
                 ZM_INFO("Network: --quit-after {} s reached", options.QuitAfter);
                 Application::Get().Close();
             }
+        }
+
+        // The loading screen of a networked scene change (the server switched scenes: this client loads them in the
+        // background): the game's picture covered, the scene's name and a progress bar; it fades once the client is in.
+        void RenderNetworkLoading(uint32_t w, uint32_t h, float dt)
+        {
+            const Net::SceneLoadState load = m_Network ? m_Network->GetSceneLoad() : Net::SceneLoadState{};
+            if (load.Loading)
+            {
+                m_NetLoadCover = 1.0f;
+                m_NetLoadText = std::filesystem::path(load.Path).stem().string();
+                m_NetLoadProgress = std::max(load.Progress, 0.02f);
+                if (!m_NetLoadLogged)
+                    ZM_INFO("Network: loading the server's scene {} (generation {})", load.Path, load.Generation);
+                m_NetLoadLogged = true;
+            }
+            else
+            {
+                if (m_NetLoadLogged && m_Network)
+                    ZM_INFO("Network: in the server's scene generation {} ({:.0f} ms)", m_Network->GetSceneGeneration(), m_Network->GetStats().LastSceneLoadMs);
+                m_NetLoadLogged = false;
+                m_NetLoadProgress = 1.0f;
+                m_NetLoadCover -= dt / 0.35f;
+            }
+            if (m_NetLoadCover <= 0.0f || w == 0 || h == 0)
+                return;
+            const float alpha = std::clamp(m_NetLoadCover, 0.0f, 1.0f);
+            const float scale = std::clamp((float)h / 720.0f, 0.6f, 2.5f);
+            RenderCommand::SetDepthTest(false);
+            Renderer2D::SetDisplayOutput(true);
+            Renderer2D::SetLit(false);
+            Renderer2D::BeginScene(glm::ortho(0.0f, (float)w, 0.0f, (float)h, -1.0f, 1.0f));
+            Renderer2D::DrawQuad(glm::vec2((float)w * 0.5f, (float)h * 0.5f), glm::vec2((float)w, (float)h), glm::vec4(0.05f, 0.06f, 0.09f, alpha));
+            const float barWidth = (float)w * 0.5f, barHeight = 10.0f * scale, barY = (float)h * 0.42f;
+            Renderer2D::DrawQuad(glm::vec2((float)w * 0.5f, barY), glm::vec2(barWidth, barHeight), glm::vec4(0.2f, 0.22f, 0.28f, alpha));
+            const float done = barWidth * std::clamp(m_NetLoadProgress, 0.0f, 1.0f);
+            Renderer2D::DrawQuad(glm::vec2((float)w * 0.25f + done * 0.5f, barY), glm::vec2(done, barHeight), glm::vec4(0.35f, 0.8f, 1.0f, alpha));
+            if (Ref<Font> font = Font::GetDefault())
+            {
+                const std::string title = std::format("Loading {}...", m_NetLoadText);
+                const float size = 30.0f * scale;
+                glm::mat4 transform = glm::translate(glm::mat4(1.0f), glm::vec3((float)w * 0.25f, barY + 30.0f * scale, 0.0f)) * glm::scale(glm::mat4(1.0f), glm::vec3(size));
+                Renderer2D::TextParams params;
+                params.Color = glm::vec4(0.92f, 0.95f, 1.0f, alpha);
+                Renderer2D::DrawString(title, font, transform, params);
+                const std::string note = std::format("The server changed the scene - {:.0f}%", m_NetLoadProgress * 100.0f);
+                transform = glm::translate(glm::mat4(1.0f), glm::vec3((float)w * 0.25f, barY - 40.0f * scale, 0.0f)) * glm::scale(glm::mat4(1.0f), glm::vec3(16.0f * scale));
+                params.Color = glm::vec4(0.6f, 0.66f, 0.75f, alpha);
+                Renderer2D::DrawString(note, font, transform, params);
+            }
+            Renderer2D::EndScene();
+            Renderer2D::SetDisplayOutput(false);
         }
 
         void StopNetwork()
@@ -1297,6 +1350,9 @@ namespace Zamin {
         // --connect: the client session on the game's scene (started with the first scene), the bot, the clock.
         std::unique_ptr<Net::Session> m_Network;
         Net::Bot m_NetBot;
+        float m_NetLoadCover = 0.0f, m_NetLoadProgress = 0.0f; // the loading screen of a networked scene change
+        std::string m_NetLoadText;
+        bool m_NetLoadLogged = false;
         bool m_NetworkTried = false;
         double m_NetworkTime = 0;
         Clock::time_point m_AttachTime{}, m_LastFrameStart{};
@@ -1576,14 +1632,16 @@ namespace Zamin {
         std::filesystem::path start = commandLine.Scene.empty() ? Project::ResolveStartScene(config, Project::GetAssetDirectory()) : std::filesystem::path(commandLine.Scene);
         if (start.empty())
             start = Project::GetBuildScenePath(0);
-        const std::filesystem::path scenePath = Project::GetAssetFileSystemPath(start);
-        Ref<Scene> scene = CreateRef<Scene>();
-        if (!SceneSerializer(scene).Deserialize(scenePath))
+        // The game's scenes in a scene manager (no GPU: nothing is uploaded) - the scene changes of the server's game
+        // are followed (docs/Networking.md), a client's loads run in the background.
+        SceneManager::SetHeadless(true);
+        SceneManager scenes;
+        std::string loadError;
+        if (!scenes.Start(start, &loadError))
         {
-            ZM_CRITICAL("Start scene failed to load: {}", scenePath.string());
+            ZM_CRITICAL("Start scene failed to load: {} ({})", Project::GetAssetFileSystemPath(start).string(), loadError);
             return 1;
         }
-        scene->OnRuntimeStart();
         Net::Session session;
         Net::LaunchOptions launch;
         launch.Server = options.Server;
@@ -1598,10 +1656,10 @@ namespace Zamin {
         launch.PasswordFile = options.PasswordFile;
         launch.ServerIdentity = options.ServerIdentity.empty() ? Net::DefaultServerIdentity(config) : std::filesystem::path(options.ServerIdentity);
         std::string error;
-        if (options.Enabled() && !Net::Launch(session, *scene, Net::SettingsFor(config), launch, &error))
+        if (options.Enabled() && !Net::Launch(session, scenes, Net::SettingsFor(config), launch, &error))
         {
             ZM_CRITICAL("Network: {}", error);
-            scene->OnRuntimeStop();
+            scenes.Stop();
             return 2;
         }
         Net::Bot bot;
@@ -1620,7 +1678,11 @@ namespace Zamin {
         {
             Input::Update();
             bot.Update(dt);
-            scene->UpdateRuntime(dt);
+            scenes.UpdateAsyncLoads(8.0f);
+            scenes.UpdateScenes(dt);
+            scenes.ProcessRequests();
+            if (scenes.IsQuitRequested())
+                break;
             Net::SaveSessionFile(session, options.SessionFile);
             const auto now = Clock::now();
             const double elapsed = std::chrono::duration<double>(now - began).count();
@@ -1671,8 +1733,7 @@ namespace Zamin {
                 ZM_INFO("Network report: {}", options.Report);
         }
         session.Stop();
-        scene->OnRuntimeStop();
-        scene.reset();
+        scenes.Stop();
         ScriptEngine::UnloadModule(); // before the static destructors (the module's registrars)
         return exitCode;
     }

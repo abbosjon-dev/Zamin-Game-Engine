@@ -284,6 +284,11 @@ add("Event.Rep", "Networking", { S("Name") }, { E("Then") });
 for (auto kind : { "Net.CallServerRpc", "Net.CallClientRpc", "Net.CallMulticastRpc" }) add(kind, "Networking", { E("In"), S("Name", "MyRpc") }, { E("Then") });
 add("Net.Spawn", "Networking", { E("In"), S("Path"), V("Position"), N("Owner") }, { E("Then"), EntityPin("Value") });
 add("Net.Despawn", "Networking", { E("In"), EntityPin() }, { E("Then") });
+// Format 8: networked scene changes (the server loads, every client follows; Event.NetworkSceneLoaded: a player is in
+// the new scene - on the server once per client and for the host, on a client for itself) and lag compensation (a
+// raycast against the networked hitboxes as the client saw them: Client 0 / the RPC's sender by default).
+add("Net.ServerLoadScene", "Networking", { E("In"), S("Path", "Scenes/Level.zscene"), B("Additive") }, { E("Then"), B("Value") });
+add("Event.NetworkSceneLoaded", "Networking", {}, { E("Then"), N("Client"), N("Generation"), S("Scene") });
 add("PlaySound","Audio",{E("In"),S("Path"),N("Volume",1),N("Pitch",1)},{E("Then")});
 
 add("Gameplay.Input", "Gameplay input", { EntityPin(), S("Move", "Move"), S("Jump", "Jump"), S("Sprint", "Sprint"), B("Enabled", true) }, { V("Move", 2), V("Look", 2), B("Jump"), B("JumpHeld"), B("Sprint"), B("Enabled") }, true);
@@ -1110,6 +1115,7 @@ return c; }();
             }
         }
         for (const auto& n : g.Nodes) Require(version >= 7 || !IsNetworkNode(n.Kind), "Networking nodes need graph format version 7");
+        for (const auto& n : g.Nodes) Require(version >= 8 || !IsVersion8Node(n.Kind), "Scene change and lag compensation nodes need graph format version 8");
         if (j.contains("Parent"))
         {
             Require(version >= 5, "Graph inheritance needs graph format version 5");

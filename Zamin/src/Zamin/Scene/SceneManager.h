@@ -15,6 +15,7 @@
 #include <atomic>
 #include <chrono>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -392,6 +393,13 @@ namespace Zamin {
 
         /// @name For the scenes
         /// @{
+        /// Called with every scene the manager starts (loaded, additive, sub-scenes, the persistent one) before
+        /// its OnRuntimeStart - its scripts' OnCreate; the network session links the scene with it.
+        void SetSceneStartHook(std::function<void(Scene&)> hook) { m_StartHook = std::move(hook); }
+        /// No GPU, no window (a dedicated server, a headless client): loads (Start, LoadScene, LoadSceneAsync,
+        /// sub-scenes) leave the scenes' textures, meshes and fonts unresolved. Process-wide; off by default.
+        static void SetHeadless(bool headless);
+        static bool IsHeadless();
         /// The sounds that ended since the last frame (taken once for all scenes).
         const std::vector<FinishedSound>& GetFrameFinishedSounds() const;
         /// @}
@@ -463,6 +471,7 @@ namespace Zamin {
         static std::string ToAssetRelative(const std::filesystem::path& path);
 
         std::vector<SceneEntry> m_Scenes;
+        std::function<void(Scene&)> m_StartHook;
         std::unique_ptr<WorldStreaming> m_WorldStreaming;
         Ref<Scene> m_Active;
         Ref<Scene> m_Persistent;

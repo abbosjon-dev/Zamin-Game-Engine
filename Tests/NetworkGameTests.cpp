@@ -5,7 +5,9 @@
 // project's assets).
 #include "TestAssertions.h"
 #include "Zamin/Network/Net.h"
+#include "Zamin/Debug/DebugDraw.h"
 #include "Zamin/Network/NetCodec.h"
+#include "Zamin/Network/NetHitbox.h"
 #include "Zamin/Network/NetSession.h"
 #include "Zamin/Network/NetSocket.h"
 #include "Zamin/Project/Project.h"
@@ -20,6 +22,7 @@
 #include "Zamin/Scripting/Visual/VisualGraphHost.h"
 
 #include <algorithm>
+#include <glm/gtc/constants.hpp>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -57,6 +60,17 @@ namespace {
         void Aim(EntityRef target) { Aimed = target; }
         void Spot(EntityRef target) { Seen = target; }
         void Mark(std::vector<EntityRef> group) { Group = std::move(group); }
+        // A hitscan shot (server RPC): the ray against the hitboxes as the shooter saw them, and as they are now.
+        Net::RewoundHit Compensated, Plain;
+        int Shots = 0;
+        void Shoot(glm::vec3 origin, glm::vec3 direction)
+        {
+            auto* session = Net::SessionOf(*this);
+            if (!session || !session->IsServer()) return;
+            Compensated = session->RewoundRaycast(Net::RpcSender(), origin, direction, 30.0f, GetEntity(), true);
+            Plain = session->RewoundRaycast(Net::RpcSender(), origin, direction, 30.0f, GetEntity(), false);
+            ++Shots;
+        }
     };
 
     // What the game hears of the session (Net.ClientConnected / Net.SceneLoaded ...), on every side: "s" the server,
@@ -89,7 +103,8 @@ namespace {
         out.push_back(std::make_unique<ScriptRegistrar>("GameProbe", []() -> ScriptableEntity* { return new GameProbe; },
                                                         std::vector<ScriptMember>{ ZM_REPLICATED(GameProbe, Score), ZM_REPLICATED_NOTIFY(GameProbe, Target, OnTarget),
                                                                                   ZM_SERVER_RPC(GameProbe, Aim, "Target").AnyClient(), ZM_MULTICAST_RPC(GameProbe, Spot, "Target"),
-                                                                                  ZM_SERVER_RPC(GameProbe, Mark, "Group").AnyClient() }));
+                                                                                  ZM_SERVER_RPC(GameProbe, Mark, "Group").AnyClient(),
+                                                                                  ZM_SERVER_RPC(GameProbe, Shoot, "Origin", "Direction") }));
         out.push_back(std::make_unique<ScriptRegistrar>("GameEvents", []() -> ScriptableEntity* { return new GameEvents; }, std::vector<ScriptMember>{}));
         return out;
     }
@@ -110,6 +125,12 @@ namespace {
         g.Variables["Gen"] = { Type::Number, -1.0 };
         g.Variables["Scene"] = { Type::String, std::string() };
         g.Variables["Started"] = { Type::Bool, false };
+        g.Variables["RayOrigin"] = { Type::Vec3, Value::array({ 0.0, 0.0, 0.0 }) };
+        g.Variables["RayDir"] = { Type::Vec3, Value::array({ 0.0, 1.0, 0.0 }) };
+        g.Variables["RayClient"] = { Type::Number, -1.0 };
+        g.Variables["RayHit"] = { Type::Bool, false };
+        g.Variables["RayBack"] = { Type::Number, 0.0 };
+        g.Variables["RayEntity"] = { Type::Entity, 0ull };
         auto node = [&](uint32_t id, const char* kind, Value inputs = Value::object()) {
             Node n;
             n.ID = id;
@@ -140,6 +161,24 @@ namespace {
         link(7, "Then", 10, "In");
         link(8, "Value", 9, "A");
         link(9, "Value", 10, "Value");
+        // Custom.Ray: Net.RewoundRaycast from the variables; its Hit, Rewound and Entity into variables.
+        node(11, "Event.Custom", { { "Name", "Ray" } });
+        node(12, "Get.Vec3", { { "Name", "RayOrigin" } });
+        node(13, "Get.Vec3", { { "Name", "RayDir" } });
+        node(14, "Get.Number", { { "Name", "RayClient" } });
+        node(15, "Net.RewoundRaycast", { { "Distance", 30.0 } });
+        node(16, "Set.Bool", { { "Name", "RayHit" } });
+        node(17, "Set.Number", { { "Name", "RayBack" } });
+        node(18, "Set.Entity", { { "Name", "RayEntity" } });
+        link(12, "Value", 15, "Origin");
+        link(13, "Value", 15, "Direction");
+        link(14, "Value", 15, "Client");
+        link(11, "Then", 16, "In");
+        link(15, "Hit", 16, "Value");
+        link(16, "Then", 17, "In");
+        link(15, "Rewound", 17, "Value");
+        link(17, "Then", 18, "In");
+        link(15, "Entity", 18, "Value");
         return g;
     }
     Visual::Machine* Flow(SceneManager& manager)
@@ -177,7 +216,8 @@ namespace {
         std::vector<std::unique_ptr<Side>> Clients;
         static constexpr uint16_t Port = 7400;
 
-        explicit Game(double loadTimeout = 10.0)
+        explicit Game(double loadTimeout = 10.0, const ConditionerSettings& serverLink = {}, const std::function<void(SessionSettings&)>& tweak = {},
+                      const char* start = "Scenes/Lobby.zscene")
         {
             g_Heard.clear();
             std::filesystem::create_directories(Root / "Assets/Prefabs");
@@ -198,6 +238,10 @@ namespace {
             keeper.AddComponent<NetworkIdentityComponent>().AlwaysRelevant = true;
             keeper.AddComponent<NativeScriptComponent>().ClassName = "GameProbe";
             CHECK(author.SavePrefab(keeper, Root / "Assets/Prefabs/Keeper.zprefab"));
+            auto target = author.CreateEntity("Target");
+            target.AddComponent<NetworkIdentityComponent>().AlwaysRelevant = true;
+            target.AddComponent<CircleCollider2DComponent>().Radius = 0.5f;
+            CHECK(author.SavePrefab(target, Root / "Assets/Prefabs/Target.zprefab"));
             auto pickup = author.CreateEntity("Pickup");
             pickup.AddComponent<NetworkIdentityComponent>();
             CHECK(author.SavePrefab(pickup, Root / "Assets/Prefabs/Pickup.zprefab"));
@@ -212,9 +256,12 @@ namespace {
             Settings.TickRate = 30;
             Settings.RelevanceRadius = 15.0f;
             Settings.SceneLoadTimeout = loadTimeout;
+            if (tweak) tweak(Settings);
             Server.Manager = std::make_unique<SceneManager>();
-            CHECK(Server.Manager->Start(std::filesystem::path("Scenes/Lobby.zscene")));
-            CHECK(Server.Net->StartServer(Server.Active(), Net->Open(Port), Settings));
+            CHECK(Server.Manager->Start(std::filesystem::path(start)));
+            std::unique_ptr<Socket> socket = Net->Open(Port);
+            if (serverLink.Enabled) socket = std::make_unique<LinkConditioner>(std::move(socket), serverLink);
+            CHECK(Server.Net->StartServer(Server.Active(), std::move(socket), Settings));
             Server.Net->Follow(*Server.Manager);
             if (std::getenv("ZAMIN_NETGAME_LOG")) Server.Net->SetLogSink([](const std::string& t) { std::printf("server: %s\n", t.c_str()); });
         }
@@ -544,7 +591,7 @@ TEST(NetGraphFormat8MigrationAndRefusal)
     Graph loaded = Graph::Parse(j);
     CHECK(loaded.SourceVersion == 7 && loaded.Variables.at("Joins").Replicated && loaded.Nodes.size() == 1 && loaded.Serialize()["Version"] == 8);
     // The scene change and lag compensation nodes in a format 7 file are refused; format 8 takes them.
-    for (const char* kind : { "Net.ServerLoadScene", "Event.NetworkSceneLoaded" })
+    for (const char* kind : { "Net.ServerLoadScene", "Event.NetworkSceneLoaded", "Net.RewoundRaycast" })
     {
         Graph g = FlowGraph();
         g.Nodes.erase(std::remove_if(g.Nodes.begin(), g.Nodes.end(), [&](const Node& n) { return IsVersion8Node(n.Kind) && n.Kind != kind; }), g.Nodes.end());
@@ -626,4 +673,180 @@ TEST(NetEntityReferencesMapThroughNetworkIdsWithSpawnOrderAndDespawn)
     CHECK(g.Server.Net->Despawn(target));
     CHECK(g.StepUntil([&] { return GetProbe(mine)->Target.ID == 0; }, 120));
     CHECK(!a.Net->FindEntity(g.NetIdOf(holder)) == false && !GetProbe(mine)->Resolve(GetProbe(mine)->Target));
+}
+
+// ------------------------------------------------------------------ lag compensation
+namespace {
+    // 75 ms each way: 150 ms of round trip.
+    ConditionerSettings OneWay75()
+    {
+        ConditionerSettings c;
+        c.Enabled = true;
+        c.LatencyMs = 75;
+        c.Seed = 5;
+        return c;
+    }
+    // A server and one client in the Arena through 150 ms of round trip; the client's player (the shooter) below a
+    // target the server moves along X at `speed`. Returns the shot's result on the server.
+    struct Range
+    {
+        Game g;
+        Side* Shooter = nullptr;
+        Entity Gun, Target;
+        float Speed = 8.0f;
+        explicit Range(const std::function<void(SessionSettings&)>& tweak = {}) : g(10.0, OneWay75(), tweak, "Scenes/Arena.zscene")
+        {
+            Shooter = &g.AddClient(OneWay75(), 0, {}, true, "Scenes/Arena.zscene");
+            CHECK(g.StepUntil([&] { return g.AllReady(); }, 300));
+            Gun = g.Player(Shooter->Net->GetLocalClient());
+            Gun.GetComponent<TransformComponent>().Translation = { 0, -6, 0 };
+            Target = g.Server.Net->Spawn("Prefabs/Target.zprefab", { -6, 0, 0 });
+            Move(60);
+        }
+        void Move(int frames)
+        {
+            for (int i = 0; i < frames; ++i)
+            {
+                Target.GetComponent<TransformComponent>().Translation.x += Speed / 60.0f;
+                g.Step();
+            }
+        }
+        // The client fires straight up through where it sees the target now; the server's verdict a moment later.
+        GameProbe* Fire()
+        {
+            Entity seen = Shooter->Net->FindEntity(g.NetIdOf(Target));
+            Entity gun = Shooter->Net->OwnedEntity(Shooter->Net->GetLocalClient());
+            CHECK(seen && gun);
+            const glm::vec3 at = Where(seen);
+            const int before = GetProbe(Gun)->Shots;
+            SeenX = at.x;
+            ServerXAtFire = Where(Target).x;
+            CHECK(Net::Call(gun, "Shoot", nlohmann::json::array({ nlohmann::json::array({ at.x, -6.0, 0.0 }), nlohmann::json::array({ 0.0, 1.0, 0.0 }) }), false));
+            for (int i = 0; i < 60 && GetProbe(Gun)->Shots == before; ++i) Move(1);
+            CHECK(GetProbe(Gun)->Shots == before + 1);
+            return GetProbe(Gun);
+        }
+        float SeenX = 0, ServerXAtFire = 0;
+    };
+}
+
+TEST(NetLagCompensationHitsWhereTheShooterSawTheTarget)
+{
+    Range r;
+    // The client sees the target well behind where the server has it (latency + interpolation): 8 m/s x ~0.2 s, and
+    // the shot takes another 75 ms to the server.
+    GameProbe* gun = r.Fire();
+    CHECK(r.ServerXAtFire - r.SeenX > 1.0f);
+    // With compensation the shot hits the target where the shooter saw it; without, it misses (the target moved on).
+    CHECK(gun->Compensated.Hit && gun->Compensated.Target == r.Target && !gun->Compensated.Clamped);
+    CHECK(!gun->Plain.Hit && gun->Plain.RewoundSeconds == 0);
+    // How far back: the round trip (150 ms: the snapshot's way to the client, the shot's way back) + the interpolation
+    // delay (100 ms) + up to a tick - under the 300 ms cap.
+    CHECK(gun->Compensated.RewoundSeconds > 0.24 && gun->Compensated.RewoundSeconds < 0.3);
+    CHECK(std::abs(gun->Compensated.Point.x - r.SeenX) < 0.05f && std::abs(gun->Compensated.Point.y - (-0.5f)) < 0.05f);
+    // Again and again while it moves (not a lucky frame), and the session counts and times the rewinds.
+    int hits = 0, plainHits = 0;
+    for (int i = 0; i < 5; ++i)
+    {
+        r.Move(7);
+        gun = r.Fire();
+        hits += gun->Compensated.Hit ? 1 : 0;
+        plainHits += gun->Plain.Hit ? 1 : 0;
+    }
+    CHECK(hits == 5 && plainHits == 0);
+    const auto stats = r.g.Server.Net->GetStats();
+    CHECK(stats.Rewinds >= 12 && stats.RewindUs > 0 && stats.RewindFrames >= 28 && stats.RewindFrames <= 32);
+    // A standing target: both hit (nothing to compensate).
+    r.Speed = 0;
+    r.Move(30);
+    gun = r.Fire();
+    CHECK(gun->Compensated.Hit && gun->Plain.Hit);
+    // The scope: inside it the target stands where the shooter saw it, afterwards where it is.
+    const glm::vec3 now = Where(r.Target);
+    r.Speed = 8;
+    r.Move(30);
+    {
+        Session::RewindScope scope(*r.g.Server.Net, r.Shooter->Net->GetLocalClient());
+        CHECK(scope.GetSeconds() > 0.1 && Where(r.Target).x < now.x + 4.0f - 1.0f);
+    }
+    CHECK(Where(r.Target).x > now.x + 3.5f);
+    // The shooter's own player is not rewound (it is where its client has it, predicted); the debug view draws.
+    r.g.Server.Net->SetShowLagCompensation(true);
+    DebugDraw::Clear();
+    gun = r.Fire();
+    CHECK(gun->Compensated.Hit && DebugDraw::GetLines().size() > 4);
+    r.g.Server.Net->SetShowLagCompensation(false);
+}
+
+TEST(NetLagCompensationIsCappedAtMaxRewind)
+{
+    // A 50 ms cap with ~280 ms of view lag: compensated only 50 ms - the fast target is not hit where it was seen.
+    Range r([](SessionSettings& s) { s.MaxRewindSeconds = 0.05; });
+    GameProbe* gun = r.Fire();
+    CHECK(gun->Compensated.Clamped && std::abs(gun->Compensated.RewoundSeconds - 0.05) < 1e-6 && !gun->Compensated.Hit);
+    bool clamped = false;
+    const double view = r.g.Server.Net->ViewTimeOf(r.Shooter->Net->GetLocalClient(), &clamped);
+    CHECK(clamped && std::abs(r.g.Server.Net->GetServerTime() - view - 0.05) < 1e-6);
+    // An unknown client: no rewind.
+    CHECK(r.g.Server.Net->ViewTimeOf(999) == r.g.Server.Net->GetServerTime());
+}
+
+TEST(NetHitboxRaycastsAgainstTheColliderShapes)
+{
+    Scene scene;
+    auto make = [&](const char* name) { return scene.CreateEntity(name); };
+    Entity circle = make("Circle");
+    circle.AddComponent<CircleCollider2DComponent>().Radius = 0.5f;
+    Entity box = make("Box");
+    box.AddComponent<BoxCollider2DComponent>().Size = { 1.0f, 0.25f };
+    Entity sphere = make("Sphere");
+    sphere.AddComponent<SphereCollider3DComponent>().Radius = 1.0f;
+    Entity cube = make("Cube");
+    cube.AddComponent<BoxCollider3DComponent>().HalfExtents = { 1, 1, 1 };
+    Entity capsule = make("Capsule");
+    auto& cap = capsule.AddComponent<CapsuleCollider3DComponent>();
+    cap.Radius = 0.5f;
+    cap.HalfHeight = 1.0f;
+    float d = 0;
+    // A circle scaled by 2 at (3, 0): entered at x = 2 from the origin; missed above it.
+    CHECK(Raycast(HitboxOf(circle, Pose{ { 3, 0, 0 }, {}, { 2, 2, 1 } }), { 0, 0, 0 }, { 1, 0, 0 }, 10, d) && std::abs(d - 2.0f) < 1e-5f);
+    CHECK(!Raycast(HitboxOf(circle, Pose{ { 3, 1.1f, 0 }, {}, { 1, 1, 1 } }), { 0, 0, 0 }, { 1, 0, 0 }, 10, d));
+    CHECK(!Raycast(HitboxOf(circle, Pose{ { 3, 0, 0 }, {}, { 1, 1, 1 } }), { 0, 0, 0 }, { 1, 0, 0 }, 2.4f, d)); // too short
+    // A box turned by 90 degrees: its long side is along Y.
+    CHECK(Raycast(HitboxOf(box, Pose{ { 0, 3, 0 }, { 0, 0, glm::half_pi<float>() }, { 1, 1, 1 } }), { 0, 0, 0 }, { 0, 1, 0 }, 10, d) && std::abs(d - 2.0f) < 1e-4f);
+    CHECK(!Raycast(HitboxOf(box, Pose{ { 0.5f, 3, 0 }, { 0, 0, glm::half_pi<float>() }, { 1, 1, 1 } }), { 0, 0, 0 }, { 0, 1, 0 }, 10, d));
+    // 3D: a sphere, a turned cube, a capsule (its side and its round end), a ray from inside.
+    CHECK(Raycast(HitboxOf(sphere, Pose{ { 0, 0, 5 }, {}, { 1, 1, 1 } }), { 0, 0, 0 }, { 0, 0, 2 }, 10, d) && std::abs(d - 4.0f) < 1e-5f);
+    CHECK(Raycast(HitboxOf(cube, Pose{ { 5, 0, 0 }, { 0, glm::quarter_pi<float>(), 0 }, { 1, 1, 1 } }), { 0, 0, 0 }, { 1, 0, 0 }, 10, d) &&
+          std::abs(d - (5.0f - std::sqrt(2.0f))) < 1e-4f);
+    CHECK(Raycast(HitboxOf(capsule, Pose{ { 3, 0, 0 }, {}, { 1, 1, 1 } }), { 0, 0.5f, 0 }, { 1, 0, 0 }, 10, d) && std::abs(d - 2.5f) < 1e-4f);
+    CHECK(Raycast(HitboxOf(capsule, Pose{ { 0, 4, 0 }, {}, { 1, 1, 1 } }), { 0, 0, 0 }, { 0, 1, 0 }, 10, d) && std::abs(d - 2.5f) < 1e-4f);
+    CHECK(!Raycast(HitboxOf(capsule, Pose{ { 3, 0, 0 }, {}, { 1, 1, 1 } }), { 0, 2.0f, 0 }, { 1, 0, 0 }, 10, d));
+    CHECK(Raycast(HitboxOf(sphere, Pose{}), { 0.2f, 0, 0 }, { 1, 0, 0 }, 10, d) && d == 0.0f);
+    // Mixing two poses: halfway, rotations by slerp.
+    const Pose half = Mix(Pose{ { 0, 0, 0 }, { 0, 0, 0 }, { 1, 1, 1 } }, Pose{ { 2, 4, 0 }, { 0, 0, 1.0f }, { 3, 3, 3 } }, 0.5f);
+    CHECK(glm::length(half.Position - glm::vec3(1, 2, 0)) < 1e-5f && std::abs(half.Rotation.z - 0.5f) < 1e-4f && std::abs(half.Scale.x - 2.0f) < 1e-5f);
+    CHECK(!HasHitbox(scene.CreateEntity("Plain")) && HasHitbox(circle));
+}
+
+TEST(NetLagCompensationGraphNodeRewoundRaycast)
+{
+    Range r;
+    Visual::Machine* vm = Flow(*r.g.Server.Manager);
+    CHECK(vm && vm->Error().empty());
+    const uint32_t client = r.Shooter->Net->GetLocalClient();
+    // Where the shooter saw the target (the session's rewound pose), and a ray straight up through it.
+    float seen = 0;
+    for (const auto& [e, pose] : r.g.Server.Net->RewoundPoses(client))
+        if (e == r.Target) seen = pose.Position.x;
+    CHECK(Where(r.Target).x - seen > 1.0f);
+    CHECK(vm->SetVariable("RayOrigin", nlohmann::json::array({ seen, -3.0, 0.0 })) && vm->SetVariable("RayClient", double(client)));
+    vm->Event("Custom.Ray");
+    CHECK(vm->Error().empty() && vm->Variables().at("RayHit") == true && vm->Variables().at("RayBack").get<double>() > 0.2);
+    CHECK(vm->Variables().at("RayEntity") == uint64_t(r.Target.GetUUID()));
+    // Client 0 (the server's own view): no rewind - the same ray misses the moving target.
+    CHECK(vm->SetVariable("RayClient", 0.0));
+    vm->Event("Custom.Ray");
+    CHECK(vm->Error().empty() && vm->Variables().at("RayHit") == false && vm->Variables().at("RayBack") == 0.0);
+    CHECK(Visual::Catalog().contains("Net.RewoundRaycast") && Visual::Catalog().at("Net.RewoundRaycast").Category == "Networking");
 }

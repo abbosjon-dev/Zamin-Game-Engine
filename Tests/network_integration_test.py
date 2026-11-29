@@ -18,6 +18,10 @@ the password; two more clients are refused - one with the wrong password, one pi
   - RPC effects: coins were collected (server), and the multicast bursts reached both clients;
   - the graph: the replicated Joins counter's Event.Rep ran on the clients (BLUEPRINT_NET joins=...);
   - reconnect: the restarted client resumed the same client id;
+  - lag compensation: the bots fire hitscan shots at each other (a server RPC); the server checks each against the
+    players where the shooter saw them (rewound by its view: the round trip plus the interpolation delay, capped at
+    300 ms) and logs the verdict next to the uncompensated one: at least one compensated hit that would have missed
+    without compensation, and the rewind times in summary.json;
   - scene changes: the server told both clients of the Arena (generation 1) and each loaded it and said it was ready
     (the time from "load" to "ready" is in summary.json), the rounds changed the scene again on every side, and the
     killed client - restarted in the Lobby, its start scene - was told the server's current scene and loaded it;
@@ -191,8 +195,20 @@ def main():
           late is not None and re.search(r"Scene generation \d+ loaded", logs["B2"]) is not None, late.group(0) if late else "")
     check("scenes: no client was kicked for a slow load", "did not load scene generation" not in logs["server"])
 
+    # Lag compensation: hitscan shots checked where the shooter saw the target.
+    shots = re.findall(r"NETARENA shot by client \d+: (hit|miss)(?: client \d+)? \(rewound (\d+) ms(, capped)?(?:; without compensation: (hit|miss))?\)", logs["server"])
+    saved = [s for s in shots if s[0] == "hit" and s[3] == "miss"]
+    rewinds = [int(s[1]) for s in shots]
+    check("lag compensation: a hit where the shooter saw the target that would have missed without compensation", len(saved) >= 1,
+          f"{len(shots)} shots, {sum(1 for s in shots if s[0] == 'hit')} hits, {len(saved)} only with compensation; rewound "
+          f"{min(rewinds) if rewinds else 0}-{max(rewinds) if rewinds else 0} ms")
+    check("lag compensation: the rewinds are the view's lag (round trip + interpolation), at most the 300 ms cap",
+          rewinds and 150 <= sorted(rewinds)[len(rewinds) // 2] <= 300 and max(rewinds) <= 300, f"median {sorted(rewinds)[len(rewinds) // 2] if rewinds else 0} ms")
+
     summary = {"Seconds": round(elapsed, 1), "Conditioner": conditioner, "Collected": collected, "ComparedTicks": len(common), "Clients": {},
-               "SceneLoadMs": loads, "SceneGenerations": max(generations) if generations else 0}
+               "SceneLoadMs": loads, "SceneGenerations": max(generations) if generations else 0,
+               "Shots": len(shots), "Hits": sum(1 for s in shots if s[0] == "hit"), "HitsOnlyWithCompensation": len(saved),
+               "RewindMsMedian": sorted(rewinds)[len(rewinds) // 2] if rewinds else 0}
     for name in ("A", "B2"):
         r = reports.get(name)
         if not r or "Connection" not in r:

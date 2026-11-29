@@ -3,6 +3,7 @@
 #include "Zamin/Core/Input.h"
 #include "Zamin/Core/Log.h"
 #include "Zamin/Core/Profiler.h"
+#include "Zamin/Debug/DebugDraw.h"
 #include "Zamin/Network/NetCodec.h"
 #include "Zamin/Project/Project.h"
 #include "Zamin/Scene/Components.h"
@@ -363,6 +364,8 @@ namespace Zamin::Net {
         }
 
         uint32_t s_RpcSender = 0;
+        double s_RpcViewTime = -1.0; // the server RPC running now: when its client saw the world (-1: unknown)
+        constexpr double ViewStampsPerTick = 256.0;
 
         bool Run(const RpcTarget& t, const std::string& name, const json& args, uint32_t sender, std::string& error)
         {
@@ -476,6 +479,7 @@ namespace Zamin::Net {
             bool Ready = false, Announced = false;
             uint32_t ReadyGen = 0, EventGen = 0;
             double ToldAt = 0, Deadline = 0, LoadMs = 0;
+            double ViewTime = -1; // lag compensation: the server time it saw with its latest input (-1: none yet)
         };
         std::map<uint32_t, Remote> Clients;
         WorldState Current;
@@ -497,6 +501,14 @@ namespace Zamin::Net {
         bool ServerReady = true, SceneChanged = false, SingleChange = false;
         double ServerToldAt = 0;
         uint32_t HostEventGen = 0;
+        // Lag compensation: the networked hitboxes' poses, a frame a tick (the oldest first).
+        struct RewindFrame
+        {
+            double Time = 0;
+            std::map<uint32_t, Pose> Poses;
+        };
+        std::deque<RewindFrame> Rewind;
+        double RewindWork = 0;
 
         // Client.
         std::deque<std::pair<uint32_t, WorldState>> Received;
@@ -1261,6 +1273,7 @@ namespace Zamin::Net {
         for (auto it = s.Entities.begin(); it != s.Entities.end();)
             it = Lookup(it->second) ? std::next(it) : s.Entities.erase(it);
         s.Current.clear();
+        s.Rewind.clear(); // (the old scenes' hitboxes)
         if (s.SingleChange) s.DestroyedSceneObjects.clear();
         s.SingleChange = false;
         for (auto& [client, r] : s.Clients)
@@ -1355,6 +1368,169 @@ namespace Zamin::Net {
         }
     }
 
+    // ===================================================================== lag compensation
+    uint64_t Session::ViewStamp() const
+    {
+        const Impl& s = *m_Impl;
+        if (m_Role != Role::Client || !s.HaveOffset) return 0;
+        const double delay = s.Stats.InterpolationDelay > 0 ? s.Stats.InterpolationDelay : 0.1;
+        const double view = Now() - s.ServerOffset - delay;
+        return view > 0 ? uint64_t(view * ViewStampsPerTick * double(s.TickRate)) : 0;
+    }
+
+    double Session::GetServerTime() const { return double(m_Impl->Tick) / double(std::max(1u, m_Impl->TickRate)); }
+
+    double Session::ViewTimeOf(uint32_t client, bool* clamped) const
+    {
+        const Impl& s = *m_Impl;
+        const double now = GetServerTime();
+        double view = now;
+        if (client && client == s_RpcSender && s_RpcViewTime >= 0) view = s_RpcViewTime;
+        else if (auto it = s.Clients.find(client); it != s.Clients.end() && it->second.ViewTime >= 0) view = it->second.ViewTime;
+        const double oldest = now - std::max(0.0, m_Settings.MaxRewindSeconds);
+        if (clamped) *clamped = view < oldest - 1e-9;
+        return std::clamp(view, oldest, now);
+    }
+
+    std::vector<std::pair<Entity, Pose>> Session::RewoundPoses(uint32_t client, double* seconds)
+    {
+        Impl& s = *m_Impl;
+        const double at = ViewTimeOf(client);
+        if (seconds) *seconds = GetServerTime() - at;
+        // The two recorded ticks around `at`.
+        const Impl::RewindFrame* before = nullptr;
+        const Impl::RewindFrame* after = nullptr;
+        for (const auto& frame : s.Rewind)
+        {
+            if (frame.Time <= at) before = &frame;
+            if (frame.Time >= at)
+            {
+                after = &frame;
+                break;
+            }
+        }
+        std::vector<std::pair<Entity, Pose>> out;
+        for (Scene* scene : Scenes())
+        {
+            auto& reg = scene->GetRegistry();
+            for (auto e : reg.view<NetworkIdentityComponent>())
+            {
+                Entity ent{ e, scene };
+                const auto& id = reg.get<NetworkIdentityComponent>(e);
+                if (!id.NetId || !HasHitbox(ent)) continue;
+                const auto& t = reg.get<TransformComponent>(e);
+                Pose pose{ t.Translation, t.Rotation, t.Scale };
+                // The client's own entities are where it has them now (predicted); the others where it saw them.
+                if (id.Owner != client || client == 0)
+                {
+                    auto a = before ? before->Poses.find(id.NetId) : std::map<uint32_t, Pose>::const_iterator();
+                    auto b = after ? after->Poses.find(id.NetId) : std::map<uint32_t, Pose>::const_iterator();
+                    const bool hasA = before && a != before->Poses.end(), hasB = after && b != after->Poses.end();
+                    if (hasA && hasB)
+                        pose = after->Time > before->Time ? Mix(a->second, b->second, float((at - before->Time) / (after->Time - before->Time))) : a->second;
+                    else if (hasA) pose = a->second;
+                    else if (hasB) pose = b->second;
+                }
+                out.push_back({ ent, pose });
+            }
+        }
+        return out;
+    }
+
+    RewoundHit Session::RewoundRaycast(uint32_t client, const glm::vec3& origin, const glm::vec3& direction, float maxDistance, Entity ignore, bool compensate)
+    {
+        const double start = Seconds();
+        RewoundHit hit;
+        if (m_Role == Role::Client) return hit;
+        double seconds = 0;
+        std::vector<std::pair<Entity, Pose>> poses;
+        if (compensate && m_Role == Role::Server) poses = RewoundPoses(client, &seconds);
+        else
+            for (Scene* scene : Scenes())
+                for (auto e : scene->GetRegistry().view<NetworkIdentityComponent, TransformComponent>())
+                    if (Entity ent{ e, scene }; HasHitbox(ent))
+                    {
+                        const auto& t = ent.GetComponent<TransformComponent>();
+                        poses.push_back({ ent, Pose{ t.Translation, t.Rotation, t.Scale } });
+                    }
+        if (compensate && m_Role == Role::Server) ViewTimeOf(client, &hit.Clamped);
+        hit.RewoundSeconds = seconds;
+        float best = maxDistance;
+        Hitbox struck;
+        for (const auto& [ent, pose] : poses)
+        {
+            if (ent == ignore) continue;
+            const Hitbox box = HitboxOf(ent, pose);
+            float distance = 0;
+            if (Raycast(box, origin, direction, best, distance) && (!hit.Hit || distance < hit.Distance))
+            {
+                hit.Hit = true;
+                hit.Target = ent;
+                hit.Distance = distance;
+                best = distance;
+                struck = box;
+            }
+        }
+        if (hit.Hit)
+        {
+            const glm::vec3 d = struck.Is2D() ? glm::vec3(glm::normalize(glm::vec2(direction)), 0.0f) : glm::normalize(direction);
+            hit.Point = (struck.Is2D() ? glm::vec3(glm::vec2(origin), struck.Center.z) : origin) + d * hit.Distance;
+        }
+        Impl& s = *m_Impl;
+        ++s.Stats.Rewinds;
+        s.Stats.LastRewindSeconds = seconds;
+        const double us = (Seconds() - start) * 1e6;
+        s.Stats.RewindUs += (us - s.Stats.RewindUs) / double(std::min<uint64_t>(s.Stats.Rewinds, 100));
+        if (m_ShowLagCompensation)
+        {
+            // The ray, every hitbox where the shooter saw it (cyan) and where it is now (red), the hit.
+            const float shown = 2.0f;
+            const glm::vec3 d = glm::length(direction) > 0 ? glm::normalize(direction) : glm::vec3(1, 0, 0);
+            DebugDraw::Line(origin, origin + d * (hit.Hit ? hit.Distance : maxDistance), hit.Hit ? DebugColor::Yellow : DebugColor::Gray, shown, false);
+            for (const auto& [ent, pose] : poses)
+            {
+                if (ent == ignore) continue;
+                const auto& t = ent.GetComponent<TransformComponent>();
+                const Hitbox then = HitboxOf(ent, pose), now = HitboxOf(ent, Pose{ t.Translation, t.Rotation, t.Scale });
+                if (glm::length(then.Center - origin) > maxDistance + 5.0f) continue;
+                DrawHitbox(now, DebugColor::Red, shown);
+                DrawHitbox(then, ent == hit.Target ? DebugColor::Green : DebugColor::Cyan, shown);
+                DebugDraw::Line(then.Center, now.Center, DebugColor::White, shown, false);
+            }
+            if (hit.Hit)
+            {
+                DebugDraw::Cross(hit.Point, 0.3f, DebugColor::Green, shown, false);
+                DebugDraw::Text(hit.Point + glm::vec3(0.3f, 0.5f, 0.0f), std::format("rewound {:.0f} ms{}", seconds * 1000.0, hit.Clamped ? " (capped)" : ""),
+                                DebugColor::Green, shown);
+            }
+        }
+        return hit;
+    }
+
+    Session::RewindScope::RewindScope(Session& session, uint32_t client)
+    {
+        for (auto& [ent, pose] : session.RewoundPoses(client, &m_Seconds))
+        {
+            auto& t = ent.GetComponent<TransformComponent>();
+            m_Saved.push_back({ ent, Pose{ t.Translation, t.Rotation, t.Scale } });
+            t.Translation = pose.Position;
+            t.Rotation = pose.Rotation;
+            t.Scale = pose.Scale;
+        }
+    }
+
+    Session::RewindScope::~RewindScope()
+    {
+        for (auto& [ent, pose] : m_Saved)
+            if (ent)
+            {
+                auto& t = ent.GetComponent<TransformComponent>();
+                t.Translation = pose.Position;
+                t.Rotation = pose.Rotation;
+                t.Scale = pose.Scale;
+            }
+    }
+
     // ===================================================================== RPCs
     bool Session::Call(Entity entity, const std::string& name, const json& args, bool graph, std::string* error)
     {
@@ -1373,6 +1549,7 @@ namespace Zamin::Net {
             w.VarU(netId);
             w.U8(flags);
             w.String(name);
+            if (type == Msg::ServerRpc) w.VarU(ViewStamp()); // lag compensation: when this client saw the world
             // Entity arguments by network id (a spawned entity's UUID is this side's own).
             json wire = args;
             const auto kinds = RefKinds(t);
@@ -1493,6 +1670,7 @@ namespace Zamin::Net {
                     if (type == uint8_t(Msg::ClientTick))
                     {
                         const uint32_t generation = uint32_t(in.VarU(32));
+                        const uint64_t view = in.VarU(64);
                         const uint32_t ack = uint32_t(in.VarU(32));
                         const size_t count = in.Count(MaxInputsPerMessage);
                         const uint32_t first = count ? uint32_t(in.VarU(32)) : 0;
@@ -1513,6 +1691,7 @@ namespace Zamin::Net {
                             }
                             // Inputs of another scene generation (it was still loading) move nothing.
                             const bool current = r.Ready && generation == s.Generation;
+                            if (view && current) r.ViewTime = double(view) / (ViewStampsPerTick * double(s.TickRate));
                             for (auto& [seq, v] : inputs)
                             {
                                 if (glm::length(v) > 1.001f)
@@ -1553,6 +1732,7 @@ namespace Zamin::Net {
                         const uint32_t netId = uint32_t(in.VarU(32));
                         const uint8_t flags = in.U8();
                         const std::string name = in.String(64);
+                        const uint64_t view = in.VarU(64);
                         json args;
                         bad = bad || !in.Ok() || (flags & ~RpcGraph) || !DecodeValue(in, args) || !in.AtEnd() || !args.is_array();
                         if (!bad)
@@ -1582,7 +1762,10 @@ namespace Zamin::Net {
                             if (why.empty())
                             {
                                 ++s.Stats.RpcsReceived;
+                                const double previousView = s_RpcViewTime;
+                                s_RpcViewTime = view ? double(view) / (ViewStampsPerTick * double(s.TickRate)) : -1.0;
                                 if (!Run(t, name, args, e.Client, why)) Log(std::format("RPC {} from client {} failed: {}", name, e.Client, why));
+                                s_RpcViewTime = previousView;
                             }
                             else
                             {
@@ -2172,6 +2355,7 @@ namespace Zamin::Net {
                 Writer w;
                 w.U8(uint8_t(Msg::ClientTick));
                 w.VarU(s.HaveGen);
+                w.VarU(ViewStamp());
                 w.VarU(s.Received.empty() ? 0 : s.Received.back().first);
                 // The inputs the server has not acknowledged yet (consecutive: the first's number, then the values).
                 const size_t count = std::min(s.Pending.size(), MaxInputsPerMessage);
@@ -2256,6 +2440,31 @@ namespace Zamin::Net {
         }
         s.Current = world;
         s.Stats.NetworkedEntities = world.size();
+        // Lag compensation: where every networked hitbox is at this tick (the snapshots' time).
+        {
+            Impl::RewindFrame frame;
+            frame.Time = GetServerTime();
+            for (Scene* scene : Scenes())
+            {
+                auto& reg = scene->GetRegistry();
+                auto record = [&](auto view) {
+                    for (auto ent : view)
+                        if (const auto& id = reg.get<NetworkIdentityComponent>(ent); id.NetId)
+                        {
+                            const auto& t = reg.get<TransformComponent>(ent);
+                            frame.Poses[id.NetId] = Pose{ t.Translation, t.Rotation, t.Scale };
+                        }
+                };
+                record(reg.view<NetworkIdentityComponent, CircleCollider2DComponent>());
+                record(reg.view<NetworkIdentityComponent, BoxCollider2DComponent>());
+                record(reg.view<NetworkIdentityComponent, SphereCollider3DComponent>());
+                record(reg.view<NetworkIdentityComponent, BoxCollider3DComponent>());
+                record(reg.view<NetworkIdentityComponent, CapsuleCollider3DComponent>());
+            }
+            s.Rewind.push_back(std::move(frame));
+            while (!s.Rewind.empty() && s.Rewind.front().Time < s.Rewind.back().Time - m_Settings.RewindHistorySeconds - 1e-9) s.Rewind.pop_front();
+            s.Stats.RewindFrames = s.Rewind.size();
+        }
         std::map<uint32_t, glm::vec3> views; // client -> the position of its first entity (where is ordered by network id)
         for (const auto& [netId, info] : where)
             if (info.second->Owner) views.try_emplace(info.second->Owner, info.first);

@@ -7,7 +7,9 @@
 // late joiners), the ArenaDirector keeps coins on the field (Net::Spawn) and starts a new round (the Arena again) every
 // RoundSeconds, and a player's Collect is a server RPC the server checks (the coin must be within reach of where the
 // server has the player) before it adds to the replicated Score and multicasts a Burst effect to everyone. Movement is
-// client-side predicted (NetworkTransformComponent Predict); the others are interpolated.
+// client-side predicted (NetworkTransformComponent Predict); the others are interpolated. Fire (F) is a hitscan shot
+// at the nearest other player: a server RPC the server checks with lag compensation (Net::RewoundRaycast: the hitboxes
+// where the shooter saw them, at most MaxRewindSeconds back) - a hit adds to the shooter's replicated Hits.
 //
 //   ZaminPlayer Projects/NetArena --server                  a dedicated server on port 7777 (no window)
 //   ZaminPlayer Projects/NetArena --connect 127.0.0.1:7777  a player (more than one: start it again)
@@ -50,11 +52,12 @@ namespace {
     }
 }
 
-// A player: moved by its owner (predicted), its score replicated; Collect is a server RPC, Burst a multicast one.
+// A player: moved by its owner (predicted), its score replicated; Collect and Shoot are server RPCs, Burst and Tracer
+// multicast ones.
 class NetPlayer : public ScriptableEntity
 {
 public:
-    int Score = 0;
+    int Score = 0, Hits = 0;
     glm::vec4 Tint{ 1.0f };
 
     void OnStart() override
@@ -112,6 +115,58 @@ public:
             m_Cooldown = 0.35f;
             Net::CallRpc(*this, "Collect");
         }
+        // Fire: a hitscan shot at the nearest other player, as this side shows it (interpolated); the bot fires now
+        // and then.
+        m_FireCooldown -= dt;
+        bool fire = Input::IsActionJustPressed("Fire");
+        if (BotMode()) fire = m_FireCooldown <= -0.6f;
+        if (fire && m_FireCooldown <= 0.0f)
+        {
+            const glm::vec3 at = Transform().Translation;
+            Entity nearest;
+            float best = 14.0f;
+            auto& registry = GetScene().GetRegistry();
+            for (auto e : registry.view<NativeScriptComponent, NetworkIdentityComponent>())
+                if (Entity other{ e, &GetScene() }; other != GetEntity() && dynamic_cast<NetPlayer*>(registry.get<NativeScriptComponent>(e).Instance))
+                    if (const float d = glm::length(glm::vec2(other.GetComponent<TransformComponent>().Translation - at)); d < best && d > 0.5f)
+                    {
+                        best = d;
+                        nearest = other;
+                    }
+            if (nearest)
+            {
+                m_FireCooldown = 0.5f;
+                const glm::vec3 direction = nearest.GetComponent<TransformComponent>().Translation - at;
+                Net::CallRpc(*this, "Shoot", at, glm::vec3(direction.x, direction.y, 0.0f));
+            }
+        }
+    }
+
+    // Server RPC (its owner calls it): a hitscan shot from where the shooter is (within reach of where the server has
+    // it) along `direction`, checked against the players as the shooter saw them (lag compensation).
+    void Shoot(glm::vec3 origin, glm::vec3 direction)
+    {
+        if (!Net::IsServer(*this) || glm::length(glm::vec2(origin - Transform().Translation)) > 2.0f || glm::length(direction) < 1e-3f) return;
+        const Net::RewoundHit hit = Net::RewoundRaycast(*this, origin, direction, 30.0f);
+        bool plain = hit.Hit;
+        if (auto* session = Net::SessionOf(*this))
+            plain = session->RewoundRaycast(Net::RpcSender(), origin, direction, 30.0f, GetEntity(), false).Hit;
+        const glm::vec3 end = hit.Hit ? hit.Point : origin + glm::normalize(direction) * 30.0f;
+        if (hit.Hit)
+        {
+            ++Hits;
+            ZM_INFO("NETARENA shot by client {}: hit client {} (rewound {:.0f} ms{}; without compensation: {})", Net::OwnerOf(*this),
+                    hit.Target.GetComponent<NetworkIdentityComponent>().Owner, hit.RewoundSeconds * 1000.0, hit.Clamped ? ", capped" : "", plain ? "hit" : "miss");
+        }
+        else ZM_INFO("NETARENA shot by client {}: miss (rewound {:.0f} ms)", Net::OwnerOf(*this), hit.RewoundSeconds * 1000.0);
+        Net::CallRpc(*this, "Tracer", origin, end, hit.Hit);
+    }
+
+    // Multicast RPC: the shot's tracer on every side (debug lines: --debug-draw / the editor's gizmos).
+    void Tracer(glm::vec3 from, glm::vec3 to, bool hit)
+    {
+        DebugDraw::Line(from, to, hit ? DebugColor::Green : DebugColor::Orange, 0.4f, false);
+        if (hit) Instantiate("Prefabs/Spark.zprefab", to);
     }
 
     // Server RPC (its owner calls it): the nearest coin within reach of where the server has this player.
@@ -151,7 +206,7 @@ public:
     static inline int s_Bursts = 0;
 
 private:
-    float m_Cooldown = 0.0f;
+    float m_Cooldown = 0.0f, m_FireCooldown = 1.0f;
     glm::vec2 m_BotMove{ 0.0f };
     bool m_Steering = false;
     int m_Misses = 0;
@@ -303,7 +358,10 @@ private:
 ZM_REGISTER_SCRIPT(NetPlayer,
     ZM_REPLICATED(NetPlayer, Score).Tooltip("Coins collected (the server's count, replicated)"),
     ZM_REPLICATED(NetPlayer, Tint).Tooltip("The player's colour (the server picks it by owner)"),
+    ZM_REPLICATED(NetPlayer, Hits).Tooltip("Hitscan hits (the server's count, with lag compensation)"),
     ZM_SERVER_RPC(NetPlayer, Collect).Tooltip("Picks up the nearest coin within reach (the server checks)"),
+    ZM_SERVER_RPC(NetPlayer, Shoot, "Origin", "Direction").Tooltip("A hitscan shot, checked against the players where the shooter saw them"),
+    ZM_MULTICAST_RPC(NetPlayer, Tracer, "From", "To", "Hit").Unreliable().Tooltip("The shot's tracer on every side"),
     ZM_MULTICAST_RPC(NetPlayer, Burst, "At").Unreliable().Tooltip("The burst effect where a coin was taken"))
 
 ZM_REGISTER_SCRIPT(NetSpark, ZM_FIELD_RANGE(NetSpark, Lifetime, 0.05f, 5.0f))

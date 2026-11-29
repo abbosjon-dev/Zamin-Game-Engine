@@ -22,6 +22,7 @@
 /// answer (and kicks it after SceneLoadTimeout). Late joiners get the server's scenes the same way. Networked
 /// entities in the DontDestroyOnLoad scene survive the change on every side.
 
+#include "Zamin/Network/NetHitbox.h"
 #include "Zamin/Network/NetTransport.h"
 #include "Zamin/Scene/SceneManager.h"
 #include "Zamin/Scene/Entity.h"
@@ -74,6 +75,23 @@ namespace Zamin::Net {
         /// Server: a client that has not loaded the server's scenes this many seconds after it was told to is
         /// kicked (DisconnectReason::LoadTimeout).
         double SceneLoadTimeout = 30.0;
+        /// Lag compensation (server): how much of the networked hitboxes' past it keeps (seconds), and how far back a
+        /// client's view may rewind them - a client whose view is older (more latency) is compensated only this much,
+        /// so a laggy shooter cannot hit where a target was long ago (the target's side of the trade-off). 0.3 s: a
+        /// round trip of 150-180 ms plus the 100 ms interpolation delay and a tick is compensated in full.
+        double RewindHistorySeconds = 1.0;
+        double MaxRewindSeconds = 0.3;
+    };
+
+    /// A raycast against the networked hitboxes as a client saw them (Session::RewoundRaycast).
+    struct RewoundHit
+    {
+        bool Hit = false;
+        Entity Target;                 ///< the entity hit (its hitbox: its collider)
+        glm::vec3 Point{ 0.0f };       ///< where the ray entered it (rewound)
+        float Distance = 0.0f;         ///< along the normalized direction
+        double RewoundSeconds = 0;     ///< how far back the hitboxes were (0: now)
+        bool Clamped = false;          ///< the client's view was older than MaxRewindSeconds: rewound only that far
     };
 
     /// A scene of the networked game: the server's set (GetScenes), the first one loaded Single, the others
@@ -119,6 +137,10 @@ namespace Zamin::Net {
         uint64_t SceneChanges = 0;        ///< scene changes this side went through
         double LastSceneLoadMs = 0;       ///< the last change: server - its own load; client - told to ready
         uint64_t LoadTimeouts = 0;        ///< server: clients kicked for not loading in time
+        uint64_t Rewinds = 0;             ///< server: rewound raycasts / scopes
+        double LastRewindSeconds = 0;     ///< server: how far back the last one went
+        double RewindUs = 0;              ///< server: the average cost of one (microseconds)
+        size_t RewindFrames = 0;          ///< server: ticks of hitbox history kept
     };
 
     /// A client as the server sees it.
@@ -238,6 +260,42 @@ namespace Zamin::Net {
         bool IsSceneReady() const;
         /// @}
 
+        /// @name Lag compensation (server)
+        /// The server keeps RewindHistorySeconds of the networked hitboxes (every entity with a Network Identity and a
+        /// collider) and can rewind them to the time a client saw - its interpolation time, which every client sends
+        /// with its input and with every server RPC it calls - so a hit check of that client's shot sees the targets
+        /// where the shooter saw them. Clamped to MaxRewindSeconds; the client's own entities are not rewound.
+        /// @{
+        /// The server's time: the tick / the tick rate (seconds).
+        double GetServerTime() const;
+        /// The server time `client` saw: inside an RPC that client called, when it called it; else its latest input.
+        /// Clamped to [now - MaxRewindSeconds, now]; `clamped` (optional): it was older. Now for an unknown client.
+        double ViewTimeOf(uint32_t client, bool* clamped = nullptr) const;
+        /// The networked hitboxes as `client` saw them (compensate false: as they are now); `ignore`: an entity left
+        /// out (the shooter). Server, host or no session (then: now).
+        RewoundHit RewoundRaycast(uint32_t client, const glm::vec3& origin, const glm::vec3& direction, float maxDistance, Entity ignore = {}, bool compensate = true);
+        /// Every networked entity with a hitbox and where `client` saw it (its own: where it is now).
+        std::vector<std::pair<Entity, Pose>> RewoundPoses(uint32_t client, double* seconds = nullptr);
+        /// While it lives, the networked entities with hitboxes stand where `client` saw them (their transforms; the
+        /// physics bodies stay): game code measures against them; restored when it ends.
+        class RewindScope
+        {
+        public:
+            RewindScope(Session& session, uint32_t client);
+            ~RewindScope();
+            RewindScope(const RewindScope&) = delete;
+            RewindScope& operator=(const RewindScope&) = delete;
+            double GetSeconds() const { return m_Seconds; } ///< how far back
+        private:
+            std::vector<std::pair<Entity, Pose>> m_Saved;
+            double m_Seconds = 0;
+        };
+        /// Debug drawing of every rewound raycast (DebugDraw, 2 s): the ray, the hitbox where the shooter saw it
+        /// (cyan), where it is now (red) and the hit point.
+        void SetShowLagCompensation(bool show) { m_ShowLagCompensation = show; }
+        bool GetShowLagCompensation() const { return m_ShowLagCompensation; }
+        /// @}
+
         /// @name RPCs
         /// @{
         /// Calls an RPC of the entity's script: a C++ method registered with ZM_SERVER_RPC / ZM_CLIENT_RPC /
@@ -298,6 +356,8 @@ namespace Zamin::Net {
         void ClientScenePump(double now);
         void ClientSceneChanged(double now);
         void ServerSceneChanged(double now);
+        // Client: the server time it shows the others at (its interpolation time), in 1/256 ticks (0: not known yet).
+        uint64_t ViewStamp() const;
 
         Role m_Role = Role::None;
         Scene* m_Scene = nullptr;
@@ -309,6 +369,7 @@ namespace Zamin::Net {
         bool m_Reconnecting = false;
         DisconnectReason m_LastReason = DisconnectReason::None;
         LinkConditioner* m_Conditioner = nullptr;
+        bool m_ShowLagCompensation = false;
         std::function<glm::vec2(Entity)> m_InputSource;
         std::function<void(const std::string&)> m_LogSink;
         std::deque<SessionLogEntry> m_Log;

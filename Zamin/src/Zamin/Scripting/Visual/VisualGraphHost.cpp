@@ -1,6 +1,7 @@
 #include "VisualGraphHost.h"
 #include "VisualGraphBytecode.h"
 #include "Zamin/Core/Profiler.h"
+#include "Zamin/Network/Net.h"
 #include "Zamin/Network/NetSession.h"
 #include "Zamin/Project/Project.h"
 #include "Zamin/Scene/SceneManager.h"
@@ -300,6 +301,17 @@ namespace Zamin {
                 if (!Net::IsServer(GetScene())) return V{ { "Value", 0ull } }; // only the server spawns: nothing on a client
                 Entity spawned = session ? session->Spawn(s("Path"), vec("Position"), uint32_t(owner)) : Instantiate(s("Path"), vec("Position"));
                 return V{ { "Value", spawned ? (uint64_t)spawned.GetUUID() : 0ull } };
+            }
+            if (k == "Net.RewoundRaycast")
+            {
+                // Client -1: the client of the RPC running now (the shooter); the graph's own entity is left out.
+                const double client = a.at("Client").get<double>();
+                if (client > 4294967295.0) throw std::runtime_error("Net.RewoundRaycast: Client must be a client id or -1");
+                Net::RewoundHit hit;
+                if (session) hit = session->RewoundRaycast(client < 0 ? Net::RpcSender() : uint32_t(client), vec("Origin"), vec("Direction"), f("Distance"), GetEntity());
+                else hit = Net::RewoundRaycast(*this, vec("Origin"), vec("Direction"), f("Distance"));
+                return V{ { "Hit", hit.Hit }, { "Entity", hit.Target ? (uint64_t)hit.Target.GetUUID() : 0ull }, { "Point", value(hit.Point) },
+                          { "Distance", hit.Distance }, { "Rewound", hit.RewoundSeconds } };
             }
             if (k == "Net.ServerLoadScene")
             {

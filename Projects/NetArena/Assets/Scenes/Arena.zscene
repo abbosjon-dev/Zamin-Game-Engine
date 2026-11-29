@@ -241,7 +241,7 @@
         "Scale": [0.36, 0.36, 1.0]
       },
       "Text": {
-        "Text": "WASD / stick: move   Space: collect a coin   H: horn",
+        "Text": "WASD / stick: move   Space: collect a coin   F: fire   H: horn",
         "Color": [0.55, 0.6, 0.75, 1.0],
         "Kerning": 0.0,
         "LineSpacing": 0.0,

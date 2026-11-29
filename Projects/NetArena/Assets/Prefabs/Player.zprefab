@@ -35,6 +35,18 @@
                 "FlipX": false,
                 "FlipY": false
             },
+            "CircleCollider2D": {
+                "Offset": [
+                    0.0,
+                    0.0
+                ],
+                "Radius": 0.5,
+                "Density": 1.0,
+                "Friction": 0.5,
+                "Restitution": 0.0,
+                "RestitutionThreshold": 0.5,
+                "IsSensor": true
+            },
             "NetworkIdentity": {
                 "AlwaysRelevant": false,
                 "RelevanceRadius": 0.0

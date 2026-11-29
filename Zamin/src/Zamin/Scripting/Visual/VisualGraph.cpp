@@ -289,6 +289,7 @@ add("Net.Despawn", "Networking", { E("In"), EntityPin() }, { E("Then") });
 // raycast against the networked hitboxes as the client saw them: Client 0 / the RPC's sender by default).
 add("Net.ServerLoadScene", "Networking", { E("In"), S("Path", "Scenes/Level.zscene"), B("Additive") }, { E("Then"), B("Value") });
 add("Event.NetworkSceneLoaded", "Networking", {}, { E("Then"), N("Client"), N("Generation"), S("Scene") });
+add("Net.RewoundRaycast", "Networking", { V("Origin"), V("Direction"), N("Distance", 100), N("Client", -1) }, { B("Hit"), EntityPin("Entity"), V("Point"), N("Distance"), N("Rewound") }, true);
 add("PlaySound","Audio",{E("In"),S("Path"),N("Volume",1),N("Pitch",1)},{E("Then")});
 
 add("Gameplay.Input", "Gameplay input", { EntityPin(), S("Move", "Move"), S("Jump", "Jump"), S("Sprint", "Sprint"), B("Enabled", true) }, { V("Move", 2), V("Look", 2), B("Jump"), B("JumpHeld"), B("Sprint"), B("Enabled") }, true);

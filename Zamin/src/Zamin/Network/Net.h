@@ -78,6 +78,32 @@ namespace Zamin::Net {
         return false;
     }
 
+    /// Server (in a server RPC: lag compensation): a raycast against the networked hitboxes as the RPC's client saw
+    /// them (rewound to its view, at most MaxRewindSeconds back), this script's entity left out; without a session (or
+    /// on the host's own call) as they are now. A client gets no hit.
+    inline RewoundHit RewoundRaycast(ScriptableEntity& self, const glm::vec3& origin, const glm::vec3& direction, float maxDistance)
+    {
+        Session* s = SessionOf(self);
+        if (s) return s->RewoundRaycast(RpcSender(), origin, direction, maxDistance, self.GetEntity());
+        RewoundHit hit; // (no session: the hitboxes now)
+        float best = maxDistance;
+        Scene& scene = self.GetScene();
+        for (auto e : scene.GetRegistry().view<NetworkIdentityComponent>())
+            if (Entity ent{ e, &scene }; ent != self.GetEntity() && HasHitbox(ent))
+            {
+                const auto& t = ent.GetComponent<TransformComponent>();
+                const Hitbox box = HitboxOf(ent, Pose{ t.Translation, t.Rotation, t.Scale });
+                if (float d = 0; Raycast(box, origin, direction, best, d))
+                {
+                    hit.Hit = true;
+                    hit.Target = ent;
+                    hit.Distance = best = d;
+                    hit.Point = origin + glm::normalize(box.Is2D() ? glm::vec3(glm::vec2(direction), 0.0f) : direction) * d;
+                }
+            }
+        return hit;
+    }
+
     /// Server: destroys a networked entity on every side; without a session a plain Destroy.
     inline void Despawn(ScriptableEntity& self, Entity entity)
     {

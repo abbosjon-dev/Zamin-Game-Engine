@@ -49,6 +49,13 @@
                 ]
             },
             {
+                "Name": "Fire",
+                "Bindings": [
+                    "Key:F",
+                    "Gamepad:X"
+                ]
+            },
+            {
                 "Name": "Horn",
                 "Bindings": [
                     "Key:H",

@@ -4166,6 +4166,8 @@ namespace Zamin {
             { "Hamma tomonda yuklash", "Load on every side" },
             { "tayyor ({} | {:.0f} ms)", "ready ({} | {:.0f} ms)" },
             { "Yuklamoqda", "Loading" },
+            { "Kechikish kompensatsiyasini ko'rsatish", "Show lag compensation" },
+            { "{} ta orqaga qaytarish, oxirgisi {:.0f} ms, {:.1f} mks", "{} rewinds, the last {:.0f} ms back, {:.1f} us each" },
             { "Sessiya jurnali", "Session log" },
             { "Xavfsizlik", "Security" },
             { "Shifrlangan: {}", "Encrypted: {}" },

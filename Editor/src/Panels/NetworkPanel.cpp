@@ -48,6 +48,7 @@ namespace Zamin {
             // A scene the host loads on every side (Session::LoadScene) from the panel.
             std::string LoadPath;
             bool LoadAdditive = false;
+            bool ShowRewinds = false; // the lag compensation debug view (DebugDraw in the viewport)
         } s;
 
         // A client process: ZaminPlayer <project> --connect 127.0.0.1:<port> --scene <scene> (--headless, conditioner,
@@ -228,6 +229,13 @@ namespace Zamin {
                 if (s.Session->LoadScene(s.LoadPath, s.LoadAdditive ? LoadSceneMode::Additive : LoadSceneMode::Single, &why)) s.Error.clear();
                 else s.Error = why;
             }
+            // Lag compensation: the rewound hit checks of the clients' shots.
+            if (ImGui::Checkbox(Tr("Kechikish kompensatsiyasini ko'rsatish###Show lag compensation"), &s.ShowRewinds)) s.Session->SetShowLagCompensation(s.ShowRewinds);
+            GraphLayout::Record(Tr("Kechikish kompensatsiyasini ko'rsatish###Show lag compensation"));
+            ImGui::SameLine();
+            ImGui::TextDisabled("%s", TrFormat("{} ta orqaga qaytarish, oxirgisi {:.0f} ms, {:.1f} mks", stats.Rewinds, stats.LastRewindSeconds * 1000.0, stats.RewindUs).c_str());
+            GraphLayout::RecordValue("network/rewinds", double(stats.Rewinds));
+            GraphLayout::RecordValue("network/lastRewindMs", stats.LastRewindSeconds * 1000.0);
             if (ImGui::BeginTable("clients", 8, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit))
             {
                 for (const char* column : { "ID", "Address", "RTT", "Loss", "Down KB/s", "Up KB/s", "Entities", "Scene" }) ImGui::TableSetupColumn(column);

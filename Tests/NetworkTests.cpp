@@ -1144,6 +1144,7 @@ TEST(NetPredictionAndReconciliationConvergeUnderLatencyAndLoss)
     Writer cheat;
     cheat.U8(10);
     cheat.VarU(0); // the scene generation
+    cheat.VarU(0); // the client's view time
     cheat.VarU(0);
     cheat.VarU(1);
     cheat.VarU(1000000);
@@ -1196,6 +1197,7 @@ TEST(NetRpcsRunWhereTheyShouldAndInvalidCallsAreRejected)
         m.VarU(netId);
         m.U8(0);
         m.String(name);
+        m.VarU(0); // the client's view time (lag compensation: none)
         EncodeValue(m, args);
         return m.Data();
     };

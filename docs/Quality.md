@@ -5,6 +5,163 @@ the end of the M22 "Quality and tests" milestone (sanitizers, coverage, formatti
 actually measured on this computer (4 vCPU, 15 GB RAM, Ubuntu 24.04, GCC 13.3, Clang 18.1, Mesa llvmpipe - no GPU).
 The tests and how to run them: [Testing.md](Testing.md); performance: [Performance.md](Performance.md).
 
+## Long sessions and crash recovery (2026-11-29)
+
+The "Product quality" row of the roadmap ([TASKS.md](TASKS.md)): long sessions and crash / recovery measured on this
+computer (GCC 13 Debug `build/`, Mesa llvmpipe, Xvfb). An OS / driver matrix is out of scope here: everything below
+ran on one Linux container (Ubuntu 24.04, kernel 6.18, no GPU) - other distributions, drivers and real GPUs are not
+measured.
+
+### What existed before (audit)
+
+| Area | Before this work | Gap found |
+|---|---|---|
+| Crash handler | the Player: report (reason, backtrace, modules, last log lines) + crash window (`CrashHandler`) | the **editor had none** - a crash in a game module during Play killed it without a report |
+| Autosave / recovery | editor autosave every N minutes, lock file, recovery prompt on the next start | no safety copy right before Play (the moment game code starts running); an exception from game code ended the editor |
+| Atomic saves | scenes, prefabs, worlds, cells, checkpoints, game saves, preferences (`WriteTextFileAtomic`) | `.zmeta` (asset UUIDs), the project settings panel's `.zproject`, materials, physics materials, localization tables, particle presets, clips, scene reference rewrites, the binary scene cache and the graph cook cache were written in place; `WriteBinaryFile` reported success before its buffered end was flushed; the autosave writer ignored a failed close; a crash left `*.tmp-*` files behind for ever |
+| Corrupt files | `SceneRecovery::Salvage` (partial scene recovery), corrupt cells at run time | a corrupt `.zworld` and `.zgraph` were silent in the log (only a line inside a panel) |
+| Full disk | - (never tested) | a failed Ctrl+S said nothing to the user; an export whose launcher could not be written was reported as a success |
+| Sanitizers | `Tests/sanitize.sh` (ASan / UBSan / LSan): unit tests, 60-frame smoke runs | never over a long session |
+| Long sessions | `Tests/slice_bench.py --soak` (the slices' attract loop: RSS only) | no heap, GL object, descriptor or thread numbers; no editor or network session; no slope analysis |
+
+### Long sessions - method
+
+`Tests/soak.py` ([Testing.md](Testing.md#5b-long-session-soak---testssoakpy)) runs the player (LanternKeeper,
+BeaconPass, Breakout with their bots), the editor (a scripted session on Showcase3D and WorldWorkshop3D with real
+Play / Stop clicks) and a server with two clients (one restarted again and again) while each process samples itself.
+A leak is judged on the **steady window** - after a warm-up of 20 % of the run (at least 20 s, at most 10 minutes) - by
+the slope of a least-squares line; a metric fails only when both its slope and its growth over the window pass the
+limit (the slope finds a slow leak in a long run, the growth floor keeps a short run's noise from failing it):
+
+| Metric | Fails when |
+|---|---|
+| resident memory (RSS) | slope > 12 MiB/h **and** growth > 8 MiB |
+| heap in use (`mallinfo2`: in-use chunks + mmapped blocks) | slope > 6 MiB/h **and** growth > 4 MiB |
+| GL objects (textures, buffers, VAOs, framebuffers, programs, queries, syncs the engine made and did not delete) | slope > 30 /h **and** growth > 8 |
+| file descriptors | the window's maximum is more than 2 over its first sample (a descriptor leak is a step, not a slope) |
+| threads | the same, more than 2 |
+| frame time p95 | the last third's median over 1.5 x the first third's + 5 ms |
+| also | a crash, a crash report, an ERROR / CRITICAL / assertion / sanitizer line in a log, a missed click, an entity count that changes between editor cycles |
+
+### Long sessions - results
+
+**The 60-minute run** (`Tests/soak.py --profile long --interval 20 --games LanternKeeper --projects Showcase3D --parallel`,
+the three modes at the same time; a sanitizer build ran next to it at low priority for most of the hour, so the frame
+times are a loaded machine's - the leak gates do not depend on them). The steady window is the last ~50 minutes:
+
+| Process | Samples | RSS start -> end of window, slope | Heap, slope | GL objects | fds | threads | Frame p95 (first -> last third) | What it did |
+|---|---|---|---|---|---|---|---|---|
+| player, LanternKeeper | 179 | 334.8 -> 333.7 MiB, -0.56 MiB/h | 221.0 -> 220.8 MiB, +0.55 MiB/h | 80 -> 80 | 12 -> 12 | 18 -> 18 | 39.0 -> 39.7 ms | 93 scene loads, 341 saves, 31 transfer / save loads |
+| editor, Showcase3D | 72 | 439.7 -> 439.4 MiB, -0.15 MiB/h | 277.8 -> 278.0 MiB, +0.25 MiB/h | 209 -> 209 (212 while one of the other scenes is open) | 13 -> 13 | 21 -> 21 | 268 -> 287 ms (Debug, llvmpipe, 1280x800) | 72 cycles: 72 Play / Stop + 72 clicked Play / Stop, 72 hot reloads, 72 reimports, 72 saves, prefab mode, code and graph editors, 72 scene switches |
+| server, NetArena | 180 | 49.0 -> 48.3 MiB, -0.32 MiB/h | 3.23 -> 3.25 MiB, +0.01 MiB/h | 0 | 4 -> 4 | 1 -> 1 | 38.8 -> 39.5 ms (30 Hz ticks) | 29 client restarts (15 SIGKILL, 14 SIGTERM), all reconnected; 10 241 coins collected |
+| client A, NetArena | 180 | 47.5 -> 47.0 MiB, -0.18 MiB/h | 3.24 -> 3.54 MiB, +0.36 MiB/h | 0 | 4 -> 4 | 1 -> 1 | 21.4 -> 21.6 ms | the whole hour connected |
+
+Every slope is one to two orders of magnitude under its limit; no descriptor, thread or GL object step; no crash, no
+error line. Plots: `soak-player-LanternKeeper.png`, `soak-editor-Showcase3D.png`, `soak-net-NetArena.png` (written by
+the run next to its samples). The 15-minute run of every scenario (BeaconPass and WorldWorkshop3D too) was flat as
+well, except that BeaconPass's RSS rose in steps (290 -> 303.5 MiB, slope 19.6 MiB/h, under the 8 MiB growth floor)
+while its heap stayed flat - so a 40-minute BeaconPass run followed: RSS 299.6 -> 302.5 MiB over its window (slope +1.9
+MiB/h, a plateau: new shader variants and driver memory in the first minutes), heap +3.2 MiB/h, GL objects 431 -> 431.
+WorldWorkshop3D's editor (43 cycles, each unloading and loading all 36 world cells) +0.08 MiB.
+
+**Under ASan + UBSan** (`build-asan`: `-DZAMIN_SANITIZE=address,undefined`, RelWithDebInfo; the player, the editor and
+the four game modules instrumented; `Tests/sanitize.sh`'s options and suppressions, `detect_leaks=1`):
+`Tests/soak.py --build build-asan --sanitizer --minutes 3 --parallel` - every mode, 3 minutes a scenario (LanternKeeper,
+BeaconPass, Breakout, the editor on Showcase3D and WorldWorkshop3D with clicked Play / Stop, a server with 10 client
+restarts): **0 AddressSanitizer / UndefinedBehaviorSanitizer reports, 0 LeakSanitizer reports at exit** (every process
+exited 0; a report would have made it exit 1 / 23 and its line fails the run). With `--sanitizer` the RSS / heap gates
+are off (ASan's allocator keeps freed memory in quarantine: RSS climbs to ~1.4 GB and `mallinfo2` reads 0); descriptors,
+threads, GL objects and the click / cycle checks stay on. The build had 8 warnings, all GCC 13 false positives inside
+libstdc++ at `-O2` with the sanitizers (`-Warray-bounds` in `std::vector` initializer-list assignment of one element,
+`-Wmaybe-uninitialized` in `std::regex`); the Debug build has none.
+
+### Fault-injection matrix
+
+`Tests/crash_recovery_test.py` ([Testing.md](Testing.md#5c-crash-and-recovery---testscrash_recovery_testpy)), each case
+in a private project copy. A full disk is an `LD_PRELOAD` library (`Tests/fault/enospc_preload.c`: `ENOSPC` from
+`write` / `writev` / `pwrite` / `copy_file_range` / `sendfile` for chosen paths) and, once, a real 1 MiB tmpfs (root);
+"mid-write" kills use the same library's slow mode (64 KiB at a time) so SIGKILL lands while a temporary file is half
+written - the test checks that one was really left.
+
+| Case | Fault | Expected | Result |
+|---|---|---|---|
+| `kill-mid-save` | SIGKILL x6 while the 2 500-entity scene's temporary file is half written (`ZAMIN_EDITOR_SOAK_STEPS=edit,save`) | the scene file is the old or the new one, never torn; the next start deletes the leftover | **pass**: 6 / 6 kills landed mid-write, 6 / 6 files valid JSON with all entities (2 502 / 2 504), every leftover deleted on the next start |
+| `kill-autosave` | an unsaved edit + its autosave, then SIGKILL | scene file untouched; the next start offers the copy; restored + saved = the edit | **pass** (the prompt: `recovery-prompt-after-kill9.png`) |
+| `game-crash-segv` | the game's C++ module writes to address 0x10 30 frames into Play, after an unsaved edit | crash report (reason, Play-mode context, the module's frame, last log lines); scene file untouched; the copy written before Play offered and restored; play state discarded | **pass**: SIGSEGV, report names `CrashProbe::OnUpdate`, restored position (0, 4, 0) = the edit without the game's movement |
+| `game-crash-throw` | the module throws `std::runtime_error` out of `OnUpdate` | the editor survives: Play stops with an error, the editor goes on, no crash report | **pass** |
+| `game-crash-abort` | the module calls `abort()` | SIGABRT report in Play mode | **pass** |
+| `player-crash-report` | `ZAMIN_PLAYER_CRASH_TEST` segv / exception / assert | every section: program, game, engine, time, reason, signal, PID, backtrace, last log lines, modules, end marker | **pass** (3 / 3) |
+| `disk-full-save` | `ENOSPC` for the scene folder (shim) and a full 1 MiB tmpfs | a clear error, the scene file and the autosave copy whole, the editor goes on | **pass** (shim and tmpfs) |
+| `disk-full-export` | the export folder full after 64 KiB; only the launcher script unwritable | the export fails with the reason, the project untouched | **pass** after the fix (before: the launcher case was reported as "Game exported") |
+| `corrupt-files` | a corrupt `.zproject` (player, editor), a scene cut in half, a corrupt `.zgraph`, a `.zworld` cut short (editor, player) | a clear error naming the file, salvage where it exists, no crash | **pass**: the scene salvage kept 30 of 61 entities and copied the broken file aside; graph and world errors named after the fix |
+| `kill-import` | SIGKILL while Showcase3D's `.zmeta` files are written (slow) | every `.zmeta` whole; the next start finishes the import and keeps the UUIDs already written | **pass** (9 before the kill, 78 after, UUIDs kept) |
+| `kill-cell-save` | SIGKILL while WorldWorkshop3D's cells / anchor are written | every cell and scene file valid; the next start opens the world and deletes the leftovers | **pass** (36 cells) |
+| `kill-cook` | SIGKILL while VisualWorkshop's export writes its cook cache | the next export succeeds | **pass** |
+
+### Bugs found and fixed
+
+1. **The editor had no crash handler.** A crash in a game's C++ module during Play ended the editor with no report.
+   Now `EditorLayer::InstallCrashHandler` writes the report next to the editor's logs and starts the crash window (the
+   player's `--crash-dialog`); a new report line, `Context:` (`CrashHandler::SetContext`, async-signal-safe double
+   buffer), says what the editor was doing - "Play mode: the game's code was running ... its unsaved edits are in
+   .zamin/autosave/..." (screenshot `editor-crash-dialog.png`).
+2. **Unsaved edits could be lost to a crash in Play.** The autosave runs every few minutes and never during Play, so a
+   crash minutes after the last copy lost the edits since. `OnScenePlay` now writes the safety copy first (when the
+   scene has changes the copy does not); `game-crash-segv` checks the edit comes back and the game's movement does not.
+3. **An exception from game code ended the editor** (`std::terminate`). The runtime update and the scene start are
+   guarded: Play stops with an error and a viewport message, the editor goes on (`game-crash-throw`).
+4. **Non-atomic writers of user data**: `.zmeta` (asset UUIDs - a torn one loses the asset's identity and every
+   reference to it), the project settings panel's `.zproject`, materials, physics materials, localization tables,
+   particle presets, sprite / property clips, the scene-reference rewrites after a move, `AssetFiles` reference
+   rewrites, the asset registry snapshot, the binary scene cache and the graph cook cache now go through
+   `WriteTextFileAtomic` / the new `WriteBinaryFileAtomic`. (Found by reading every writer; `kill-import` and
+   `kill-cook` guard the import and the cook.)
+5. **`FileSystem::WriteBinaryFile` reported success before the data was on disk**: its `return (bool)out` came before
+   the stream's destructor flushed the last buffer, so a full disk at the end of a file was a "successful" truncated
+   write. It now flushes and closes first (unit test `AtomicBinaryWriteReplacesWholeOrNotAtAll`).
+6. **The autosave writer ignored a failed close** (`EditorAutosave::WriteFileAtomic`): with a full disk a truncated
+   copy was renamed over the previous good one. It now uses `WriteTextFileAtomic` (checks the flush and the close,
+   keeps the old file on failure).
+7. **A failed Ctrl+S was silent** (only a low-level "could not write" line): now an error names the file and says the
+   file on disk is unchanged, plus a viewport message (`disk-full-save`).
+8. **The export reported success with an unwritable launcher**: the launcher script's write was unchecked, and `strip`
+   failing with "No space left on device" was a warning. Both now fail the export (`disk-full-export`; before the fix
+   the case ended in "Game exported").
+9. **A crash left temporary files of interrupted saves next to the originals for ever.** On a start after a crash
+   (the lock file) `EditorAutosave::RemoveInterruptedWrites` deletes `<name>.tmp*` files that sit next to their
+   `<name>` (never a lone `.tmp`, never under Build / Binaries); unit test and `kill-mid-save` / `kill-cell-save`.
+10. **Corrupt world / graph files were silent in the log**: the World panel and the player name the `.zworld` and say
+    the game runs without its cells; the graph editor names the `.zgraph` it could not open.
+11. **A network client kept the id of every entity the server ever destroyed** (`Session::Impl::Gone`). Found while
+    looking for the cause of the NetArena client's small heap slope in the soak (+0.36 MiB/h, under the gate): the
+    client marks an id "destroyed on the server" when a snapshot removes it and drops the mark when it removes the
+    entity, but the same removal comes again in the next deltas until the server has the ack, and each repeat added the
+    id back after the entity was gone - nothing removed it then. Now a removal is marked only for an entity still on
+    the client; `SessionStats::RemovalRecords` shows the count (`removal_records` in the soak samples: 0 for the whole
+    30-minute run after the fix). Unit test `NetDestroyedEntityRecordsStayBoundedOverALongSession` (120 pickups spawned
+    and destroyed under 20 % loss): before the fix **119** records were left, now **0**. It was not the main part of the
+    client's slope, though: after the fix the 30-minute run still shows +0.26 MiB over its window (3.11 -> 3.37 MiB,
+    decelerating). A 5-minute `valgrind --tool=massif` profile of the client puts most of what grows in the log's ring of
+    the last 2 000 messages filling up (bounded by design) and in allocations inside the NetArena module's RPC handlers
+    (no symbols in the sample's module); it is far under the gate and not chased further.
+12. **"hozirgina" / "kecha" (just now / yesterday) were untranslated** in the English editor (the recovery prompt's
+    times) - seen on the recovery prompt screenshot.
+13. **`Tests/cook_export_test.sh` left its ~250 MB work folder in /tmp on every run** (16 of them, about 4 GB, filled the
+    disk during this work): the folder it makes itself is deleted once every check passed (kept on a failure, its path
+    printed).
+
+### Limitations
+
+- One machine, one OS: no OS / driver matrix, no real GPU (llvmpipe). GL object counts are the engine's own calls; the
+  driver's internal allocations show only in RSS.
+- The editor survives a C++ **exception** from game code; a **signal** (SIGSEGV, abort) in game code still ends the
+  process - recovery is the crash report plus the safety copy written before Play, offered on the next start. Running
+  game code in a separate process (as the network clients do) is not done.
+- Atomic writes are rename-based without `fsync`: they survive a process crash or SIGKILL (the page cache keeps the
+  data), not a power cut in the same second.
+- SIGTERM still ends the editor at once (no last autosave): the lock file and the autosave copy cover it as a crash.
+- The editor session is scripted inside the editor (`ZAMIN_EDITOR_SOAK`); only Play / Stop are real mouse clicks.
+
 ## Final regression (M25, 2026-11-09)
 
 After all 500 tasks (`c2b82dd` + a hot reload fix). Every build from scratch or fully configured; the ctest suites in

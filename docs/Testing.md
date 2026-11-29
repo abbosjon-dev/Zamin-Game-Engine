@@ -22,6 +22,7 @@ scripts. Numbers and measured results: [Quality.md](Quality.md).
 | Formatting | `Tests/format_check.sh` (changed lines) | seconds |
 | World partition v2 (sources, priorities, budgets, persistence, edit-time cells) | `./build/bin/ZaminTests --filter 'World*'`, `ctest --test-dir build -R 'BenchWorldSmoke|WorldScaleFlythrough'`, `xvfb-run -a -s '-screen 0 1600x1000x24 -nolisten tcp' python3 Tests/world_editor_test.py` | ~1 s, ~3 minutes, ~2 minutes |
 | Networking (transport, session, RPCs, graph networking nodes, NetArena) | `./build/bin/ZaminTests --filter Net`, `ctest --test-dir build -R 'NetworkIntegration|BenchNetSmoke|SampleNetArena'`, `xvfb-run -a -s '-screen 0 1600x1000x24 -nolisten tcp' python3 Tests/network_editor_test.py` | ~1 s, ~1 minute, ~2 minutes |
+| Long sessions (leaks, growth, crashes over time), saving, autosave, crash handling | `python3 Tests/soak.py` (ctest `Soak`; `--profile long` for 60 minutes a scenario), `python3 Tests/crash_recovery_test.py` (ctest `CrashRecovery`) | ~8 minutes, ~5 minutes |
 | Documentation, a component, the script API or a player option | `Tests/docs_check.py` (after a component change first `Tests/docs_components.py --update docs/Components.md`), `Tests/docs_snippets.py` | ~1 s, ~5 s |
 | Everything (with the GUI tests) | `ctest --test-dir build` (`-LE gui` - the quick ones, `-L gui` - editor/export) | ~10 minutes |
 
@@ -230,6 +231,42 @@ and plays the exported games (`<export>/<Game>.sh`) with `samples_test.py --expo
 six games and the smoke of the older samples. `Tests/samples_bench.py` measures each sample's frame time, the number
 of entities in the scene and its most expensive parts ([Samples.md](Samples.md#performance)).
 
+## 5b. Long-session soak - `Tests/soak.py`
+
+The player, the editor and a networked session run for a set time and every process samples itself every few seconds
+(`ZAMIN_SOAK_SECONDS=<s>`, `ZAMIN_SOAK_FILE=<file.jsonl>`, `Zamin/Core/SoakStats.h`): resident memory, the heap in use
+(glibc `mallinfo2`), the engine's live OpenGL objects by kind (every `glGen*` / `glDelete*` of the engine is counted,
+`Platform/OpenGL/GLObjects.h`), file descriptors, threads, the active scene's entities and the frame-time p50 / p95 / p99
+/ max since the last sample. A leak is judged by slope: a least-squares line through the samples after the warm-up,
+with the thresholds in [Quality.md](Quality.md#long-sessions-and-crash-recovery-2026-11-29).
+
+| Mode | What runs |
+|---|---|
+| `player` | LanternKeeper and BeaconPass in their attract loops (`ZAMIN_DEMO=1`: menu, levels, victory, menu - scene changes, shrine / checkpoint saves, the hero's transfer document saved and loaded), Breakout's C++ bot |
+| `editor` | `ZAMIN_EDITOR_SOAK=<seconds>` on copies of Showcase3D and WorldWorkshop3D: windows opened and closed, edits with undo / redo, Play / Stop, the toolbar's Play and Stop buttons clicked by the test (xdotool at the rectangle the layout file `ZAMIN_EDITOR_VISUAL_LAYOUT` gives, following the `soak/phase` value), the C++ module hot reloaded, an image reimported, every world cell unloaded and loaded, prefab mode, the code editor, a visual graph, another scene opened and back, a save and an autosave - every cycle |
+| `net` | NetArena: a dedicated server and two headless bot clients through the link conditioner; client B is restarted again and again (SIGKILL and SIGTERM in turn) with its session file |
+
+`python3 Tests/soak.py` - every mode, the short profile (about 8 minutes); `--profile long` (60 minutes a scenario),
+`--minutes N`, `--only player,editor,net`, `--games`, `--projects`, `--parallel` (the modes at the same time),
+`--out DIR` (default `build/Soak`: the samples as JSON lines, the logs, `soak.json`, `summary.md` and, with matplotlib,
+a plot per scenario). The editor's soak alone: `ZAMIN_EDITOR_SOAK=600 ZAMIN_MAX_FRAMES=100000000 ZaminEditor <project>`
+(`ZAMIN_EDITOR_SOAK_STEPS=edit,save` keeps only those steps, `ZAMIN_EDITOR_SOAK_EXTERNAL=1` waits for the clicks).
+Any program closes itself after `ZAMIN_MAX_SECONDS=<s>` of wall time.
+
+## 5c. Crash and recovery - `Tests/crash_recovery_test.py`
+
+Fault injection against the real editor and player, each case in a private project copy with its own HOME under a
+private Xvfb. A full disk and slow writes come from an `LD_PRELOAD` library compiled by the test
+(`Tests/fault/enospc_preload.c`: `write`, `writev`, `pwrite`, `copy_file_range` and `sendfile` to the files whose path
+holds `ZAMIN_FAULT_ENOSPC` fail with `ENOSPC` after `ZAMIN_FAULT_ENOSPC_AFTER` bytes; `ZAMIN_FAULT_SLOW` writes 64 KiB at
+a time with a pause, so SIGKILL lands while a save is half written); `--tmpfs` (root) also fills a real 1 MiB tmpfs. The
+cases (`--only <case>,...`): `kill-mid-save`, `kill-autosave`, `game-crash-segv`, `game-crash-throw`, `game-crash-abort`
+(Tests/Fixtures/CrashProbe: a C++ script that fails during Play, built by the editor), `player-crash-report`,
+`disk-full-save`, `disk-full-export`, `corrupt-files`, `kill-import`, `kill-cell-save`, `kill-cook`; the matrix and its
+results: [Quality.md](Quality.md#fault-injection-matrix). `--shots DIR` keeps pictures of the recovery prompts and the
+crash windows. Editor hooks it uses: `ZAMIN_EDITOR_SAVE=<frame>` (Ctrl+S in that frame), `ZAMIN_EDITOR_RECOVER=1`,
+`ZAMIN_EDITOR_AUTOSAVE=now`, `ZAMIN_EDITOR_UNDO`, `ZAMIN_EDITOR_SCENE_RECOVER=1`.
+
 ## 6. Sanitizers
 
 `Tests/sanitize.sh <address|undefined|leak|thread>` builds with a sanitizer in a separate folder (`build-asan`,
@@ -330,6 +367,8 @@ itself: the lines that would change in the whole code base must not exceed 3.5 %
 | `DocsSnippets` | `docs` | `Tests/docs_snippets.py` - the script classes of the documentation compile |
 | `BenchEcsSmoke`, `BenchSerializeSmoke`, `BenchCombatSmoke`, `BenchPhysicsSmoke`, `BenchAnimationSmoke`, `BenchSliceStressSmoke`, `BenchGraphsSmoke`, `BenchNetSmoke` | `bench` | the benchmarks at a small size (with the invariants of the stress benchmarks) |
 | `NetworkIntegration` | `network;slow` | `Tests/network_integration_test.py`: a dedicated server and two headless bot clients of NetArena as separate processes through the link conditioner (50 ± 10 ms each way, 5% loss): the lobby loads the arena on every side, rounds change the scene again, one client killed after the change and resumed into it, lag-compensated hits; state agreement, RPC effects, RTT, bandwidth, scene load and rewind times (`build/NetworkIntegration/summary.json`) ([Networking.md](Networking.md#tests)) |
+| `Soak` | `soak;gui;slow` | `Tests/soak.py` (short profile, ~8 minutes; section 5b) - `build/Soak` |
+| `CrashRecovery` | `crash;gui;slow` | `Tests/crash_recovery_test.py` (section 5c) - `build/CrashRecovery` |
 | `EditorSmoke` | `gui;slow` | `Tests/editor_smoke.sh` |
 | `ScriptHotReload` | `gui;slow` | `Tests/hot_reload_test.sh` |
 | `ExportTest` | `gui;slow` | `Tests/export_test.sh` (Platformer2D) |
@@ -351,6 +390,7 @@ the GUI tests (sequential, need a display or xvfb), `ctest --test-dir build -L s
 | `build`: Script hot reload test | `Tests/hot_reload_test.sh` | - |
 | `build`: World partition tests | `ctest -R 'BenchWorldSmoke|WorldScaleFlythrough'`, `Tests/world_editor_test.py` (xvfb) | `world-partition-<cc>` |
 | `build`: Networking tests | `ctest -R 'NetworkIntegration|BenchNetSmoke'`, `Tests/network_editor_test.py` (xvfb) | `network-tests-<cc>` |
+| `build`: Long-session soak, crash and recovery | `Tests/soak.py --out soak`, `Tests/crash_recovery_test.py --out crash-recovery` | `soak-<cc>` (both folders) |
 | `build`: Export test + game builds | `Tests/package_games.sh --out player-builds` | `export-test-<cc>`, `player-builds-<cc>` |
 | `build`: headless screenshots | `ZaminPlayer` / `ZaminEditor` (`ZAMIN_MAX_FRAMES`, `ZAMIN_SCREENSHOT`) | `screenshots-<cc>` |
 | `sanitizers` (`asan`, `ubsan-clang`) | `Tests/sanitize.sh address --smoke --editor-smoke`, `Tests/sanitize.sh undefined --compiler clang` | `sanitizer-<name>` |
@@ -390,7 +430,7 @@ tab (found by code coverage).
 The section name is the section heading in `Tests/ZaminTests.cpp` (a code comment, in English).
 
 <!-- test-catalog:begin -->
-_Generated by `Tests/test_catalog.py --update docs/Testing.md`: 1491 unit tests, 159 sections (in the order of the files of the `ZaminTests` target). To run one test: `./build/bin/ZaminTests <Name>`._
+_Generated by `Tests/test_catalog.py --update docs/Testing.md`: 1499 unit tests, 161 sections (in the order of the files of the `ZaminTests` target). To run one test: `./build/bin/ZaminTests <Name>`._
 
 | # | Section | Tests | Names |
 |---|---|---|---|
@@ -398,7 +438,7 @@ _Generated by `Tests/test_catalog.py --update docs/Testing.md`: 1491 unit tests,
 | 2 | reliability | 2 | `NetReliableMessagesArriveExactlyOnceInOrderUnderLossReorderAndDuplication`, `NetFragmentationReassemblesUpToTheCapAndRefusesMore` |
 | 3 | handshake | 3 | `NetHandshakeRejectsWrongVersionProjectFullServerAndForgedChallenges`, `NetRateLimitsDropAndThenKickAFloodingClient`, `NetReconnectResumesTheSessionAndExpiresItLater` |
 | 4 | security (transport version 2) | 4 | `NetCryptoSealsAgreesAndKeepsAReplayWindow`, `NetPacketsAreEncryptedAndTamperedReplayedOrForgedOnesRefused`, `NetSealedPacketsSurviveRandomAndMutatedInput`, `NetHandshakePinsTheServerKeyChecksThePasswordAndRefusesOldClients` |
-| 5 | the session | 5 | `NetSessionReplicatesSpawnsFieldsAndTransformsWithDeltaCompression`, `NetInterestManagementSpawnsAndDespawnsByDistance`, `NetPredictionAndReconciliationConvergeUnderLatencyAndLoss`, `NetRpcsRunWhereTheyShouldAndInvalidCallsAreRejected`, `NetClientReconnectsAndResumesItsPlayer` |
+| 5 | the session | 6 | `NetSessionReplicatesSpawnsFieldsAndTransformsWithDeltaCompression`, `NetDestroyedEntityRecordsStayBoundedOverALongSession`, `NetInterestManagementSpawnsAndDespawnsByDistance`, `NetPredictionAndReconciliationConvergeUnderLatencyAndLoss`, `NetRpcsRunWhereTheyShouldAndInvalidCallsAreRejected`, `NetClientReconnectsAndResumesItsPlayer` |
 | 6 | graphs | 2 | `NetGraphRpcsReplicatedVariablesAndConnectionEvents`, `NetGraphFormat7ValidationAndMigration` |
 | 7 | networked scene changes | 5 | `NetSceneChangeLoadsOnEveryClientAndWaitsForTheirReady`, `NetSceneChangeKicksAClientThatNeverBecomesReady`, `NetLateJoinerAndResumedClientGetTheChangedScene`, `NetSceneGraphNodesChangeTheSceneAndHearItInFormat8`, `NetGraphFormat8MigrationAndRefusal` |
 | 8 | entity references | 1 | `NetEntityReferencesMapThroughNetworkIdsWithSpawnOrderAndDespawn` |
@@ -552,7 +592,9 @@ _Generated by `Tests/test_catalog.py --update docs/Testing.md`: 1491 unit tests,
 | 156 | AtlasCookTests.cpp | 8 | `AtlasPackerDeterministicAndDisjoint`, `AtlasPackerBleedAndMipSafety`, `AtlasPackerPagesAndLimits`, `SpriteSliceByAlphaAndKeepReferences`, `SpriteAtlasAssetReimportKeepsReferences`, `TextureCookRoundTripAndDamage`, `TextureCookCacheInvalidation`, `ExportCookRunReportsAndRepacks` |
 | 157 | large 2D tilemap hierarchical visibility | 3 | `TilemapHierarchyMatchesConservativeReference`, `TilemapLargeMapPrunesWithoutFullScan`, `TilemapFullViewAndNoFrustumKeepRowOrder` |
 | 158 | audit regression tests | 6 | `ProcessLiteralArgumentsAndOutput`, `ProcessDrainsOutputAndReapsOnCallbackFailure`, `IncompleteShaderFilesDoNotCrash`, `UndoMemoryBudgetAndSavedState`, `UndoBudgetIncludesFileEditsAndRewrite`, `AtomicSavePermissionFailureKeepsOriginal` |
-| 159 | M16 Editor II | 16 | `ConsoleFilterAndCollapse`, `GameViewResolutionLayout`, `EditorPreferencesSettings`, `ShortcutRegistryLookup`, `KeyChordAtPress`, `RecentFilesMRU`, `EditorAutosaveRecovery`, `UndoHistoryNamingAndJumps`, `EditorLayoutLibraryFiles`, `SceneViewAxesAndCamera`, `EntityLabelsLayoutAndFade`, `SceneStatisticsCounting`, `ExternalEditorCommands`, `CompilerOutputParsing`, `IdleThrottleDecision`, `EditorIIPureLogic` |
+| 159 | long sessions: the soak recorder | 4 | `SoakPercentileNearestRank`, `SoakGPUObjectCountsAddUpAndNeverGoNegative`, `SoakProcessResourcesSeeANewDescriptor`, `SoakSampleWritesJsonLinesAndTheLogLine` |
+| 160 | crash recovery: atomic writes and leftovers | 3 | `AtomicBinaryWriteReplacesWholeOrNotAtAll`, `InterruptedWriteLeftoversAreFoundAndOnlyNextToTheirFile`, `CrashReportContextLine` |
+| 161 | M16 Editor II | 16 | `ConsoleFilterAndCollapse`, `GameViewResolutionLayout`, `EditorPreferencesSettings`, `ShortcutRegistryLookup`, `KeyChordAtPress`, `RecentFilesMRU`, `EditorAutosaveRecovery`, `UndoHistoryNamingAndJumps`, `EditorLayoutLibraryFiles`, `SceneViewAxesAndCamera`, `EntityLabelsLayoutAndFade`, `SceneStatisticsCounting`, `ExternalEditorCommands`, `CompilerOutputParsing`, `IdleThrottleDecision`, `EditorIIPureLogic` |
 <!-- test-catalog:end -->
 
 

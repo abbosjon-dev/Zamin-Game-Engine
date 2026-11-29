@@ -50,6 +50,17 @@ milestone starts, add a section for it ([CONTRIBUTING.md](CONTRIBUTING.md#9-the-
   the cell overlay, the runtime view in Play); the WorldScale sample and its generator, `ZaminBench --world`, the
   `BenchWorldSmoke` / `WorldScaleFlythrough` ctests (a 32 x 32 world, persistence, budgets, CPU-time hitch gate) and
   `Tests/world_editor_test.py`.
+- **Long sessions and crash recovery** (2026-11-29, [docs/Quality.md](docs/Quality.md#long-sessions-and-crash-recovery-2026-11-29)):
+  `SoakRecorder` (RSS, `mallinfo2` heap, the engine's GL objects counted at every `glGen*` / `glDelete*`, descriptors,
+  threads, frame-time percentiles; `ZAMIN_SOAK_SECONDS`, `ZAMIN_SOAK_FILE`) in the player, the headless server / client
+  and the editor; `ZAMIN_MAX_SECONDS`; the editor's scripted session `ZAMIN_EDITOR_SOAK`; `Tests/soak.py` (player bots,
+  editor session with real Play / Stop clicks, server + reconnecting clients; slope-based leak gates, plots; ctest
+  `Soak`) and `Tests/crash_recovery_test.py` (SIGKILL mid-save / import / cell save / cook, a full disk through an
+  `LD_PRELOAD` shim and a tmpfs, corrupt files, a game module that crashes / throws / aborts in Play, player crash
+  reports; ctest `CrashRecovery`). Fixed: the editor's crash handler (report with a context line, the crash window), a
+  safety copy before Play, exceptions from game code stop Play instead of the editor, atomic writes for `.zmeta`, the
+  project settings, materials, clips, localization, reference rewrites and caches, `WriteBinaryFile` checks its close,
+  failed saves and exports say so, crash leftovers are cleaned, corrupt worlds / graphs are named.
 - **Key chords** read the modifiers held when their key went down (`Zamin/ImGui/KeyChordPress.h`): a Ctrl released in the
   same frame right after the S (xdotool, a quick chord) no longer loses Ctrl+S in the code editor or the other panels.
 

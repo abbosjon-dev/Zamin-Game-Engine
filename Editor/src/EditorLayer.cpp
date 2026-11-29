@@ -4,6 +4,8 @@
 #include <Zamin/Scene/TerrainStreaming.h>
 #include "EditorSmokeTest.h"
 #include "Panels/WorldStreamingPanel.h"
+#include "Panels/WorldPartitionPanel.h"
+#include <Zamin/Scene/WorldPartition.h>
 #include "Panels/NetworkPanel.h"
 #include "UI.h"
 
@@ -3886,6 +3888,7 @@ namespace Zamin {
 
         DrawComponentGizmos(overlayView, hidden);
         DrawNavigationGizmos(overlayView, hidden);
+        DrawWorldCellOverlay(m_SceneState == SceneState::Play ? m_RuntimeScenes.get() : nullptr);
 
         if (m_ShowColliders)
         {
@@ -4969,7 +4972,24 @@ namespace Zamin {
         }
         CommitUndo(); // the history's current state is what the file gets
         SaveTiledTerrains(); // their tiles live in their own files
-        if (!SerializeScene(m_EditorScene, m_EditorScenePath)) return;
+        // A world partition with cells in the scene: the changed cells go to their own files (each atomically), the
+        // anchor file gets the scene without them.
+        if (auto& partition = EditorWorldPartition(); partition.IsOpen())
+        {
+            std::string error;
+            size_t written = 0;
+            if (!partition.Save(*m_EditorScene, error, &written))
+            {
+                ZM_ERROR("World cells were not saved: {}", error);
+                ShowViewportMessage(TrFormat("Kataklar saqlanmadi: {}", error));
+                return;
+            }
+            if (written) ZM_INFO("World cells saved: {}", written);
+            Ref<Scene> anchor = Scene::Copy(m_EditorScene);
+            partition.StripCells(*anchor);
+            if (!SerializeScene(anchor, m_EditorScenePath)) return;
+        }
+        else if (!SerializeScene(m_EditorScene, m_EditorScenePath)) return;
         m_UndoHistory.MarkSaved();
         // The file has everything now: its safety copy (this session's or an older one) goes.
         if (const fs::path autosave = GetAutosavePath(); !autosave.empty())
@@ -5073,6 +5093,13 @@ namespace Zamin {
         const auto playClock = std::chrono::steady_clock::now();
         SceneLoadTiming playTiming;
         Ref<Scene> runtime = Scene::Copy(m_EditorScene);
+        // Cells loaded in edit mode are streamed by the runtime from their files, not copied (their UUIDs would collide).
+        if (auto& partition = EditorWorldPartition(); partition.IsOpen())
+        {
+            if (partition.HasChanges(*m_EditorScene))
+                ShowViewportMessage(Tr("Saqlanmagan katak o'zgarishlari o'yinda yo'q: avval saqlang (Ctrl+S)"));
+            partition.StripCells(*runtime);
+        }
         playTiming[SceneLoadTiming::Stage::Deserialize] = ElapsedMilliseconds(playClock);
         const auto assetsClock = std::chrono::steady_clock::now();
         runtime->ResolveAssets();
@@ -6389,6 +6416,25 @@ namespace Zamin {
         m_SceneHierarchyPanel.DrawTilePaletteWindow(&m_ShowTilePalette);
         UI_Terrain();
         DrawWorldStreamingPanel(m_RuntimeScenes.get());
+        {
+            // The World panel (world partition v2): cells loaded into / out of the edit scene.
+            WorldPanelContext world;
+            world.EditScene = m_EditorScene;
+            world.EditMode = m_SceneState == SceneState::Edit && !IsInPrefabStage();
+            world.Camera = m_EditorCamera.GetPosition();
+            for (Entity e : m_SceneHierarchyPanel.GetSelection().GetEntities())
+                if (e && e.IsValid()) world.Selection.push_back(e.GetUUID());
+            world.Runtime = m_RuntimeScenes.get();
+            const auto changed = DrawWorldPartitionPanel(world);
+            if (changed.SceneChanged)
+            {
+                // Loading / unloading cells is not an edit of the anchor: a new undo baseline (an undo across it
+                // would take cell entities away behind the partition's back).
+                m_SceneHierarchyPanel.GetSelection().Clear();
+                ResetUndoHistory({}, !m_SceneDirty);
+            }
+            if (changed.ProjectChanged) SaveProjectSettingsNow();
+        }
         DrawNetworkPanel();
         if (auto requested = TakeWorldSceneRequest(); !requested.empty()) OpenScene(requested);
         {
@@ -6695,6 +6741,7 @@ namespace Zamin {
             ImGui::MenuItem(Tr(ICON_FA_TABLE_CELLS "  Plitka palitrasi"), nullptr, &m_ShowTilePalette);
             ImGui::MenuItem(Tr("Map tayyorlash (Terrain)"), nullptr, &m_ShowTerrain);
             ImGui::MenuItem("World Streaming", nullptr, WorldStreamingPanelOpen());
+            ImGui::MenuItem(Tr(ICON_FA_BORDER_ALL "  Dunyo (kataklar)"), nullptr, WorldPartitionPanelOpen());
             ImGui::MenuItem(Tr(ICON_FA_CIRCLE_NODES "  Tarmoq"), nullptr, NetworkPanelOpen());
             if (ImGui::MenuItem(Tr(ICON_FA_CLOCK_ROTATE_LEFT "  Undo tarixi"), ShortcutLabel(EditorShortcut::UndoHistory), &m_ShowUndoHistory) && m_ShowUndoHistory)
                 m_UndoHistoryScroll = true;

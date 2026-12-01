@@ -4,8 +4,8 @@
     "Name": "PluginWorkshop",
     "StartScene": "Scenes/Spinners.zscene",
     "AssetDirectory": "Assets",
-    "SourceDirectory": "Source",
-    "Description": "Plugins: a runtime plugin with a component, a system and graph functions; an editor plugin with a panel, a menu item and an importer."
+    "Description": "Plugins: a runtime plugin with a component, a system and graph functions; an editor plugin with a panel, a menu item and an importer.",
+    "Thumbnail": "Thumbnail.png"
   },
   "Player": {
     "Product": "Zamin Plugin Workshop",

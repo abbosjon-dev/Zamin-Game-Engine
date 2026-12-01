@@ -464,6 +464,7 @@ namespace Zamin {
         m_ActiveScene.reset();
         m_EditorScene.reset();
         PluginRegistry::SetActiveScene(nullptr);
+        PluginManager::SetBeforeUnloadCallback({}); // no scene to stop any more
         PluginManager::Discover({}); // the plugins unload before the script module and the static destructors
         ScriptEngine::UnloadModule();
     }

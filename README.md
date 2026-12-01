@@ -46,6 +46,9 @@ a tour of the code):*
   — [Editor.md](docs/Editor.md)
 - **C++ scripts** — `ScriptableEntity`, fields edited in the inspector (`ZM_FIELD`), the life cycle and events,
   timers, tweens, messages, hot reload — [Scripting.md](docs/Scripting.md)
+- **Plugins** — project plugins with a `.zplugin` manifest (version, engine ABI, dependencies, editor / game): components,
+  systems, graph functions, importers, editor panels and menu items; load, unload and reload in the editor without a
+  restart or lost data; exports take only the runtime ones — [Plugins.md](docs/Plugins.md)
 - **Rendering** — a 2D batch renderer (sprite atlas, 9-slice, tilemap, 2D lighting, pixel-perfect) and PBR 3D (glTF,
   `.zmat` materials, cascaded shadows, HDRI sky and IBL, SSAO, bloom, auto exposure), a particle system —
   [Rendering.md](docs/Rendering.md)

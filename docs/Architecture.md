@@ -314,6 +314,36 @@ The game logic is C++ classes in the project's `Source/` folder, compiled into a
 - **Events.** Physics, UI, audio and animation events go to the script's virtual callbacks (`OnCollisionBegin`,
   `OnClick`, `OnSoundFinished` ...) and to the scene's `EventBus` (named events, subscribe / publish).
 
+### Plugins
+
+Plugins (`Zamin/Plugin/`, [Plugins.md](Plugins.md)) are shared libraries in the project's `Plugins/<Name>/` folders, each
+with a `.zplugin` manifest (name, version, `EngineABI`, dependencies, `Editor` / `Runtime`). They are built like the game
+module (`zamin_add_plugin`, the same SDK ABI marks) and loaded by `PluginManager`:
+
+```
+ Plugins/*/<Name>.zplugin ──Discover──▶ PluginInfo (manifest, state, error)
+          │ Load: EngineABI, dependencies first, ModuleABI::Inspect, copy, dlopen under a crash guard
+          ▼
+ ZaminPluginStartup(PluginContext&) ──registers──▶ stage ──commit──▶ PluginRegistry (components, systems, importers,
+                                                                  panels, menu items) + ScriptRegistry (graph functions)
+ Unload: dependents first → host callback (stop Play) → ZaminPluginShutdown → remove every registration
+         (new ScriptRegistry generation) → dlclose → delete the copy
+```
+
+- **Staging.** `ScriptRegistryStage` captures every `ScriptRegistry` call while a plugin opens and starts (its static
+  registrars too), and its dlclose when it is refused or unloaded: a plugin never replaces or removes a name it does not
+  own. The plugin's own registrations (`PluginContext::Pending`) and the stage go live together after a successful
+  startup without name clashes.
+- **Data without pointers.** Plugin components are `PluginComponentsComponent` entries (a type name and
+  `ScriptFieldValue` fields): an unloaded plugin leaves them on the entities, unbound, saved unchanged. Systems run from
+  `Scene::UpdateRuntime` (`PluginRegistry::TickSystems`), so an unregistered system is never called again.
+- **Crash guard.** The library's constructors, its startup and its shutdown run with handlers for SIGSEGV, SIGBUS,
+  SIGFPE, SIGILL and SIGABRT that `siglongjmp` back to the manager: a crashing plugin is marked Crashed, its staged
+  registrations are dropped, its library stays mapped but unused.
+- **Hosts.** The editor (`Editor/src/Panels/PluginsPanel.cpp`: the Plugins window, the Plugins menu, plugin panels,
+  importers on file drop) and the player (`Runtime/src/ZaminPlayer.cpp`: the game's plugins after the script module).
+  The export copies the enabled runtime plugins to `Game/Plugins/` (`PluginManager::ExportRuntimePlugins`).
+
 ## 10. Renderer
 
 ### Layers

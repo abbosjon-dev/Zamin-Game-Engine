@@ -139,6 +139,7 @@ Given at configure time with `-D<NAME>=<value>`.
 | `ZAMIN_OPTIMIZE_SERIALIZER_IN_DEBUG` | `ON` | The scene serializer with `-O2` in Debug too (large scenes several times faster); `OFF` to step through it in a debugger |
 | `ZAMIN_OPTIMIZE_PARTICLES_IN_DEBUG` | `ON` | The particle simulation with `-O2` in Debug too (~30x faster); `OFF` for the debugger |
 | `ZAMIN_GAME_MODULE_OUTPUT_DIR` | empty (in a build folder other than `build/`: `<build>/GameModules`) | The game modules are written to this folder instead of `Projects/<Game>/Binaries`, and the build's own programs (`<build>/bin`) load them from there (when the project's module is newer - an editor compile - that one). The main `build/` folder writes the modules to `Binaries/`; a second build (Release, Clang, a benchmark) does not overwrite them |
+| `ZAMIN_PLUGIN_OUTPUT_DIR` | empty | Where `zamin_add_plugin` writes a plugin's library instead of `Binaries/` next to its `CMakeLists.txt` (unset in a sanitizer build: `<ZAMIN_GAME_MODULE_OUTPUT_DIR>/Plugins/<Name>`) - [Plugins.md](Plugins.md#building) |
 
 For example - only the engine and the player, Shipping:
 
@@ -247,6 +248,10 @@ rebuild the game module too.
 Loading the module from another folder: `ZAMIN_SCRIPT_MODULE_DIR=<folder>` - the editor and the player load the module with the
 same name from that folder instead of the project's `ScriptModulePath` (tests, sanitizer builds).
 Scripts made of several files and other details - [Scripting.md](Scripting.md).
+
+Plugins (`Plugins/<Name>/`, [Plugins.md](Plugins.md)) are built the same way with `zamin_add_plugin(<Name> <sources...>)`:
+the library goes to `Binaries/` next to the plugin's `CMakeLists.txt`, where its `.zplugin` manifest names it. An export
+copies the enabled plugins the game loads (`"Runtime": true`) to `Game/Plugins/` and leaves the editor-only ones out.
 
 ## 7. The API reference (Doxygen)
 
@@ -382,7 +387,8 @@ Platformer2D/
 │   ├── Assets/                  the assets the game uses (+ .zmeta, the .zsceneb cache of the scenes)
 │   ├── AssetRegistry.zreg       the asset registry (only the exported ones)
 │   ├── cook-manifest.json       the texture cook: settings, every texture, the atlas UV table
-│   └── Binaries/libPlatformer2D.so   the script module
+│   ├── Binaries/libPlatformer2D.so   the script module
+│   └── Plugins/<Name>/          the enabled plugins with "Runtime": true - manifest, library, Data/ (Plugins.md)
 ├── Platformer2D.desktop         a relocatable menu entry
 ├── Platformer2D.png, icons/hicolor/<size>/apps/...   the icon
 ├── install-desktop-entry.sh     installs into the applications menu (--uninstall - removes it)

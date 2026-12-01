@@ -423,7 +423,9 @@ namespace Zamin {
 
     void DrawPluginsMenu(bool hasProject)
     {
-        if (!ImGui::BeginMenu("Plugins###PluginsMenu"))
+        const bool menuOpen = ImGui::BeginMenu("Plugins###PluginsMenu");
+        GraphLayout::RecordKey("menu/Plugins");
+        if (!menuOpen)
             return;
         GraphLayout::PushScope("plugins/menu");
         if (ImGui::MenuItem(ICON_FA_CUBES "  Manage plugins...###Manage", nullptr, s.Open, hasProject))

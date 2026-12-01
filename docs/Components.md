@@ -2216,6 +2216,22 @@ _In the inspector: **Script (C++ / Visual)**; add with: **+ Component → Other 
 | `Instance` _(runtime only)_ | `ScriptableEntity*` | `nullptr` |
 <!-- /gen:NativeScriptComponent -->
 
+### PluginComponentsComponent
+
+The components plugins add ([Plugins.md](Plugins.md)): `Items`, one `PluginComponentData` per type (`Type` — the type's
+registered name, such as `Spinner.Spin`; `Fields` — its values by field name). Plain data: an entity keeps it unchanged
+while the plugin that declares the type is unloaded (the inspector shows it as unbound) and the plugin finds it again
+when it is loaded. In the inspector: **Plugin components**, one part per type; add with **+ Component → Plugins → <type>
+(<plugin>)**; in the scene file: `"PluginComponents": { "<type>": { "<field>": { "Type": ..., "Value": ... } } }`.
+
+<!-- gen:PluginComponentsComponent -->
+_In the inspector: **Plugin components**; not in the inspector menu (the editor / a system adds it); in the scene file: `"PluginComponents"`._
+
+| Field | Type | Default |
+|---|---|---|
+| `Items` | `std::vector<PluginComponentData>` | — |
+<!-- /gen:PluginComponentsComponent -->
+
 ### BoneAttachmentComponent
 
 Attaches the entity to a bone of a skinned model (a sword in the hand, a hat on the head): `Target` — the entity

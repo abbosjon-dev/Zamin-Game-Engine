@@ -6546,10 +6546,7 @@ namespace Zamin {
                 if (m_SceneState != SceneState::Edit)
                     OnSceneStop();
             };
-            plugins.SceneChanged = [this](const std::string& name) {
-                m_SceneHierarchyPanel.GetSelection().Clear();
-                MarkDirty(name);
-            };
+            plugins.SceneChanged = [this](const std::string& name) { MarkDirty(name); };
             plugins.FilesImported = [this](const std::vector<fs::path>& files) {
                 for (const fs::path& file : files)
                     if (AssetRegistry* registry = Project::GetAssetRegistry())

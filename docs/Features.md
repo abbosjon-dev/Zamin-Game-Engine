@@ -862,6 +862,14 @@ Details: [Editor.md](Editor.md).
   - The detailed guide: [docs/AI.md](AI.md) — every system with examples, the sample scenes (Chase2D, AI3D, Squad3D, Island)
 - **Audio** (miniaudio): WAV, MP3, FLAC (no OGG Vorbis decoder)
 - **C++ scripts**: `ScriptableEntity` + `ZM_REGISTER_SCRIPT`, the game module is loaded as a `.so`, hot reload
+- **Plugins** ([Plugins.md](Plugins.md)): `Plugins/<Name>/<Name>.zplugin` manifests (name, version, `EngineABI`,
+  dependencies with minimum versions, `Editor` / `Runtime`); the plugin SDK (`Zamin/Plugin/PluginAPI.h`, `ZM_PLUGIN`,
+  `zamin_add_plugin`) registers component types (plain data on the entities, kept unbound while the plugin is unloaded),
+  per-frame systems, Visual Script function libraries and script classes, asset importers, editor panels and Plugins menu
+  items; the editor's Plugins window loads, unloads, reloads, enables and disables them at runtime (dependents first,
+  Play stopped, keep or strip the scene's components with undo); version / ABI mismatches and missing dependencies are
+  refused with a message; a startup that crashes or throws is caught; exports bundle only the enabled runtime plugins.
+  Sample: `Projects/PluginWorkshop`
 - Zamin Player — the runtime that starts exported games
 
 ## Editor controls
@@ -897,6 +905,7 @@ Every window, menu and shortcut (the full table, rebinding): [Editor.md](Editor.
 The detailed plan — [TASKS.md](TASKS.md) (500 tasks, 25 milestones), what is done — [CHANGELOG.md](../CHANGELOG.md).
 
 - [x] Linux: editor, 2D/3D renderer, 2D physics, audio, C++ scripts + hot reload, export
+- [x] Plugins: manifests with versions and dependencies, components / systems / graph functions / importers / editor panels, safe unload and reload in the editor
 - [x] Undo/Redo, the object hierarchy (parent/child), prefabs, copy/paste
 - [x] 3D physics (Jolt), raycasts
 - [x] Sprite animation, the particle system, screen UI, gamepad

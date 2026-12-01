@@ -1,5 +1,6 @@
-// ---------- Plugins (Plugin/, docs/Plugins.md): manifests, versions, the registry, plugin component data, discovery
-// and refusals without libraries, the script registry stage, export selection. The loading of real plugin libraries
+// ---------- Plugins: manifests, registry, component data, discovery and refusals, registry stage
+// docs/Plugins.md: manifests and versions, the registry, plugin component data, discovery and refusals without libraries,
+// the script registry stage, export selection. The loading of real plugin libraries
 // (crash isolation, unload, reload, ASan loops, the exported game) is ctest PluginSystem (Tests/PluginLoadTests.cpp).
 #include "TestAssertions.h"
 #include "Zamin/Plugin/PluginAPI.h"
@@ -154,12 +155,14 @@ TEST(PluginComponentsSaveAndLoadUnchangedWithoutThePlugin)
     CHECK(SceneSerializer(loaded).SerializeToString() == text);
     // Copied with the entity (a play-mode copy, a duplicate).
     Ref<Scene> copy = Scene::Copy(loaded);
-    CHECK(copy->GetEntityByUUID(UUID(77)).GetComponent<PluginComponentsComponent>().Items.size() == 2);
+    Entity copied = copy->GetEntityByUUID(UUID(77));
+    CHECK(copied.GetComponent<PluginComponentsComponent>().Items.size() == 2);
     // Broken entries are skipped, the rest is read.
     Ref<Scene> broken = CreateRef<Scene>();
     CHECK(SceneSerializer(broken).DeserializeFromString(R"({ "Scene": "B", "Version": 5, "Entities": [ { "Entity": 5, "Tag": "E",
         "PluginComponents": { "": {}, "A.B": 7, "C.D": { "X": { "Type": "Float", "Value": 2 }, "Y": 3 } } } ] })"));
-    const auto& kept = broken->GetEntityByUUID(UUID(5)).GetComponent<PluginComponentsComponent>();
+    Entity brokenEntity = broken->GetEntityByUUID(UUID(5));
+    const auto& kept = brokenEntity.GetComponent<PluginComponentsComponent>();
     CHECK(kept.Items.size() == 1 && kept.Items[0].Type == "C.D" && kept.Items[0].Fields.size() == 1 && kept.Items[0].Get<float>("X") == 2.0f);
 }
 

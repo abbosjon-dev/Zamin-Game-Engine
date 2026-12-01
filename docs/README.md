@@ -56,6 +56,7 @@ The home page is the [README](../README.md).
 | [Core.md](Core.md) | Math and utilities: geometry, noise, splines, colours, Random, the job system, logging, asserts, the file system |
 | [Runtime.md](Runtime.md) | Zamin Player: start-up, the command line, the precedence of settings, log and crash files, the game menu sample |
 | [Networking.md](Networking.md) | Multiplayer: the UDP transport, server-authoritative replication, prediction and interpolation, C++ and graph RPCs, the dedicated server, Play with clients and the Network panel, the security model and what is not done |
+| [Plugins.md](Plugins.md) | Plugins: the `.zplugin` manifest, the plugin SDK (components, systems, graph functions, importers, editor panels and menu items), the Plugins window, safe load / unload / reload, crash isolation, export |
 
 ## Build, export and distribution
 

@@ -61,6 +61,16 @@ milestone starts, add a section for it ([CONTRIBUTING.md](CONTRIBUTING.md#9-the-
   safety copy before Play, exceptions from game code stop Play instead of the editor, atomic writes for `.zmeta`, the
   project settings, materials, clips, localization, reference rewrites and caches, `WriteBinaryFile` checks its close,
   failed saves and exports say so, crash leftovers are cleaned, corrupt worlds / graphs are named.
+- **Plugins** (2026-12-01, [docs/Plugins.md](docs/Plugins.md)): project plugins in `Plugins/<Name>/` with a `.zplugin`
+  manifest (version, `EngineABI`, dependencies with minimum versions, `Editor` / `Runtime`); the plugin SDK
+  (`Zamin/Plugin/PluginAPI.h`, `ZM_PLUGIN`, `zamin_add_plugin`) registers component types (`PluginComponentsComponent`:
+  plain data, kept unbound while the plugin is unloaded), systems, graph function libraries and script classes, asset
+  importers, editor panels and Plugins menu items; `PluginManager` loads in dependency order, refuses ABI / version /
+  missing-dependency problems with a message, stages every registration (`ScriptRegistryStage`) so a refused plugin never
+  touches another's names, catches a startup that crashes or throws, and unloads dependents first, removing everything
+  the plugin registered before its library closes. The editor's Plugins window (load, unload with keep / strip + undo,
+  reload, enable / disable, import), the Plugins menu, the player's runtime plugins, the export of the enabled runtime
+  plugins only; the PluginWorkshop sample (Spinner, SpinnerTools), ctest `PluginSystem` and `Tests/plugin_editor_test.py`.
 - **Key chords** read the modifiers held when their key went down (`Zamin/ImGui/KeyChordPress.h`): a Ctrl released in the
   same frame right after the S (xdotool, a quick chord) no longer loses Ctrl+S in the code editor or the other panels.
 

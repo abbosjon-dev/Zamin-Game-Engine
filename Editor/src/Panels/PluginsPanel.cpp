@@ -32,6 +32,7 @@ namespace Zamin {
             bool OpenConfirm = false;
             // The importer section: a file to import.
             std::string ImportPath;
+            int ImportWritten = -1; // files the last import wrote (automation)
         } s;
 
         ImVec4 StateColor(PluginState state)
@@ -85,7 +86,8 @@ namespace Zamin {
             else
                 ok = PluginManager::Unload(name, &error, &unloaded);
             std::string list;
-            for (const auto& n : unloaded) list += (list.empty() ? "" : ", ") + n;
+            for (const auto& n : unloaded)
+                if (n != name) list += (list.empty() ? "" : ", ") + n;
             Report(ok, ok ? std::format("{}: {}{}", action == Action::Disable ? "Disabled" : "Unloaded", name,
                                         unloaded.size() > 1 ? " (with " + list + ")" : std::string())
                           : error);
@@ -398,8 +400,9 @@ namespace Zamin {
                     context.FilesImported(written);
                 Report(ok, ok ? std::format("Imported {}: {} files in Assets/Imported", std::filesystem::path(s.ImportPath).filename().string(), written.size())
                               : !handled ? "No plugin importer takes " + std::filesystem::path(s.ImportPath).extension().string() : error);
-                GraphLayout::RecordValue("plugins/import/written", double(written.size()));
+                s.ImportWritten = ok ? int(written.size()) : 0;
             }
+            GraphLayout::RecordValue("plugins/import/written", double(s.ImportWritten));
         }
         GraphLayout::PopScope();
         ImGui::End();

@@ -114,6 +114,34 @@ def wait_value(name, test, seconds=30):
     raise RuntimeError(f"{name} never satisfied the check (last: {value(name)})")
 
 
+def press_until(name, value_name, test, tries=3):
+    """Clicks a widget until a value shows its effect (a click right after another window took the focus can be lost)."""
+    for attempt in range(tries):
+        press(name)
+        try:
+            return wait_value(value_name, test, 8)
+        except RuntimeError:
+            if attempt == tries - 1:
+                raise
+
+
+inspector_point = None
+
+
+def scroll_inspector(clicks=12):
+    """Scrolls the inspector down to the Plugin components section (below Transform and Mesh Renderer)."""
+    global inspector_point
+    if inspector_point is None:
+        ix, iy = find("inspector/AddComponent")
+        inspector_point = (ix - 120, iy + 400)
+    x("mousemove", *inspector_point)
+    time.sleep(.4)
+    for _ in range(clicks):
+        x("click", 5)
+        time.sleep(.15)
+    time.sleep(.8)
+
+
 def shot(name):
     path = out / name
     subprocess.run(["import", "-window", "root", str(path)], check=True)
@@ -168,6 +196,7 @@ try:
     assert value("inspector/plugin/Spinner.Spin/Speed") == 45, value("inspector/plugin/Spinner.Spin/Speed")
     passed.append("Spinner and SpinnerTools loaded; Legacy (ABI 99) and Orphan (no Ghost) refused with the reason; Spin bound")
     press("plugins/row/Spinner")
+    scroll_inspector()
     shot("plugins-window.png")
     press("plugins/row/Legacy")
     shot("plugins-version-mismatch.png")
@@ -196,8 +225,7 @@ try:
     passed.append("the .gpl importer wrote Ember, Sky and Sun materials")
 
     # Unload Spinner: it asks (3 entities use Spin; SpinnerTools depends on it); keep the data.
-    press("plugins/unload/Spinner")
-    wait_value("plugins/confirm/uses", lambda v: v == 3)
+    press_until("plugins/unload/Spinner", "plugins/confirm/uses", lambda v: v == 3)
     shot("plugins-unload-confirm.png")
     press("plugins/confirm/keep")
     wait_value("plugins/Spinner/state", lambda v: v == "Not loaded")
@@ -206,6 +234,7 @@ try:
     wait_value("inspector/plugin/Spinner.Spin/bound", lambda v: v == 0)
     assert value("plugins/components") == 0
     passed.append("Unload Spinner (keep data): SpinnerTools unloaded first, its panel closed, Spin shown unbound")
+    scroll_inspector()
     shot("plugins-unloaded-unbound.png")
     # Load and reload without a restart.
     press("plugins/load/Spinner")
@@ -220,8 +249,7 @@ try:
     wait_value("plugins/SpinnerTools/state", lambda v: v == "Loaded")
     passed.append("Load brought Spin back bound with its values; Reload loaded Spinner (and SpinnerTools) again")
     # Strip: the components go (the saved scene has none), Ctrl+Z brings them back.
-    press("plugins/unload/Spinner")
-    wait_value("plugins/confirm/uses", lambda v: v == 3)
+    press_until("plugins/unload/Spinner", "plugins/confirm/uses", lambda v: v == 3)
     press("plugins/confirm/strip")
     wait_value("plugins/Spinner/state", lambda v: v == "Not loaded")
     time.sleep(1.5)

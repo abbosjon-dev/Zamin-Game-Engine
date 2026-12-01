@@ -193,6 +193,8 @@ components of these plugins, the editor asks:
   brings them back);
 - **Cancel**.
 
+![Unloading a plugin whose components the scene uses](images/plugins-unload-confirm.png)
+
 ## 5. Safe load and unload
 
 **Loading** (`PluginManager::Load`): the manifest is read and checked; `EngineABI` must be this engine's; the dependencies

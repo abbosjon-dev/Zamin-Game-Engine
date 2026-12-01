@@ -18,7 +18,7 @@ assertion line in a log, or a process that did not end as it should.
   net     - NetArena: a dedicated server and two headless bot clients on localhost through the link conditioner; one
             client is restarted again and again (SIGKILL and SIGTERM in turn) and comes back with its session file.
 
-    python3 Tests/soak.py                                   every mode, the short profile (about 7 minutes)
+    python3 Tests/soak.py                                   every mode, the short profile (about 10 minutes)
     python3 Tests/soak.py --profile long                    every mode for 60 minutes each
     python3 Tests/soak.py --minutes 20 --only editor        one mode, 20 minutes per scenario
     python3 Tests/soak.py --only player --games Breakout    one game
@@ -35,8 +35,10 @@ the slope catches a slow leak in a long run, the growth floor keeps the noise of
   file descriptors any growth over 2 above the first steady sample (no slope: a descriptor leak is a step)
   threads          any growth over 2 above the first steady sample
   frame time p95   the last third's median over 1.5 x the first third's + 5 ms (a session that gets slower)
-The steady window starts after the warm-up: 20 % of the run (at least 20 s, at most 10 minutes) - first loads, shader
-compiles, caches filling. Plots (soak-<scenario>.png) need matplotlib; without it only the numbers are written.
+The steady window starts after the warm-up: 20 % of the run (at least 20 s - 60 s in a run under 10 minutes -, at most
+10 minutes) - first loads, shader compiles, caches filling. A run under 10 minutes (the short profile: ctest, CI) is a
+smoke run: its growth floors are three times the ones above; the leak evidence is the long profile. Plots
+(soak-<scenario>.png) need matplotlib; without it only the numbers are written.
 Exit code: 0 passed, 1 a scenario failed, 2 a program is missing.
 """
 import argparse
@@ -64,7 +66,7 @@ STEP_LIMITS = {"fds": 2, "threads": 2}
 FORBIDDEN = re.compile(r"(\bERROR\b|\bCRITICAL\b|Assertion failed|ZM_ASSERT|Sanitizer|runtime error:|GL_INVALID_|Smoke error)")
 # A short profile fits a CI job; the long one is the evidence run (docs/Quality.md).
 PROFILES = {
-    "short": {"player": 75, "editor": 100, "net": 75, "interval": 5, "reconnect": 15},
+    "short": {"player": 100, "editor": 120, "net": 75, "interval": 5, "reconnect": 15},
     "long": {"player": 3600, "editor": 3600, "net": 3600, "interval": 30, "reconnect": 120},
 }
 PLAYER_GAMES = {
@@ -103,7 +105,15 @@ def median(values):
 
 
 def warmup_seconds(duration):
-    return min(max(0.2 * duration, 20.0), 600.0)
+    return min(max(0.2 * duration, 60.0 if duration < SHORT_RUN else 20.0), 600.0)
+
+
+# A run shorter than this is a smoke run (the ctest / CI profile): a level that loads its next part, the editor's first
+# visits of the other scenes and the driver's caches still land in its few minutes, so the growth floors are tripled
+# there. The leak evidence is the long profile (docs/Quality.md); the crash, log, click, descriptor and thread gates are
+# the same in both.
+SHORT_RUN = 600.0
+SHORT_FLOOR = 3.0
 
 
 SANITIZER = False  # --sanitizer: ASan's allocator and quarantine make RSS / heap meaningless; their gates are reported only
@@ -126,7 +136,8 @@ def analyse(samples, duration):
         points = [(s["t"] / 3600.0, float(s[key])) for s in steady]
         slope, intercept = fit(points)
         growth = slope * span_h
-        failed = slope > limit["slope_per_hour"] and growth > limit["growth"] and not (SANITIZER and key != "gl")
+        floor = limit["growth"] * (SHORT_FLOOR if duration < SHORT_RUN else 1.0)
+        failed = slope > limit["slope_per_hour"] and growth > floor and not (SANITIZER and key != "gl")
         out["metrics"][key] = {"first": round(points[0][1], 2), "last": round(points[-1][1], 2), "min": round(min(p[1] for p in points), 2),
                                "max": round(max(p[1] for p in points), 2), "slope_per_hour": round(slope, 3), "growth": round(growth, 2),
                                "limit": limit, "ok": not failed}

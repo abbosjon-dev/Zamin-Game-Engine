@@ -246,7 +246,7 @@ with the thresholds in [Quality.md](Quality.md#long-sessions-and-crash-recovery-
 | `editor` | `ZAMIN_EDITOR_SOAK=<seconds>` on copies of Showcase3D and WorldWorkshop3D: windows opened and closed, edits with undo / redo, Play / Stop, the toolbar's Play and Stop buttons clicked by the test (xdotool at the rectangle the layout file `ZAMIN_EDITOR_VISUAL_LAYOUT` gives, following the `soak/phase` value), the C++ module hot reloaded, an image reimported, every world cell unloaded and loaded, prefab mode, the code editor, a visual graph, another scene opened and back, a save and an autosave - every cycle |
 | `net` | NetArena: a dedicated server and two headless bot clients through the link conditioner; client B is restarted again and again (SIGKILL and SIGTERM in turn) with its session file |
 
-`python3 Tests/soak.py` - every mode, the short profile (about 8 minutes); `--profile long` (60 minutes a scenario),
+`python3 Tests/soak.py` - every mode, the short profile (about 10 minutes); `--profile long` (60 minutes a scenario),
 `--minutes N`, `--only player,editor,net`, `--games`, `--projects`, `--parallel` (the modes at the same time),
 `--out DIR` (default `build/Soak`: the samples as JSON lines, the logs, `soak.json`, `summary.md` and, with matplotlib,
 a plot per scenario). The editor's soak alone: `ZAMIN_EDITOR_SOAK=600 ZAMIN_MAX_FRAMES=100000000 ZaminEditor <project>`
@@ -367,7 +367,7 @@ itself: the lines that would change in the whole code base must not exceed 3.5 %
 | `DocsSnippets` | `docs` | `Tests/docs_snippets.py` - the script classes of the documentation compile |
 | `BenchEcsSmoke`, `BenchSerializeSmoke`, `BenchCombatSmoke`, `BenchPhysicsSmoke`, `BenchAnimationSmoke`, `BenchSliceStressSmoke`, `BenchGraphsSmoke`, `BenchNetSmoke` | `bench` | the benchmarks at a small size (with the invariants of the stress benchmarks) |
 | `NetworkIntegration` | `network;slow` | `Tests/network_integration_test.py`: a dedicated server and two headless bot clients of NetArena as separate processes through the link conditioner (50 ± 10 ms each way, 5% loss): the lobby loads the arena on every side, rounds change the scene again, one client killed after the change and resumed into it, lag-compensated hits; state agreement, RPC effects, RTT, bandwidth, scene load and rewind times (`build/NetworkIntegration/summary.json`) ([Networking.md](Networking.md#tests)) |
-| `Soak` | `soak;gui;slow` | `Tests/soak.py` (short profile, ~8 minutes; section 5b) - `build/Soak` |
+| `Soak` | `soak;gui;slow` | `Tests/soak.py` (short profile, ~10 minutes; section 5b) - `build/Soak` |
 | `CrashRecovery` | `crash;gui;slow` | `Tests/crash_recovery_test.py` (section 5c) - `build/CrashRecovery` |
 | `EditorSmoke` | `gui;slow` | `Tests/editor_smoke.sh` |
 | `ScriptHotReload` | `gui;slow` | `Tests/hot_reload_test.sh` |

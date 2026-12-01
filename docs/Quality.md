@@ -41,6 +41,7 @@ limit (the slope finds a slow leak in a long run, the growth floor keeps a short
 | file descriptors | the window's maximum is more than 2 over its first sample (a descriptor leak is a step, not a slope) |
 | threads | the same, more than 2 |
 | frame time p95 | the last third's median over 1.5 x the first third's + 5 ms |
+| (short runs) | a run under 10 minutes (the short profile of ctest `Soak` and CI) is a smoke run: a warm-up of at least 60 s and the growth floors tripled - a level loading its next part or the editor's first visit of each scene lands in its few minutes; the leak evidence is the long profile |
 | also | a crash, a crash report, an ERROR / CRITICAL / assertion / sanitizer line in a log, a missed click, an entity count that changes between editor cycles |
 
 ### Long sessions - results

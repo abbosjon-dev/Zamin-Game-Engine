@@ -295,7 +295,7 @@ if(TARGET ZaminPlayer AND ZAMIN_BUILD_EXAMPLES AND Python3_Interpreter_FOUND)
         WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
     set_tests_properties(NetworkIntegration PROPERTIES LABELS "network;slow" TIMEOUT 300 RUN_SERIAL TRUE)
     if(TARGET ZaminEditor)
-        # The long-session soak, short profile (~8 minutes): the sample games' bots, the editor's scripted session with
+        # The long-session soak, short profile (~10 minutes): the sample games' bots, the editor's scripted session with
         # real Play / Stop clicks, a server with two clients restarted again and again; RSS, heap, GL objects, file
         # descriptors, threads and frame times sampled, leaks judged by slope (Tests/soak.py, docs/Quality.md).
         # "--profile long" (60 minutes a scenario) is run by hand.

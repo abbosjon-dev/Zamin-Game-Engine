@@ -1946,6 +1946,20 @@ namespace Zamin {
             if (!c->Enabled)
                 e["NativeScript"]["Enabled"] = false; // written only when off: older files stay unchanged
         }
+        if (auto* c = entity.TryGetComponent<PluginComponentsComponent>())
+        {
+            // Plugin components (Plugin/PluginAPI.h): { type: { field: value } }, written whether or not the plugin that
+            // declares a type is loaded - an unloaded plugin's data stays in the file as it was.
+            json plugins = json::object();
+            for (const PluginComponentData& item : c->Items)
+            {
+                json fields = json::object();
+                for (const auto& [name, value] : item.Fields)
+                    fields[name] = SerializeFieldValue(value);
+                plugins[item.Type] = std::move(fields);
+            }
+            e["PluginComponents"] = std::move(plugins);
+        }
         {
             // Editor-only data, written only when something is set (other files stay unchanged).
             json m = json::object();
@@ -3441,6 +3455,24 @@ namespace Zamin {
                     if (DeserializeFieldValue(it.value(), v))
                         c.Fields[it.key()] = v;
                 }
+        }
+        if (auto plugins = e.find("PluginComponents"); plugins != e.end() && plugins->is_object())
+        {
+            auto& c = entity.AddOrReplaceComponent<PluginComponentsComponent>();
+            for (auto it = plugins->begin(); it != plugins->end(); ++it)
+            {
+                if (it.key().empty() || !it.value().is_object() || c.Has(it.key()))
+                    continue;
+                PluginComponentData item;
+                item.Type = it.key();
+                for (auto field = it.value().begin(); field != it.value().end(); ++field)
+                {
+                    ScriptFieldValue v;
+                    if (field.value().is_object() && DeserializeFieldValue(field.value(), v))
+                        item.Fields[field.key()] = std::move(v);
+                }
+                c.Items.push_back(std::move(item));
+            }
         }
         if (auto it = e.find("Editor"); it != e.end() && it->is_object())
         {

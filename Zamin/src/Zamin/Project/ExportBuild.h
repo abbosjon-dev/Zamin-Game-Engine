@@ -112,6 +112,9 @@ namespace Zamin {
         uintmax_t ExcludedBytes = 0;
         // How the script module was made ("Release (-O2), 6.2 s" / "editor moduli nusxalandi" / "skriptsiz").
         std::string ScriptModule;
+        // The plugins the game got (docs/Plugins.md: the enabled ones its player loads) and the ones left out, with the
+        // reason ("SpinnerTools (editor only)").
+        std::vector<std::string> Plugins, PluginsLeftOut;
         uintmax_t StrippedBytes = 0;    // what strip took off the binaries
         // The textures the cook looked at (TextureCook): cooked into ZTEX or kept, with their sizes.
         std::vector<CookedAsset> Cooked;

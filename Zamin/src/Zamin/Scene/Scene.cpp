@@ -3,6 +3,7 @@
 #include "Zamin/Asset/AsyncLoader.h"
 #include "Zamin/Scene/Scene.h"
 #include "Zamin/Network/NetSession.h"
+#include "Zamin/Plugin/PluginAPI.h"
 #include "Zamin/Scene/SceneLoadTiming.h"
 #include "Zamin/Core/Stopwatch.h"
 #include "Zamin/Asset/AssetImporter.h"
@@ -5381,6 +5382,8 @@ namespace Zamin {
             m_Time += ts;
             Gameplay::TickRules(*this, (float)ts);
             Gameplay::TickLoadouts(*this, (float)ts);
+            // Plugin systems (Plugin/PluginAPI.h): the loaded plugins' per-frame code on this scene.
+            PluginRegistry::TickSystems(*this, (float)ts, false);
             m_AnimationTime += (double)ts;
             // Hit flashes fade with the game's time (paused: they wait).
             for (auto e : m_Registry.view<SpriteRendererComponent>())
@@ -5568,6 +5571,7 @@ namespace Zamin {
         DebugDraw::Advance(ts); // the edit scene's time is the editor's
         UpdateEditorAnimation(ts);
         UpdateLocalizedTexts(); // the editor's preview language
+        PluginRegistry::TickSystems(*this, ts, true); // plugin systems that preview in the editor
         RenderScene(camera.GetViewMatrix(), camera.GetProjection(), camera.GetPosition(), options);
     }
 

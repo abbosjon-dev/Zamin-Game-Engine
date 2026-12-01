@@ -1,4 +1,4 @@
-add_executable(ZaminTests NetworkTests.cpp NetworkGameTests.cpp SliceUILayoutTests.cpp LoadoutModelTests.cpp LoadoutWorldTests.cpp ProjectileModelTests.cpp EffectModelTests.cpp CombatWorldTests.cpp CombatEffectTests.cpp CombatSaveTests.cpp CombatAuthoringTests.cpp CombatWorkshopTests.cpp LanternKeeperTests.cpp BeaconPassTests.cpp QuestModelTests.cpp QuestWorldTests.cpp GameplayUIModelTests.cpp GameplayUITests.cpp SaveModelTests.cpp SaveWorldTests.cpp TransferTests.cpp SliceEngineTests.cpp BrainModelTests.cpp GameplayAITests.cpp RulesModelTests.cpp GameplayRulesTests.cpp GameplayMathTests.cpp GameplayRuntimeTests.cpp AnimatorControllerTests.cpp AnimatorRuntimeTests.cpp BlueprintTests.cpp BlueprintNativeTests.cpp NavRecoveryTests.cpp NavCrowdTests.cpp NavQueryQueueTests.cpp NavAtlasTests.cpp ZaminTests.cpp WorldPartitionTests.cpp WorldCheckpointTests.cpp ResidencyTerrainNavTests.cpp WorldStreamingTests.cpp WorldAssetStreamingTests.cpp WorldCellLoaderTests.cpp WorldManifestTests.cpp PackedFoliageTests.cpp ModuleABITests.cpp TerrainFoliageTests.cpp CodeDocumentTests.cpp LspTests.cpp VisualGraphTests.cpp TerrainTests.cpp TerrainLODTests.cpp TerrainStreamingTests.cpp AtlasCookTests.cpp TilemapVisibilityTests.cpp SafetyTests.cpp QualityTests.cpp EditorServicesTests.cpp TestFramework.cpp DebugDrawShippingCheck.cpp)
+add_executable(ZaminTests NetworkTests.cpp NetworkGameTests.cpp SliceUILayoutTests.cpp LoadoutModelTests.cpp LoadoutWorldTests.cpp ProjectileModelTests.cpp EffectModelTests.cpp CombatWorldTests.cpp CombatEffectTests.cpp CombatSaveTests.cpp CombatAuthoringTests.cpp CombatWorkshopTests.cpp LanternKeeperTests.cpp BeaconPassTests.cpp QuestModelTests.cpp QuestWorldTests.cpp GameplayUIModelTests.cpp GameplayUITests.cpp SaveModelTests.cpp SaveWorldTests.cpp TransferTests.cpp SliceEngineTests.cpp BrainModelTests.cpp GameplayAITests.cpp RulesModelTests.cpp GameplayRulesTests.cpp GameplayMathTests.cpp GameplayRuntimeTests.cpp AnimatorControllerTests.cpp AnimatorRuntimeTests.cpp BlueprintTests.cpp BlueprintNativeTests.cpp NavRecoveryTests.cpp NavCrowdTests.cpp NavQueryQueueTests.cpp NavAtlasTests.cpp ZaminTests.cpp WorldPartitionTests.cpp WorldCheckpointTests.cpp ResidencyTerrainNavTests.cpp WorldStreamingTests.cpp WorldAssetStreamingTests.cpp WorldCellLoaderTests.cpp WorldManifestTests.cpp PackedFoliageTests.cpp ModuleABITests.cpp PluginTests.cpp TerrainFoliageTests.cpp CodeDocumentTests.cpp LspTests.cpp VisualGraphTests.cpp TerrainTests.cpp TerrainLODTests.cpp TerrainStreamingTests.cpp AtlasCookTests.cpp TilemapVisibilityTests.cpp SafetyTests.cpp QualityTests.cpp EditorServicesTests.cpp TestFramework.cpp DebugDrawShippingCheck.cpp)
 target_link_libraries(ZaminTests PRIVATE Zamin ZaminEditorSupport)
 # The sample projects are read by some tests (their assets must stay valid).
 target_compile_definitions(ZaminTests PRIVATE ZAMIN_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
@@ -484,4 +484,30 @@ if(Python3_Interpreter_FOUND AND TARGET WorldWorkshop3D AND TARGET WorldWorkshop
     add_test(NAME WorldRecoveryRuntime COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/Tests/world_recovery_test.py
         --build ${CMAKE_BINARY_DIR} --out ${CMAKE_BINARY_DIR}/WorldRecoveryRuntime)
     set_tests_properties(WorldRecoveryRuntime PROPERTIES LABELS "gui;world" TIMEOUT 1200)
+endif()
+
+# The plugin system with real plugin libraries (docs/Plugins.md, Tests/PluginLoadTests.cpp): the sample plugins of
+# Projects/PluginWorkshop, a second build of Spinner (another default speed: a reload picks up a rebuilt library) and the
+# test plugins of Fixtures/Plugins; an export of the plugins and the exported game in ZaminPlayer --headless.
+if(TARGET Spinner AND TARGET SpinnerTools AND TARGET ZaminPlayer)
+    set(_zm_plugin_dir "${CMAKE_CURRENT_BINARY_DIR}/Plugins")
+    zamin_add_plugin(ZaminPluginSpinnerV2 ${PROJECT_SOURCE_DIR}/Projects/PluginWorkshop/Plugins/Spinner/Source/Spinner.cpp)
+    target_compile_definitions(ZaminPluginSpinnerV2 PRIVATE SPINNER_DEFAULT_SPEED=180.0f SPINNER_BUILD="2")
+    foreach(_zm_fixture Gadget Crasher Thrower Clash)
+        zamin_add_plugin(ZaminPlugin${_zm_fixture} Fixtures/Plugins/${_zm_fixture}.cpp)
+    endforeach()
+    foreach(_zm_plugin ZaminPluginSpinnerV2 ZaminPluginGadget ZaminPluginCrasher ZaminPluginThrower ZaminPluginClash)
+        set_target_properties(${_zm_plugin} PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${_zm_plugin_dir}
+            LIBRARY_OUTPUT_DIRECTORY_DEBUG ${_zm_plugin_dir} LIBRARY_OUTPUT_DIRECTORY_RELEASE ${_zm_plugin_dir})
+        zamin_target_settings(${_zm_plugin})
+    endforeach()
+    add_executable(ZaminPluginTests PluginLoadTests.cpp)
+    target_link_libraries(ZaminPluginTests PRIVATE Zamin)
+    zamin_target_settings(ZaminPluginTests)
+    add_dependencies(ZaminPluginTests Spinner SpinnerTools ZaminPlayer ZaminPluginSpinnerV2 ZaminPluginGadget ZaminPluginCrasher
+        ZaminPluginThrower ZaminPluginClash)
+    add_test(NAME PluginSystem COMMAND ZaminPluginTests $<TARGET_FILE:Spinner> $<TARGET_FILE:ZaminPluginSpinnerV2> $<TARGET_FILE:SpinnerTools>
+        $<TARGET_FILE:ZaminPluginGadget> $<TARGET_FILE:ZaminPluginCrasher> $<TARGET_FILE:ZaminPluginThrower> $<TARGET_FILE:ZaminPluginClash>
+        $<TARGET_FILE:ZaminPlayer> 100)
+    set_tests_properties(PluginSystem PROPERTIES LABELS "sdk;plugins" TIMEOUT 300)
 endif()

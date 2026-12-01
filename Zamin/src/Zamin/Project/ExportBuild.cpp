@@ -161,7 +161,7 @@ namespace Zamin {
         return Game == o.Game && Version == o.Version && Company == o.Company && OutputDirectory == o.OutputDirectory && Date == o.Date &&
                std::abs(Seconds - o.Seconds) < 1e-3 && Succeeded == o.Succeeded && TotalBytes == o.TotalBytes && FileCount == o.FileCount &&
                Categories == o.Categories && Largest == o.Largest && excludedEqual(Excluded, o.Excluded) && ExcludedBytes == o.ExcludedBytes &&
-               ScriptModule == o.ScriptModule && StrippedBytes == o.StrippedBytes && Warnings == o.Warnings && Errors == o.Errors &&
+               ScriptModule == o.ScriptModule && Plugins == o.Plugins && PluginsLeftOut == o.PluginsLeftOut && StrippedBytes == o.StrippedBytes && Warnings == o.Warnings && Errors == o.Errors &&
                Cooked == o.Cooked && CookCacheHits == o.CookCacheHits && CookedAtlases == o.CookedAtlases && CookedGraphs == o.CookedGraphs &&
                GraphCacheHits == o.GraphCacheHits;
     }
@@ -312,6 +312,11 @@ namespace Zamin {
         j["Excluded"] = excluded;
         j["ExcludedBytes"] = ExcludedBytes;
         j["ScriptModule"] = ScriptModule;
+        if (!Plugins.empty() || !PluginsLeftOut.empty())
+        {
+            j["Plugins"] = Plugins;
+            j["PluginsLeftOut"] = PluginsLeftOut;
+        }
         j["StrippedBytes"] = StrippedBytes;
         if (!Cooked.empty())
         {
@@ -357,6 +362,11 @@ namespace Zamin {
         str("OutputDirectory", r.OutputDirectory);
         str("Date", r.Date);
         str("ScriptModule", r.ScriptModule);
+        for (const char* key : { "Plugins", "PluginsLeftOut" })
+            if (auto it = j.find(key); it != j.end() && it->is_array())
+                for (const auto& name : *it)
+                    if (name.is_string())
+                        (std::string_view(key) == "Plugins" ? r.Plugins : r.PluginsLeftOut).push_back(name.get<std::string>());
         if (auto it = j.find("Seconds"); it != j.end() && it->is_number())
             r.Seconds = it->get<double>();
         if (auto it = j.find("Succeeded"); it != j.end() && it->is_boolean())
@@ -460,6 +470,13 @@ namespace Zamin {
         text += std::format("Total: {} files, {}\n", FileCount, ExportAssets::FormatSize(TotalBytes));
         if (!ScriptModule.empty())
             text += "Script module: " + ScriptModule + "\n";
+        if (!Plugins.empty() || !PluginsLeftOut.empty())
+        {
+            std::string in, out;
+            for (const auto& name : Plugins) in += (in.empty() ? "" : ", ") + name;
+            for (const auto& name : PluginsLeftOut) out += (out.empty() ? "" : ", ") + name;
+            text += "Plugins: " + (in.empty() ? std::string("none") : in) + (out.empty() ? std::string() : " (left out: " + out + ")") + "\n";
+        }
         if (StrippedBytes > 0)
             text += "strip: binaries " + ExportAssets::FormatSize(StrippedBytes) + " smaller\n";
 

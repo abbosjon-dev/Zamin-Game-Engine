@@ -43,6 +43,7 @@
 #include <glm/gtx/quaternion.hpp>
 
 #include <array>
+#include <map>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -3506,6 +3507,58 @@ namespace Zamin {
         }
     };
 
+    // ------------------------------------------------------------------ plugin components
+    /// One component a plugin declared (Plugin/PluginAPI.h: PluginContext::RegisterComponent): its type name and its
+    /// field values. Plain data only - no pointer into the plugin's code - so an entity keeps it unchanged while the
+    /// plugin is unloaded (the inspector shows it as unbound and the scene file keeps it) and the plugin finds it again
+    /// when it is loaded back.
+    struct PluginComponentData
+    {
+        std::string Type;                              ///< "Spinner.Spin" (the type's registered name)
+        std::map<std::string, ScriptFieldValue> Fields; ///< field values by name (unknown names are kept)
+
+        const ScriptFieldValue* Find(const std::string& field) const
+        {
+            auto it = Fields.find(field);
+            return it != Fields.end() ? &it->second : nullptr;
+        }
+        /// The field's value, or `fallback` when it is missing or of another type.
+        template<typename T>
+        T Get(const std::string& field, const T& fallback = T()) const
+        {
+            const ScriptFieldValue* v = Find(field);
+            return v && v->Type == ScriptFieldTypeOf<T>() ? v->Get<T>() : fallback;
+        }
+        template<typename T>
+        void Set(const std::string& field, const T& value) { Fields[field].Set(value); }
+    };
+
+    /// The plugin components of an entity (any number of types, one of each). Saved under the entity's
+    /// "PluginComponents" key as { type: { field: value } }.
+    struct PluginComponentsComponent
+    {
+        std::vector<PluginComponentData> Items;
+
+        PluginComponentData* Find(const std::string& type)
+        {
+            for (auto& item : Items)
+                if (item.Type == type) return &item;
+            return nullptr;
+        }
+        const PluginComponentData* Find(const std::string& type) const
+        {
+            for (const auto& item : Items)
+                if (item.Type == type) return &item;
+            return nullptr;
+        }
+        bool Has(const std::string& type) const { return Find(type) != nullptr; }
+        /// Removes the type's component; false when the entity had none.
+        bool Remove(const std::string& type)
+        {
+            return std::erase_if(Items, [&](const PluginComponentData& item) { return item.Type == type; }) > 0;
+        }
+    };
+
     // ------------------------------------------------------------------ editor-only data
     /// What the editor remembers about an entity: the hierarchy's eye / lock buttons and the
     /// inspector's component order. Saved with the scene (only when something is set), copied
@@ -3590,5 +3643,5 @@ namespace Zamin {
                                          UILayoutGroupComponent, UILayoutElementComponent, UINavigationComponent, UIAnimationComponent, UIButtonComponent,
                                          UIImageComponent, UISliderComponent, UIToggleComponent, UIProgressBarComponent, UIInputFieldComponent, UIMaskComponent,
                                          UIScrollViewComponent, AudioSourceComponent, AudioListenerComponent, AmbientZoneComponent, FootstepsComponent,
-                                         BoneAttachmentComponent, SubSceneComponent, NetworkIdentityComponent, NetworkTransformComponent, StreamingSourceComponent, NativeScriptComponent, EditorMetadataComponent, PrefabLinkComponent>;
+                                         BoneAttachmentComponent, SubSceneComponent, NetworkIdentityComponent, NetworkTransformComponent, StreamingSourceComponent, NativeScriptComponent, PluginComponentsComponent, EditorMetadataComponent, PrefabLinkComponent>;
 }

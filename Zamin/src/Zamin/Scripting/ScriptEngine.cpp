@@ -7,6 +7,7 @@
 #include "Zamin/Core/Log.h"
 #include "Zamin/Utils/FileSystem.h"
 
+#include <algorithm>
 #include <cerrno>
 #include <string>
 
@@ -117,6 +118,99 @@ namespace Zamin {
     }
     uint64_t ScriptRegistry::Generation() { return s_Generation; }
 
+    void ScriptRegistry::Remove(const Names& names)
+    {
+        RegistryData& live = Registry();
+        for (const auto& name : names.Classes) if (name != "Zamin.VisualGraph") live.Classes.erase(name);
+        for (const auto& name : names.Enums) live.Enums.erase(name);
+        for (const auto& name : names.Structs) live.Structs.erase(name);
+        for (const auto& name : names.Libraries) live.Libraries.erase(name);
+        ++s_Generation;
+    }
+
+    // ------------------------------------------------------------------ stages (plugins)
+    struct ScriptRegistryStage::Data
+    {
+        RegistryData Staged;
+        bool Capturing = false;
+    };
+    static bool s_StageActive = false;
+
+    ScriptRegistryStage::ScriptRegistryStage()
+    {
+        if (s_StageActive || s_LoadingModule || s_StagedRegistry)
+            return;
+        m_Data = new Data();
+        m_Valid = true;
+        s_StageActive = true;
+        Capture(true);
+    }
+
+    ScriptRegistryStage::~ScriptRegistryStage()
+    {
+        if (!m_Valid)
+            return;
+        Capture(false);
+        delete m_Data;
+        s_StageActive = false;
+    }
+
+    void ScriptRegistryStage::Capture(bool capture)
+    {
+        if (!m_Valid || m_Data->Capturing == capture)
+            return;
+        m_Data->Capturing = capture;
+        s_StagedRegistry = capture ? &m_Data->Staged : nullptr;
+    }
+
+    ScriptRegistry::Names ScriptRegistryStage::GetNames() const
+    {
+        ScriptRegistry::Names names;
+        if (!m_Valid)
+            return names;
+        for (const auto& [name, info] : m_Data->Staged.Classes) names.Classes.push_back(name);
+        for (const auto& [name, info] : m_Data->Staged.Enums) names.Enums.push_back(name);
+        for (const auto& [name, info] : m_Data->Staged.Structs) names.Structs.push_back(name);
+        for (const auto& [name, info] : m_Data->Staged.Libraries) names.Libraries.push_back(name);
+        return names;
+    }
+
+    std::vector<std::string> ScriptRegistryStage::GetConflicts() const
+    {
+        std::vector<std::string> conflicts;
+        if (!m_Valid)
+            return conflicts;
+        const RegistryData& live = Registry();
+        for (const auto& [name, info] : m_Data->Staged.Classes) if (live.Classes.contains(name)) conflicts.push_back("script class " + name);
+        for (const auto& [name, info] : m_Data->Staged.Enums) if (live.Enums.contains(name)) conflicts.push_back("enum " + name);
+        for (const auto& [name, info] : m_Data->Staged.Structs) if (live.Structs.contains(name)) conflicts.push_back("struct " + name);
+        for (const auto& [name, info] : m_Data->Staged.Libraries) if (live.Libraries.contains(name)) conflicts.push_back("function library " + name);
+        std::sort(conflicts.begin(), conflicts.end());
+        return conflicts;
+    }
+
+    void ScriptRegistryStage::Discard()
+    {
+        if (m_Valid)
+            m_Data->Staged = {};
+    }
+
+    ScriptRegistry::Names ScriptRegistryStage::Commit()
+    {
+        ScriptRegistry::Names names = GetNames();
+        if (!m_Valid)
+            return names;
+        Capture(false);
+        RegistryData& live = Registry();
+        for (auto& [name, info] : m_Data->Staged.Classes) live.Classes[name] = std::move(info);
+        for (auto& [name, info] : m_Data->Staged.Enums) live.Enums[name] = std::move(info);
+        for (auto& [name, info] : m_Data->Staged.Structs) live.Structs[name] = std::move(info);
+        for (auto& [name, info] : m_Data->Staged.Libraries) live.Libraries[name] = std::move(info);
+        m_Data->Staged = {};
+        ++s_Generation;
+        return names;
+    }
+
     // ------------------------------------------------------------------ modules
     namespace {
         struct ModuleData
@@ -188,7 +282,7 @@ namespace Zamin {
 
     bool ScriptEngine::LoadModule(const std::filesystem::path& path)
     {
-        if (s_LoadingModule) { ZM_CORE_ERROR("A module cannot be loaded while another module is loading"); return false; }
+        if (s_LoadingModule || s_StagedRegistry) { ZM_CORE_ERROR("A module cannot be loaded while another module is loading"); return false; }
         struct LoadingGuard { LoadingGuard(){s_LoadingModule=true;} ~LoadingGuard(){s_LoadingModule=false;} } loading;
         std::error_code ec;
         if (!std::filesystem::exists(path, ec))

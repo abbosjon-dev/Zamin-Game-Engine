@@ -1,0 +1,11 @@
+{
+  "Name": "SpinnerTools",
+  "Version": "1.0.0",
+  "EngineABI": 1,
+  "Module": "Binaries/libSpinnerTools.so",
+  "Description": "Editor tools for Spinner: a Spinners panel, a menu item and a GIMP palette (.gpl) importer.",
+  "Author": "Zamin samples",
+  "Dependencies": [ { "Name": "Spinner", "MinVersion": "1.0.0" } ],
+  "Editor": true,
+  "Runtime": false
+}

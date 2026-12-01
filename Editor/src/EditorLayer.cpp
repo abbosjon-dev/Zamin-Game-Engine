@@ -7,6 +7,9 @@
 #include "Panels/WorldPartitionPanel.h"
 #include <Zamin/Scene/WorldPartition.h>
 #include "Panels/NetworkPanel.h"
+#include "Panels/PluginsPanel.h"
+#include <Zamin/Plugin/PluginAPI.h>
+#include <Zamin/Plugin/PluginManager.h>
 #include "UI.h"
 
 #include <Zamin/Utils/PlatformUtils.h>
@@ -377,6 +380,12 @@ namespace Zamin {
             if (m_SceneState != SceneState::Edit)
                 OnSceneStop();
         });
+        // Plugins (docs/Plugins.md): Play stops before one unloads (its systems and script classes run in the game).
+        PluginManager::SetHost(PluginManager::Host::Editor);
+        PluginManager::SetBeforeUnloadCallback([this](const std::vector<std::string>&) {
+            if (m_SceneState != SceneState::Edit)
+                OnSceneStop();
+        });
 
         LoadRecentProjects();
         LoadRecentScenes();
@@ -454,6 +463,8 @@ namespace Zamin {
         ReleaseProjectLock();
         m_ActiveScene.reset();
         m_EditorScene.reset();
+        PluginRegistry::SetActiveScene(nullptr);
+        PluginManager::Discover({}); // the plugins unload before the script module and the static destructors
         ScriptEngine::UnloadModule();
     }
 
@@ -4648,6 +4659,12 @@ namespace Zamin {
             else if (fs::exists(Project::GetProjectDirectory() / "CMakeLists.txt"))
                 BuildScripts(true);
         }
+        {
+            // The project's plugins (Plugins/, docs/Plugins.md): before the start scene, so its plugin components are bound.
+            ZM_PROFILE_SCOPE("Plugins");
+            PluginManager::Discover(Project::GetProjectDirectory());
+            PluginManager::LoadAll();
+        }
         m_SceneHierarchyPanel.OnScriptsReloaded();
         m_ContentBrowserPanel.SetRoot(Project::GetProjectDirectory());
         m_ScenesPanel.OnProjectChanged();
@@ -4684,6 +4701,7 @@ namespace Zamin {
         SaveAssetRegistryCache(true);
         if (m_SceneState != SceneState::Edit)
             OnSceneStop();
+        PluginManager::Discover({}); // every plugin unloads
         ScriptEngine::UnloadModule();
         m_ProjectSettingsPanel.SaveIfDirty();
         m_ProjectSettingsPanel.OnProjectChanged();
@@ -5980,6 +5998,7 @@ namespace Zamin {
         // Files of this project are not copied: a scene opens, the rest is shown in the browser.
         std::vector<fs::path> inProject;
         std::map<fs::path, std::vector<fs::path>> imports; // destination folder -> files
+        std::vector<fs::path> pluginImported; // written by plugin importers
         for (const fs::path& p : files)
         {
             if (AssetFiles::IsInside(p, projectDir))
@@ -5988,6 +6007,23 @@ namespace Zamin {
                 continue;
             }
             std::error_code ec;
+            if (const PluginAssetImporter* importer = PluginRegistry::FindImporter(p); importer && !fs::is_directory(p, ec))
+            {
+                // A plugin importer turns it into engine files (docs/Plugins.md).
+                const fs::path destination = browserInAssets ? browserDir : assets / "Imported";
+                fs::create_directories(destination, ec);
+                std::vector<fs::path> written;
+                std::string error;
+                bool handled = false;
+                if (ImportWithPlugin(p, destination, written, error, handled))
+                {
+                    for (const fs::path& file : written)
+                        if (AssetRegistry* registry = Project::GetAssetRegistry())
+                            registry->OnFileAdded(file);
+                    pluginImported.insert(pluginImported.end(), written.begin(), written.end());
+                }
+                continue;
+            }
             AssetType type = AssetFiles::GetType(p, fs::is_directory(p, ec));
             fs::path destination;
             if (type == AssetType::Script && !source.empty())
@@ -6009,7 +6045,7 @@ namespace Zamin {
                 reveal.push_back(p);
         }
 
-        std::vector<fs::path> imported;
+        std::vector<fs::path> imported = pluginImported;
         bool scripts = false;
         for (const auto& [destination, sources] : imports)
         {
@@ -6501,6 +6537,29 @@ namespace Zamin {
             if (changed.ProjectChanged) SaveProjectSettingsNow();
         }
         DrawNetworkPanel();
+        {
+            // Plugins: the Plugins window and the loaded plugins' own panels.
+            PluginRegistry::SetActiveScene(m_ActiveScene.get());
+            PluginsPanelContext plugins;
+            plugins.EditScene = m_EditorScene.get();
+            plugins.StopPlay = [this]() {
+                if (m_SceneState != SceneState::Edit)
+                    OnSceneStop();
+            };
+            plugins.SceneChanged = [this](const std::string& name) {
+                m_SceneHierarchyPanel.GetSelection().Clear();
+                MarkDirty(name);
+            };
+            plugins.FilesImported = [this](const std::vector<fs::path>& files) {
+                for (const fs::path& file : files)
+                    if (AssetRegistry* registry = Project::GetAssetRegistry())
+                        registry->OnFileAdded(file);
+                m_ContentBrowserPanel.Refresh();
+                m_ContentBrowserPanel.Reveal(files);
+            };
+            DrawPluginsPanel(plugins);
+            DrawPluginWindows();
+        }
         if (auto requested = TakeWorldSceneRequest(); !requested.empty()) OpenScene(requested);
         {
             ZM_PROFILE_SCOPE("Statistics panel");
@@ -6808,6 +6867,7 @@ namespace Zamin {
             ImGui::MenuItem("World Streaming", nullptr, WorldStreamingPanelOpen());
             ImGui::MenuItem(Tr(ICON_FA_BORDER_ALL "  Dunyo (kataklar)"), nullptr, WorldPartitionPanelOpen());
             ImGui::MenuItem(Tr(ICON_FA_CIRCLE_NODES "  Tarmoq"), nullptr, NetworkPanelOpen());
+            ImGui::MenuItem(ICON_FA_CUBES "  Plugins", nullptr, PluginsPanelOpen(), hasProject);
             if (ImGui::MenuItem(Tr(ICON_FA_CLOCK_ROTATE_LEFT "  Undo tarixi"), ShortcutLabel(EditorShortcut::UndoHistory), &m_ShowUndoHistory) && m_ShowUndoHistory)
                 m_UndoHistoryScroll = true;
             ImGui::Separator();
@@ -6842,6 +6902,8 @@ namespace Zamin {
             ImGui::MenuItem(Tr("ImGui demo"), nullptr, &m_ShowImGuiDemo);
             ImGui::EndMenu();
         }
+
+        DrawPluginsMenu(hasProject);
 
         if (m_OpenMenu.starts_with("Yordam"))
             ImGui::OpenPopup(Tr("Yordam"));

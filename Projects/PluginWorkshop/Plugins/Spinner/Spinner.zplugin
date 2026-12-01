@@ -1,0 +1,10 @@
+{
+  "Name": "Spinner",
+  "Version": "1.0.0",
+  "EngineABI": 1,
+  "Module": "Binaries/libSpinner.so",
+  "Description": "A Spin component, a system that turns the entities that have one and graph functions (SpinnerMath).",
+  "Author": "Zamin samples",
+  "Editor": true,
+  "Runtime": true
+}

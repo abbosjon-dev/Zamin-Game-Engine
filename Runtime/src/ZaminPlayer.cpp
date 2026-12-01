@@ -19,6 +19,8 @@
 // (ZaminPlayer --crash-dialog <report>, started by the crash handler).
 #include <Zamin/Zamin.h>
 #include <Zamin/Core/EntryPoint.h>
+#include <Zamin/Plugin/PluginAPI.h>
+#include <Zamin/Plugin/PluginManager.h>
 #include <Zamin/Gameplay/GameplayUI.h>
 #include <Zamin/UI/UIAudit.h>
 #include <Zamin/Scene/WorldTour.h>
@@ -183,6 +185,13 @@ namespace Zamin {
             {
                 ZM_PROFILE_SCOPE("Script module");
                 ScriptEngine::LoadModule(module);
+            }
+            {
+                // The game's plugins (Game/Plugins: the ones the export bundled, docs/Plugins.md).
+                ZM_PROFILE_SCOPE("Plugins");
+                PluginManager::SetHost(PluginManager::Host::Runtime);
+                PluginManager::Discover(Project::GetProjectDirectory());
+                PluginManager::LoadAll();
             }
 
             // Automation (comparisons, CI): ZAMIN_PLAYER_NO_CULLING=1 / ZAMIN_PLAYER_NO_INSTANCING=1 turn the
@@ -798,6 +807,8 @@ namespace Zamin {
                 m_Scenes->Stop();
                 m_Scenes.reset();
             }
+            PluginRegistry::SetActiveScene(nullptr);
+            PluginManager::Discover({}); // the plugins unload before the script module
             ScriptEngine::UnloadModule();
             Display::BindWindow(nullptr);
             Cursor::BindWindow(nullptr);
@@ -964,6 +975,7 @@ namespace Zamin {
         void OnUpdate(Timestep ts) override
         {
             const Clock::time_point start = Clock::now();
+            PluginRegistry::SetActiveScene(m_Scenes && m_Scenes->GetActiveScene() ? m_Scenes->GetActiveScene().get() : nullptr);
             UpdateFrame(ts);
             if (m_Benchmark.IsEnabled())
                 BenchmarkFrame(start, Clock::now());
@@ -1631,6 +1643,9 @@ namespace Zamin {
         const ProjectConfig& config = Project::GetActive()->GetConfig();
         if (auto module = Project::GetScriptModulePath(); !module.empty())
             ScriptEngine::LoadModule(module);
+        PluginManager::SetHost(PluginManager::Host::Runtime);
+        PluginManager::Discover(Project::GetProjectDirectory());
+        PluginManager::LoadAll();
         std::filesystem::path start = commandLine.Scene.empty() ? Project::ResolveStartScene(config, Project::GetAssetDirectory()) : std::filesystem::path(commandLine.Scene);
         if (start.empty())
             start = Project::GetBuildScenePath(0);
@@ -1744,6 +1759,7 @@ namespace Zamin {
         }
         session.Stop();
         scenes.Stop();
+        PluginManager::Discover({}); // the plugins unload first
         ScriptEngine::UnloadModule(); // before the static destructors (the module's registrars)
         return exitCode;
     }

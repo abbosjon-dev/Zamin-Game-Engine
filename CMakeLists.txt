@@ -73,6 +73,8 @@ if(ZAMIN_BUILD_EXAMPLES)
     add_subdirectory(Projects/VisualWorkshop)
     # NetArena: the networking sample (ZaminPlayer --server / --connect, the editor's Play with clients).
     add_subdirectory(Projects/NetArena)
+    # PluginWorkshop: its two plugins (docs/Plugins.md) - Spinner (editor + game) and SpinnerTools (editor only).
+    add_subdirectory(Projects/PluginWorkshop)
 endif()
 if(ZAMIN_BUILD_TESTS)
     enable_testing()

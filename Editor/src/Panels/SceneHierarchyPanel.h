@@ -421,6 +421,10 @@ namespace Zamin {
         // Whether `entity` may move below `newParent` (an entity of a prefab stays in its instance).
         bool CanReparent(Entity entity, Entity newParent) const;
         void DrawScriptComponent(Entity entity, bool& modified);
+        // Plugin components (Plugin/PluginAPI.h): each type the entity has, its fields when its plugin is loaded, its
+        // stored values (read only) when it is not; the Add Component entries of the registered types.
+        bool DrawPluginComponents(Entity entity, struct PluginComponentsComponent& c);
+        void DisplayAddPluginComponentEntries();
         // One script field with its attributes (header, label, tooltip, range, color, enum).
         bool DrawScriptField(const ScriptFieldInfo& field, ScriptFieldValue& value);
         // EntityRef script field: drop from the hierarchy, pick from a list, locate, clear.

@@ -21,6 +21,8 @@
 #include <set>
 
 #include "InspectorNotes.h"
+#include <Zamin/Plugin/PluginAPI.h>
+#include <Zamin/Plugin/PluginManager.h>
 
 namespace Zamin {
     // ------------------------------------------------------------------ inspector
@@ -804,6 +806,104 @@ namespace Zamin {
         ImGui::PopID();
     }
 
+    void SceneHierarchyPanel::DisplayAddPluginComponentEntries()
+    {
+        Entity entity = GetSelectedEntity();
+        const auto& types = PluginRegistry::GetComponentTypes();
+        if (!entity || types.empty())
+            return;
+        const auto* existing = entity.TryGetComponent<PluginComponentsComponent>();
+        bool header = false;
+        for (const PluginComponentType& type : types)
+        {
+            if (existing && existing->Has(type.Name))
+                continue;
+            const std::string name = type.GetDisplayName() + " (" + type.Plugin + ")";
+            if (!m_AddComponentFilter.empty() && StringUtils::ToLower(name + " plugin").find(StringUtils::ToLower(m_AddComponentFilter)) == std::string::npos)
+                continue;
+            if (!header)
+            {
+                ImGui::SeparatorText("Plugins");
+                header = true;
+            }
+            const bool chosen = ImGui::MenuItem((std::string(ICON_FA_CUBES) + "   " + name + "###add/" + type.Name).c_str());
+            GraphLayout::RecordKey("inspector/add/" + type.Name);
+            if (!type.Tooltip.empty() && ImGui::IsItemHovered())
+                UI::Tooltip(type.Tooltip.c_str());
+            if (chosen)
+            {
+                auto& c = entity.HasComponent<PluginComponentsComponent>() ? entity.GetComponent<PluginComponentsComponent>()
+                                                                          : entity.AddComponent<PluginComponentsComponent>();
+                c.Items.push_back(PluginRegistry::MakeComponent(type.Name));
+                MarkModified();
+                ImGui::CloseCurrentPopup();
+            }
+        }
+    }
+
+    bool SceneHierarchyPanel::DrawPluginComponents(Entity entity, PluginComponentsComponent& c)
+    {
+        bool changed = false;
+        std::string removeType;
+        for (PluginComponentData& item : c.Items)
+        {
+            ImGui::PushID(item.Type.c_str());
+            const PluginComponentType* type = PluginRegistry::FindComponentType(item.Type);
+            const std::string title = type ? type->GetDisplayName() + "  (" + type->Plugin + ")" : item.Type + "  (unbound)";
+            UI::PropertyHeader(title.c_str());
+            GraphLayout::RecordKey("inspector/plugin/" + item.Type);
+            GraphLayout::RecordValue("inspector/plugin/" + item.Type + "/bound", type ? 1.0 : 0.0);
+            if (!type)
+            {
+                // The plugin that declares it is not loaded: the values stay as they are (saved with the scene) and are
+                // used again when it is loaded.
+                UI::PropertyLabel("");
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.96f, 0.72f, 0.32f, 1.0f));
+                ImGui::TextWrapped("Its plugin is not loaded: the values are kept and come back when it is loaded (Window > Plugins).");
+                ImGui::PopStyleColor();
+                for (const auto& [name, value] : item.Fields)
+                {
+                    ScriptFieldInfo info;
+                    info.Name = name;
+                    info.Type = value.Type;
+                    ImGui::BeginDisabled();
+                    ScriptFieldValue copy = value;
+                    DrawScriptField(info, copy);
+                    ImGui::EndDisabled();
+                }
+            }
+            else
+            {
+                for (const PluginComponentField& field : type->Fields)
+                {
+                    ScriptFieldValue value = field.Default;
+                    if (auto it = item.Fields.find(field.Info.Name); it != item.Fields.end() && it->second.Type == field.Info.Type)
+                        value = it->second;
+                    if (DrawScriptField(field.Info, value))
+                    {
+                        item.Fields[field.Info.Name] = value;
+                        changed = true;
+                    }
+                    if (field.Info.Type == ScriptFieldType::Float)
+                        GraphLayout::RecordValue("inspector/plugin/" + item.Type + "/" + field.Info.Name, (double)value.Get<float>());
+                }
+            }
+            UI::PropertyLabel("");
+            if (m_SceneEditable && ImGui::SmallButton((std::string(ICON_FA_TRASH "  Remove###remove/") + item.Type).c_str()))
+                removeType = item.Type;
+            GraphLayout::RecordKey("inspector/plugin/" + item.Type + "/remove");
+            ImGui::PopID();
+        }
+        if (!removeType.empty())
+        {
+            c.Remove(removeType);
+            changed = true;
+            if (c.Items.empty())
+                entity.RemoveComponent<PluginComponentsComponent>();
+        }
+        return changed;
+    }
+
     void SceneHierarchyPanel::DrawScriptComponent(Entity entity, bool& modified)
     {
         // Drawn after this function returns (AddSection): captures by value only.
@@ -1125,6 +1225,7 @@ namespace Zamin {
                 m_AddComponentFilter.clear();
                 ImGui::OpenPopup("AddComponent");
             }
+            GraphLayout::RecordKey("inspector/AddComponent");
             ImGui::PopStyleColor(2);
 
             if (ImGui::BeginPopup("AddComponent"))
@@ -1236,6 +1337,7 @@ namespace Zamin {
                 DisplayAddComponentEntry<StreamingSourceComponent>(Tr("Streaming Source (dunyo kataklari shu atrofda yuklanadi)"), ICON_FA_LOCATION_CROSSHAIRS);
                 DisplayAddComponentEntry<NativeScriptComponent>("Script / Visual graph", ICON_FA_CODE);
                 DisplayAddComponentEntry<TagsComponent>(Tr("Teglar (Tags)"), ICON_FA_TAGS);
+                DisplayAddPluginComponentEntries();
                 ImGui::EndPopup();
             }
             ImGui::TextDisabled("ID: %llu", (unsigned long long)(uint64_t)entity.GetUUID());
@@ -3905,6 +4007,10 @@ namespace Zamin {
         }, true, modified);
 
         DrawScriptComponent(entity, modified);
+
+        AddSection<PluginComponentsComponent>(ICON_FA_CUBES, "Plugin components", entity, [this, entity](PluginComponentsComponent& c) {
+            return DrawPluginComponents(entity, c);
+        }, true, modified);
 
         // Draw the queued sections in the entity's component order (Transform first).
         m_SectionOrder = ComponentRegistry::GetOrderedKeys(entity);

@@ -1,0 +1,317 @@
+{
+ "Scene": "Spinners",
+ "Version": 5,
+ "Entities": [
+  {
+   "Entity": 20000001,
+   "Tag": "Camera",
+   "Transform": {
+    "Translation": [
+     0,
+     2.2,
+     7.5
+    ],
+    "Rotation": [
+     -0.22,
+     0,
+     0
+    ],
+    "Scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "Camera": {
+    "ProjectionType": 0,
+    "Primary": true,
+    "PerspectiveFOV": 0.9,
+    "PerspectiveNear": 0.1,
+    "PerspectiveFar": 200,
+    "OrthographicSize": 10,
+    "OrthographicNear": -100,
+    "OrthographicFar": 100,
+    "ClearColor": [
+     0.08,
+     0.1,
+     0.14,
+     1
+    ]
+   }
+  },
+  {
+   "Entity": 20000002,
+   "Tag": "Sun",
+   "Transform": {
+    "Translation": [
+     0,
+     0,
+     0
+    ],
+    "Rotation": [
+     -0.9,
+     -0.5,
+     0
+    ],
+    "Scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "DirectionalLight": {
+    "Color": [
+     1,
+     0.96,
+     0.88
+    ],
+    "Intensity": 2.4,
+    "CastShadows": true
+   }
+  },
+  {
+   "Entity": 20000003,
+   "Tag": "Floor",
+   "Transform": {
+    "Translation": [
+     0,
+     -1,
+     0
+    ],
+    "Rotation": [
+     0,
+     0,
+     0
+    ],
+    "Scale": [
+     12,
+     0.2,
+     12
+    ]
+   },
+   "MeshRenderer": {
+    "Mesh": "Cube",
+    "Model": "",
+    "CastShadows": true,
+    "Material": "",
+    "Albedo": [
+     0.3,
+     0.33,
+     0.36,
+     1.0
+    ]
+   }
+  },
+  {
+   "Entity": 20000004,
+   "Tag": "Slow spinner",
+   "Transform": {
+    "Translation": [
+     -2.5,
+     0.2,
+     0
+    ],
+    "Rotation": [
+     0,
+     0,
+     0
+    ],
+    "Scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "MeshRenderer": {
+    "Mesh": "Cube",
+    "Model": "",
+    "CastShadows": true,
+    "Material": "",
+    "Albedo": [
+     0.9,
+     0.31,
+     0.24,
+     1.0
+    ]
+   },
+   "PluginComponents": {
+    "Spinner.Spin": {
+     "Speed": {
+      "Type": "Float",
+      "Value": 45
+     },
+     "Axis": {
+      "Type": "Vec3",
+      "Value": [
+       0,
+       1,
+       0
+      ]
+     },
+     "Enabled": {
+      "Type": "Bool",
+      "Value": true
+     }
+    }
+   }
+  },
+  {
+   "Entity": 20000005,
+   "Tag": "Fast spinner",
+   "Transform": {
+    "Translation": [
+     0,
+     0.2,
+     0
+    ],
+    "Rotation": [
+     0,
+     0,
+     0
+    ],
+    "Scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "MeshRenderer": {
+    "Mesh": "Cube",
+    "Model": "",
+    "CastShadows": true,
+    "Material": "",
+    "Albedo": [
+     0.24,
+     0.63,
+     0.86,
+     1.0
+    ]
+   },
+   "PluginComponents": {
+    "Spinner.Spin": {
+     "Speed": {
+      "Type": "Float",
+      "Value": 180
+     },
+     "Axis": {
+      "Type": "Vec3",
+      "Value": [
+       1,
+       1,
+       0
+      ]
+     },
+     "Enabled": {
+      "Type": "Bool",
+      "Value": true
+     }
+    }
+   }
+  },
+  {
+   "Entity": 20000006,
+   "Tag": "Tumbler",
+   "Transform": {
+    "Translation": [
+     2.5,
+     0.2,
+     0
+    ],
+    "Rotation": [
+     0,
+     0,
+     0
+    ],
+    "Scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "MeshRenderer": {
+    "Mesh": "Cube",
+    "Model": "",
+    "CastShadows": true,
+    "Material": "",
+    "Albedo": [
+     0.94,
+     0.78,
+     0.27,
+     1.0
+    ]
+   },
+   "PluginComponents": {
+    "Spinner.Spin": {
+     "Speed": {
+      "Type": "Float",
+      "Value": -90
+     },
+     "Axis": {
+      "Type": "Vec3",
+      "Value": [
+       0,
+       0,
+       1
+      ]
+     },
+     "Enabled": {
+      "Type": "Bool",
+      "Value": true
+     }
+    }
+   }
+  },
+  {
+   "Entity": 20000007,
+   "Tag": "Still cube",
+   "Transform": {
+    "Translation": [
+     0,
+     0.2,
+     -2.5
+    ],
+    "Rotation": [
+     0,
+     0,
+     0
+    ],
+    "Scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "MeshRenderer": {
+    "Mesh": "Cube",
+    "Model": "",
+    "CastShadows": true,
+    "Material": "",
+    "Albedo": [
+     0.6,
+     0.6,
+     0.62,
+     1.0
+    ]
+   }
+  }
+ ],
+ "Settings": {
+  "DrawSky": true,
+  "Ambient": 0.6,
+  "SkyTop": [
+   0.12,
+   0.2,
+   0.36
+  ],
+  "SkyHorizon": [
+   0.5,
+   0.62,
+   0.72
+  ],
+  "Ground": [
+   0.14,
+   0.16,
+   0.2
+  ]
+ }
+}

@@ -1,3 +1,4 @@
+#include <Zamin/Plugin/PluginManager.h>
 #include <Zamin/Project/ExportCook.h>
 #include <Zamin/Scene/WorldStreaming.h>
 #include "EditorLayer.h"
@@ -553,6 +554,23 @@ namespace Zamin {
             }
             else
                 report->ScriptModule = Tr("yo'q (loyihada skript moduli yo'q)");
+
+            // The plugins the game loads (docs/Plugins.md): the enabled ones with "Runtime", each checked against the engine
+            // SDK, copied to Game/Plugins/; the editor-only and disabled ones stay out.
+            {
+                PluginManager::ExportResult plugins = PluginManager::ExportRuntimePlugins(projectDir, outputDirectory / "Game");
+                for (const std::string& error : plugins.Errors)
+                {
+                    fail("plugin: " + error);
+                    ok = false;
+                }
+                binaries.insert(binaries.end(), plugins.Modules.begin(), plugins.Modules.end());
+                report->Plugins = plugins.Exported;
+                report->PluginsLeftOut = plugins.Skipped;
+                if (!plugins.Exported.empty() || !plugins.Skipped.empty())
+                    ZM_INFO("Export: {} plugins for the game{}", plugins.Exported.size(),
+                            plugins.Skipped.empty() ? std::string() : std::format(", {} left out", plugins.Skipped.size()));
+            }
 
             // The binaries without their debug information and local symbols (much smaller).
             if (exportSettings.StripBinaries)

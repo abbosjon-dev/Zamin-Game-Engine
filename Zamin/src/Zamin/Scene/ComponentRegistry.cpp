@@ -97,6 +97,7 @@ namespace Zamin {
             MakeTypeInfo<NetworkTransformComponent>(),
             MakeTypeInfo<StreamingSourceComponent>(),
             MakeTypeInfo<NativeScriptComponent>(),
+            MakeTypeInfo<PluginComponentsComponent>(),
         };
         return s_Types;
     }

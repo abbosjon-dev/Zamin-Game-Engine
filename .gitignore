@@ -8,6 +8,8 @@ compile_commands.json
 # Game project outputs
 Projects/*/Build/
 Projects/*/Binaries/
+Projects/*/Plugins/*/Binaries/
+Projects/*/Plugins/*/Build/
 
 # Editor / IDE
 .vscode/

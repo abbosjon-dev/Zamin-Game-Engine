@@ -59,6 +59,26 @@ function(zamin_add_game_module name)
     endif()
 endfunction()
 
+# zamin_add_plugin(<name> <sources...>)
+# Builds an engine / editor plugin (docs/Plugins.md): a shared library like a game module (the SDK's ABI marks that
+# the engine checks before it opens the library, -fno-gnu-unique so it unloads), written to the Binaries folder next
+# to the CMakeLists.txt that adds it - the plugin's folder, where its <Name>.zplugin manifest names it
+# ("Module": "Binaries/lib<name>.so"). ZAMIN_PLUGIN_OUTPUT_DIR (or, unset, ZAMIN_GAME_MODULE_OUTPUT_DIR/Plugins/<name>:
+# a sanitizer build) writes it elsewhere.
+function(zamin_add_plugin name)
+    zamin_add_game_module(${name} ${ARGN})
+    set(output_dir ${CMAKE_CURRENT_SOURCE_DIR}/Binaries)
+    if(ZAMIN_PLUGIN_OUTPUT_DIR)
+        set(output_dir ${ZAMIN_PLUGIN_OUTPUT_DIR})
+    elseif(ZAMIN_GAME_MODULE_OUTPUT_DIR)
+        set(output_dir ${ZAMIN_GAME_MODULE_OUTPUT_DIR}/Plugins/${name})
+    endif()
+    set_target_properties(${name} PROPERTIES
+        LIBRARY_OUTPUT_DIRECTORY ${output_dir}
+        LIBRARY_OUTPUT_DIRECTORY_DEBUG ${output_dir}
+        LIBRARY_OUTPUT_DIRECTORY_RELEASE ${output_dir})
+endfunction()
+
 # Require complete engine DSOs in regular builds. Clang's sanitizer runtimes are
 # supplied by the final executable, not the instrumented shared library link.
 # --no-undefined (like -z defs) would reject those expected runtime references.

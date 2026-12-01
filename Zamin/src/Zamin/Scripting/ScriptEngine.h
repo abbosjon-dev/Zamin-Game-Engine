@@ -56,6 +56,46 @@ namespace Zamin {
         /// Changes on every (un)registration that the live registry sees (a module load, unload or hot
         /// reload): a cached method binding of an older generation is looked up again.
         static uint64_t Generation();
+
+        /// The names of a set of registrations, per table (ScriptRegistryStage: what a plugin owns).
+        struct Names
+        {
+            std::vector<std::string> Classes, Enums, Structs, Libraries;
+            bool Empty() const { return Classes.empty() && Enums.empty() && Structs.empty() && Libraries.empty(); }
+            size_t Count() const { return Classes.size() + Enums.size() + Structs.size() + Libraries.size(); }
+        };
+        /// Removes these classes, enums, structs and libraries from the live registry (a plugin unloads): a new
+        /// generation, so graph nodes bound to them look them up again and find them unbound.
+        static void Remove(const Names& names);
+    };
+
+    /// Registrations captured instead of going live (Plugin/PluginManager): while the stage is capturing, every
+    /// ScriptRegistry::Register* / Unregister* call - a module's static registrars at dlopen and dlclose, a plugin's
+    /// startup function - writes to the stage. Commit moves what was staged into the live registry at once (one new
+    /// generation); a stage that is destroyed without a commit is thrown away. One stage (or ScriptEngine::LoadModule)
+    /// at a time.
+    class ScriptRegistryStage
+    {
+    public:
+        ScriptRegistryStage();
+        ~ScriptRegistryStage();
+        ScriptRegistryStage(const ScriptRegistryStage&) = delete;
+        ScriptRegistryStage& operator=(const ScriptRegistryStage&) = delete;
+        /// False when another stage or a module load was capturing already (nothing is captured then).
+        bool IsValid() const { return m_Valid; }
+        void Capture(bool capture);
+        ScriptRegistry::Names GetNames() const;
+        /// Staged names that the live registry already has ("class Foo", "library Bar"), sorted.
+        std::vector<std::string> GetConflicts() const;
+        /// Moves the staged registrations into the live registry and stops capturing; returns their names.
+        ScriptRegistry::Names Commit();
+        /// Throws the staged registrations away now (while the code they point into is still loaded); keeps capturing.
+        void Discard();
+
+    private:
+        struct Data;
+        Data* m_Data = nullptr;
+        bool m_Valid = false;
     };
 
     /// Loads the game's compiled C++ script module (lib<Game>.so).

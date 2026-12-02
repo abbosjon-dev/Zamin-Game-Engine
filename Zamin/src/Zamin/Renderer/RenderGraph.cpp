@@ -94,8 +94,28 @@ namespace Zamin {
             case FramebufferTextureFormat::RED_INTEGER:     return "R32I";
             case FramebufferTextureFormat::DEPTH24STENCIL8: return "Depth24S8";
             case FramebufferTextureFormat::DEPTH32F:        return "Depth32F";
+            case FramebufferTextureFormat::R32F:            return "R32F";
             default:                                        return "None";
         }
+    }
+
+    const char* GetBufferFormatName(RenderGraphBufferFormat format)
+    {
+        switch (format)
+        {
+            case RenderGraphBufferFormat::RGBA32UI: return "RGBA32UI";
+            case RenderGraphBufferFormat::RGBA32F:  return "RGBA32F";
+            case RenderGraphBufferFormat::R32F:     return "R32F";
+            default:                                return "Buffer";
+        }
+    }
+
+    uint64_t RenderGraphBufferDesc::RoundUp(uint64_t bytes)
+    {
+        uint64_t size = 4096;
+        while (size < bytes)
+            size *= 2;
+        return size;
     }
 
     // ------------------------------------------------------------------ builder
@@ -123,6 +143,8 @@ namespace Zamin {
     void RenderGraphBuilder::SideEffect() { m_Graph.m_Passes[m_Pass].SideEffect = true; }
 
     RenderGraphResource RenderGraphBuilder::CreateTarget(std::string_view name, const RenderGraphTargetDesc& desc) { return m_Graph.CreateTarget(name, desc); }
+
+    RenderGraphResource RenderGraphBuilder::CreateBuffer(std::string_view name, const RenderGraphBufferDesc& desc) { return m_Graph.CreateBuffer(name, desc); }
 
     // ------------------------------------------------------------------ timers
 
@@ -264,6 +286,9 @@ namespace Zamin {
         for (PhysicalSlot& slot : m_Physical)
             if (slot.Target)
                 RenderTargetPool::Release(slot.Target);
+        for (PhysicalBufferSlot& slot : m_PhysicalBuffers)
+            if (slot.Object)
+                RenderBufferPool::Release(slot.Object);
     }
 
     void RenderGraph::Reset()
@@ -284,6 +309,7 @@ namespace Zamin {
             r.Imported.reset();
             r.Bound = nullptr;
             r.Texture = 0;
+            r.Buffer = r.BoundBuffer = r.BoundBufferTexture = 0;
         }
         m_PassCount = m_ResourceCount = 0;
         m_Order.clear();
@@ -336,10 +362,29 @@ namespace Zamin {
         r.Imported.reset();
         r.Texture = 0;
         r.DepthTexture = false;
+        r.BufferDesc = {};
+        r.Buffer = r.BoundBuffer = r.BoundBufferTexture = 0;
         r.First = r.Last = r.Physical = -1;
         r.Bound = nullptr;
         m_Compiled = false;
         return m_ResourceCount++;
+    }
+
+    RenderGraphResource RenderGraph::CreateBuffer(std::string_view name, const RenderGraphBufferDesc& desc)
+    {
+        const uint32_t index = NewResource(name, ResourceKind::TransientBuffer);
+        m_Resources[index].BufferDesc = desc;
+        return { index };
+    }
+
+    RenderGraphResource RenderGraph::ImportBuffer(std::string_view name, uint32_t buffer, uint32_t texture, const RenderGraphBufferDesc& desc)
+    {
+        const uint32_t index = NewResource(name, ResourceKind::ImportedBuffer);
+        ResourceData& r = m_Resources[index];
+        r.BufferDesc = desc;
+        r.Buffer = buffer;
+        r.Texture = texture;
+        return { index };
     }
 
     RenderGraphResource RenderGraph::CreateTarget(std::string_view name, const RenderGraphTargetDesc& desc)
@@ -461,7 +506,7 @@ namespace Zamin {
                     edge(uint32_t(writer), p);
                     m_Needs[p].push_back(uint32_t(writer));
                 }
-                else if (m_Resources[a.Resource].Kind == ResourceKind::Transient)
+                else if (IsTransientKind(m_Resources[a.Resource].Kind))
                 {
                     // Nothing before it wrote the target: the first writer declared after it must run first.
                     const int first = m_FirstWriter[a.Resource];
@@ -530,7 +575,7 @@ namespace Zamin {
         {
             bool root = m_Passes[p].SideEffect;
             for (const Access& a : m_Passes[p].Accesses)
-                if (a.Write && (m_Resources[a.Resource].Kind != ResourceKind::Transient ||
+                if (a.Write && (!IsTransientKind(m_Resources[a.Resource].Kind) ||
                                 (!m_DebugResource.empty() && m_Resources[a.Resource].Name == m_DebugResource)))
                     root = true;
             if (root)
@@ -571,6 +616,10 @@ namespace Zamin {
             if (slot.Target)
                 RenderTargetPool::Release(slot.Target);
         m_Physical.clear();
+        for (PhysicalBufferSlot& slot : m_PhysicalBuffers)
+            if (slot.Object)
+                RenderBufferPool::Release(slot.Object);
+        m_PhysicalBuffers.clear();
         m_SortScratch.clear();
         for (uint32_t i = 0; i < r; i++)
             if (m_Resources[i].Kind == ResourceKind::Transient && m_Resources[i].First >= 0)
@@ -596,6 +645,34 @@ namespace Zamin {
                 m_Physical.push_back({ res.Desc, -1, nullptr });
             }
             m_Physical[size_t(slot)].Last = res.Last;
+            res.Physical = slot;
+        }
+        // Transient buffers the same way, into buffer slots of their own.
+        m_SortScratch.clear();
+        for (uint32_t i = 0; i < r; i++)
+            if (m_Resources[i].Kind == ResourceKind::TransientBuffer && m_Resources[i].First >= 0)
+                m_SortScratch.push_back(i);
+        std::sort(m_SortScratch.begin(), m_SortScratch.end(), [&](uint32_t a, uint32_t b) {
+            return m_Resources[a].First != m_Resources[b].First ? m_Resources[a].First < m_Resources[b].First : a < b;
+        });
+        for (uint32_t i : m_SortScratch)
+        {
+            ResourceData& res = m_Resources[i];
+            if (res.BufferDesc.Bytes == 0)
+                return Fail(std::format("the buffer '{}' has no size", res.Name));
+            int slot = -1;
+            for (size_t s = 0; s < m_PhysicalBuffers.size(); s++)
+                if (m_PhysicalBuffers[s].Last < res.First && m_PhysicalBuffers[s].Desc == res.BufferDesc)
+                {
+                    slot = int(s);
+                    break;
+                }
+            if (slot < 0)
+            {
+                slot = int(m_PhysicalBuffers.size());
+                m_PhysicalBuffers.push_back({ res.BufferDesc, -1, nullptr });
+            }
+            m_PhysicalBuffers[size_t(slot)].Last = res.Last;
             res.Physical = slot;
         }
         m_Compiled = true;
@@ -624,6 +701,9 @@ namespace Zamin {
         {
             ResourceData& res = m_Resources[i];
             res.Bound = res.Kind == ResourceKind::Framebuffer ? res.Imported.get() : nullptr;
+            const bool imported = res.Kind == ResourceKind::ImportedBuffer;
+            res.BoundBuffer = imported ? res.Buffer : 0;
+            res.BoundBufferTexture = imported ? res.Texture : 0;
         }
         RenderGraphContext ctx(*this);
         const RenderGraphResource debug = m_DebugResource.empty() ? RenderGraphResource{} : FindResource(m_DebugResource);
@@ -633,6 +713,15 @@ namespace Zamin {
             for (const Access& a : pass.Accesses)
             {
                 ResourceData& res = m_Resources[a.Resource];
+                if (res.Kind == ResourceKind::TransientBuffer && !res.BoundBuffer)
+                {
+                    PhysicalBufferSlot& slot = m_PhysicalBuffers[size_t(res.Physical)];
+                    if (!slot.Object)
+                        slot.Object = RenderBufferPool::Acquire(slot.Desc);
+                    res.BoundBuffer = slot.Object->Buffer;
+                    res.BoundBufferTexture = slot.Object->Texture;
+                    continue;
+                }
                 if (res.Kind != ResourceKind::Transient || res.Bound)
                     continue;
                 PhysicalSlot& slot = m_Physical[size_t(res.Physical)];
@@ -662,12 +751,22 @@ namespace Zamin {
                 RenderTargetPool::Release(slot.Target);
                 slot.Target.reset();
             }
+        for (PhysicalBufferSlot& slot : m_PhysicalBuffers)
+            if (slot.Object)
+            {
+                RenderBufferPool::Release(slot.Object);
+                slot.Object.reset();
+            }
         for (uint32_t i = 0; i < m_ResourceCount; i++)
+        {
             m_Resources[i].Bound = nullptr;
+            m_Resources[i].BoundBuffer = m_Resources[i].BoundBufferTexture = 0;
+        }
         glBindFramebuffer(GL_FRAMEBUFFER, m_BoundFramebuffer);
         glViewport(m_BoundViewport[0], m_BoundViewport[1], m_BoundViewport[2], m_BoundViewport[3]);
         s_FrameCounter++;
         RenderTargetPool::Trim();
+        RenderBufferPool::Trim();
         if (RenderGraphDebug::IsCapturing())
         {
             static RenderGraphSnapshot snapshot;
@@ -766,7 +865,18 @@ namespace Zamin {
 
     bool RenderGraph::IsImported(RenderGraphResource resource) const
     {
-        return resource.Index < m_ResourceCount && m_Resources[resource.Index].Kind != ResourceKind::Transient;
+        return resource.Index < m_ResourceCount && !IsTransientKind(m_Resources[resource.Index].Kind);
+    }
+
+    bool RenderGraph::IsBuffer(RenderGraphResource resource) const
+    {
+        return resource.Index < m_ResourceCount && IsBufferKind(m_Resources[resource.Index].Kind);
+    }
+
+    const RenderGraphBufferDesc& RenderGraph::GetBufferDesc(RenderGraphResource resource) const
+    {
+        static const RenderGraphBufferDesc s_None;
+        return resource.Index < m_ResourceCount ? m_Resources[resource.Index].BufferDesc : s_None;
     }
 
     RenderGraphPassTiming RenderGraph::GetTiming(std::string_view passName) const
@@ -811,17 +921,22 @@ namespace Zamin {
             RenderGraphSnapshot::Resource& s = out.Resources[i];
             s.Name = r.Name;
             s.Desc = r.Desc;
-            s.Imported = r.Kind != ResourceKind::Transient;
+            s.Buffer = IsBufferKind(r.Kind);
+            s.BufferDesc = r.BufferDesc;
+            s.Imported = !IsTransientKind(r.Kind);
             s.Physical = r.Physical;
             s.FirstPass = r.First;
             s.LastPass = r.Last;
-            s.Bytes = r.Desc.GetBytes();
+            s.Bytes = s.Buffer ? r.BufferDesc.Bytes : r.Desc.GetBytes();
             if (!s.Imported && r.First >= 0)
                 out.UnaliasedBytes += s.Bytes;
         }
         out.PhysicalTargets = uint32_t(m_Physical.size());
         for (const PhysicalSlot& slot : m_Physical)
             out.TransientBytes += slot.Desc.GetBytes();
+        out.PhysicalBuffers = uint32_t(m_PhysicalBuffers.size());
+        for (const PhysicalBufferSlot& slot : m_PhysicalBuffers)
+            out.TransientBytes += slot.Desc.Bytes;
     }
 
     uint64_t RenderGraph::GetFrameCounter() { return s_FrameCounter; }
@@ -884,6 +999,11 @@ namespace Zamin {
         if (resource.Index >= m_Graph.m_ResourceCount)
             return;
         const auto& r = m_Graph.m_Resources[resource.Index];
+        if (RenderGraph::IsBufferKind(r.Kind))
+        {
+            ZM_CORE_ERROR("Render graph '{}', pass '{}': '{}' is a buffer, not a target", m_Graph.m_Name, m_Graph.m_Passes[m_Pass].Name, r.Name);
+            return;
+        }
         if (r.Kind == RenderGraph::ResourceKind::BoundTarget)
         {
             glBindFramebuffer(GL_FRAMEBUFFER, m_Graph.m_BoundFramebuffer);
@@ -894,6 +1014,34 @@ namespace Zamin {
     }
 
     const std::string& RenderGraphContext::GetPassName() const { return m_Graph.m_Passes[m_Pass].Name; }
+
+    uint32_t RenderGraphContext::GetBuffer(RenderGraphResource resource) const
+    {
+        Check(resource, false);
+        return resource.Index < m_Graph.m_ResourceCount ? m_Graph.m_Resources[resource.Index].BoundBuffer : 0;
+    }
+
+    uint32_t RenderGraphContext::GetBufferTexture(RenderGraphResource resource) const
+    {
+        Check(resource, false);
+        return resource.Index < m_Graph.m_ResourceCount ? m_Graph.m_Resources[resource.Index].BoundBufferTexture : 0;
+    }
+
+    void RenderGraphContext::UploadBuffer(RenderGraphResource resource, const void* data, uint64_t bytes) const
+    {
+        Check(resource, true);
+        if (resource.Index >= m_Graph.m_ResourceCount || !data || bytes == 0)
+            return;
+        const auto& r = m_Graph.m_Resources[resource.Index];
+        if (!r.BoundBuffer)
+            return;
+        bytes = std::min(bytes, r.BufferDesc.Bytes);
+        GLint previous = 0;
+        glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &previous);
+        glBindBuffer(GL_ARRAY_BUFFER, r.BoundBuffer);
+        glBufferSubData(GL_ARRAY_BUFFER, 0, GLsizeiptr(bytes), data);
+        glBindBuffer(GL_ARRAY_BUFFER, GLuint(previous));
+    }
 
     // ------------------------------------------------------------------ pool
 
@@ -962,6 +1110,115 @@ namespace Zamin {
         }
         s.Created = s_PoolCreated;
         s.Reused = s_PoolReused;
+        return s;
+    }
+
+    // ------------------------------------------------------------------ buffer pool
+
+    RenderGraphBufferObject::~RenderGraphBufferObject()
+    {
+        if (s_RendererShutDown)
+            return;
+        if (Texture)
+            GL::DeleteTextures(1, &Texture);
+        if (Buffer)
+            GL::DeleteBuffers(1, &Buffer);
+    }
+
+    namespace {
+        struct BufferPoolEntry
+        {
+            Ref<RenderGraphBufferObject> Object;
+            uint64_t LastUsed = 0;
+            bool InUse = false;
+        };
+        std::vector<BufferPoolEntry>& BufferPool()
+        {
+            static std::vector<BufferPoolEntry> s_Pool;
+            return s_Pool;
+        }
+        uint64_t s_BufferPoolCreated = 0, s_BufferPoolReused = 0;
+
+        GLenum BufferTextureFormat(RenderGraphBufferFormat format)
+        {
+            switch (format)
+            {
+                case RenderGraphBufferFormat::RGBA32UI: return GL_RGBA32UI;
+                case RenderGraphBufferFormat::RGBA32F:  return GL_RGBA32F;
+                case RenderGraphBufferFormat::R32F:     return GL_R32F;
+                default:                                return GL_NONE;
+            }
+        }
+    }
+
+    Ref<RenderGraphBufferObject> RenderBufferPool::Acquire(const RenderGraphBufferDesc& desc)
+    {
+        for (BufferPoolEntry& e : BufferPool())
+            if (!e.InUse && e.Object->Desc == desc)
+            {
+                e.InUse = true;
+                e.LastUsed = s_FrameCounter;
+                s_BufferPoolReused++;
+                return e.Object;
+            }
+        BufferPoolEntry& e = BufferPool().emplace_back();
+        e.Object = CreateRef<RenderGraphBufferObject>();
+        e.Object->Desc = desc;
+        GL::GenBuffers(1, &e.Object->Buffer);
+        GLint previous = 0;
+        glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &previous);
+        glBindBuffer(GL_ARRAY_BUFFER, e.Object->Buffer);
+        glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(desc.Bytes), nullptr, GL_STREAM_DRAW);
+        glBindBuffer(GL_ARRAY_BUFFER, GLuint(previous));
+        if (const GLenum format = BufferTextureFormat(desc.Format); format != GL_NONE)
+        {
+            GLint active = 0, bound = 0;
+            glGetIntegerv(GL_ACTIVE_TEXTURE, &active);
+            glActiveTexture(GL_TEXTURE0);
+            glGetIntegerv(GL_TEXTURE_BINDING_BUFFER, &bound);
+            GL::GenTextures(1, &e.Object->Texture);
+            glBindTexture(GL_TEXTURE_BUFFER, e.Object->Texture);
+            glTexBuffer(GL_TEXTURE_BUFFER, format, e.Object->Buffer);
+            glBindTexture(GL_TEXTURE_BUFFER, GLuint(bound));
+            glActiveTexture(GLenum(active));
+        }
+        e.InUse = true;
+        e.LastUsed = s_FrameCounter;
+        s_BufferPoolCreated++;
+        return e.Object;
+    }
+
+    void RenderBufferPool::Release(const Ref<RenderGraphBufferObject>& buffer)
+    {
+        for (BufferPoolEntry& e : BufferPool())
+            if (e.Object == buffer)
+            {
+                e.InUse = false;
+                e.LastUsed = s_FrameCounter;
+                return;
+            }
+    }
+
+    void RenderBufferPool::Trim(uint64_t maxAge)
+    {
+        auto& pool = BufferPool();
+        pool.erase(std::remove_if(pool.begin(), pool.end(), [&](const BufferPoolEntry& e) { return !e.InUse && s_FrameCounter - e.LastUsed > maxAge; }),
+                   pool.end());
+    }
+
+    void RenderBufferPool::Clear() { BufferPool().clear(); }
+
+    RenderBufferPool::Stats RenderBufferPool::GetStats()
+    {
+        Stats s;
+        for (const BufferPoolEntry& e : BufferPool())
+        {
+            s.Buffers++;
+            s.InUse += e.InUse ? 1 : 0;
+            s.Bytes += e.Object->Desc.Bytes;
+        }
+        s.Created = s_BufferPoolCreated;
+        s.Reused = s_BufferPoolReused;
         return s;
     }
 
@@ -1134,7 +1391,7 @@ void main()
         shader->Bind();
         shader->SetInt("u_Source", 0);
         int mode = 0;
-        if (format == FramebufferTextureFormat::DEPTH24STENCIL8 || format == FramebufferTextureFormat::DEPTH32F)
+        if (format == FramebufferTextureFormat::DEPTH24STENCIL8 || format == FramebufferTextureFormat::DEPTH32F || format == FramebufferTextureFormat::R32F)
             mode = 3;
         else if (d.Mode == ViewMode::Alpha)
             mode = 1;
@@ -1178,6 +1435,7 @@ void main()
         d.IntView.reset();
         d.Snapshots.clear();
         RenderTargetPool::Clear();
+        RenderBufferPool::Clear();
     }
 
 }

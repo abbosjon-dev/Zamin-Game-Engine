@@ -1,8 +1,9 @@
 #pragma once
 
 /// @file
-/// @brief RenderGraph: a frame's GPU passes declared with the render targets they read and write, compiled (order,
-/// culling, lifetimes, aliasing) and executed with transient targets from a shared pool and a GPU timer per pass.
+/// @brief RenderGraph: a frame's GPU passes declared with the render targets and buffers they read and write, compiled
+/// (order, culling, lifetimes, aliasing) and executed with transient targets and buffers from shared pools and a GPU
+/// timer per pass.
 
 #include "Zamin/Core/Base.h"
 #include "Zamin/Renderer/Framebuffer.h"
@@ -20,7 +21,7 @@
 
 namespace Zamin {
 
-    /// A render target of one RenderGraph (an index into its resources; invalid by default).
+    /// A render target or buffer of one RenderGraph (an index into its resources; invalid by default).
     struct RenderGraphResource
     {
         uint32_t Index = UINT32_MAX;
@@ -62,8 +63,33 @@ namespace Zamin {
     /// A short name of an attachment format ("RGBA16F", "Depth24S8" ...).
     const char* GetFramebufferFormatName(FramebufferTextureFormat format);
 
+    /// How the shaders read a graph buffer: through a buffer texture (samplerBuffer / usamplerBuffer, `texelFetch`) of
+    /// this texel format, or not at all (None: a plain buffer object).
+    enum class RenderGraphBufferFormat : uint8_t
+    {
+        None = 0,
+        RGBA32UI, ///< 16 bytes a texel (usamplerBuffer)
+        RGBA32F,  ///< 16 bytes a texel (samplerBuffer)
+        R32F,     ///< 4 bytes a texel (samplerBuffer)
+    };
+    /// A short name of a buffer format ("RGBA32UI" ...).
+    const char* GetBufferFormatName(RenderGraphBufferFormat format);
+
+    /// What a transient graph buffer is: its size and how shaders read it. Two transient buffers with equal descriptions
+    /// share one GL buffer when their lifetimes do not overlap (aliasing), like targets.
+    struct RenderGraphBufferDesc
+    {
+        uint64_t Bytes = 0;
+        RenderGraphBufferFormat Format = RenderGraphBufferFormat::None;
+        /// A size rounded up to a power of two (at least 4 KiB): data whose size changes every frame (a light list)
+        /// keeps one description, so its buffer is reused instead of made again.
+        static uint64_t RoundUp(uint64_t bytes);
+        bool operator==(const RenderGraphBufferDesc&) const = default;
+    };
+
     class RenderGraph;
     class RenderGraphContext;
+    struct RenderGraphBufferObject;
 
     /// A pass's work (a callable taking RenderGraphContext&) stored without a heap allocation: the captures must fit
     /// Capacity bytes (a compile error otherwise).
@@ -148,6 +174,8 @@ namespace Zamin {
         void SideEffect();
         /// A transient target created for (and owned by) the graph.
         RenderGraphResource CreateTarget(std::string_view name, const RenderGraphTargetDesc& desc);
+        /// A transient buffer created for (and owned by) the graph.
+        RenderGraphResource CreateBuffer(std::string_view name, const RenderGraphBufferDesc& desc);
 
     private:
         friend class RenderGraph;
@@ -173,6 +201,13 @@ namespace Zamin {
         void BindTarget(RenderGraphResource resource) const;
         /// The pass's name (for profiler scopes).
         const std::string& GetPassName() const;
+
+        /// A buffer resource's GL buffer object (0 for a target).
+        uint32_t GetBuffer(RenderGraphResource resource) const;
+        /// Its buffer texture (a texture view of the whole buffer in the description's format; 0 for Format None).
+        uint32_t GetBufferTexture(RenderGraphResource resource) const;
+        /// Writes `bytes` (at most the description's size) at the start of a buffer the pass writes.
+        void UploadBuffer(RenderGraphResource resource, const void* data, uint64_t bytes) const;
 
     private:
         friend class RenderGraph;
@@ -206,9 +241,11 @@ namespace Zamin {
         struct Resource
         {
             std::string Name;
-            RenderGraphTargetDesc Desc;
+            RenderGraphTargetDesc Desc;           ///< (a buffer: none)
+            bool Buffer = false;                  ///< a buffer, not a render target
+            RenderGraphBufferDesc BufferDesc;     ///< a buffer's size and texel format
             bool Imported = false;
-            int Physical = -1;                    ///< transient: the pooled framebuffer it got (-1 imported / unused)
+            int Physical = -1;                    ///< transient: the pooled framebuffer (buffer) it got (-1 imported / unused)
             int FirstPass = -1, LastPass = -1;    ///< lifetime as execution order positions (-1 unused)
             uint64_t Bytes = 0;
         };
@@ -217,8 +254,9 @@ namespace Zamin {
         std::vector<Pass> Passes;                 ///< declaration order
         std::vector<Resource> Resources;
         uint32_t PhysicalTargets = 0;             ///< framebuffers the transient targets needed
-        uint64_t TransientBytes = 0;              ///< bytes of those framebuffers
-        uint64_t UnaliasedBytes = 0;              ///< what the transient targets would take one framebuffer each
+        uint32_t PhysicalBuffers = 0;             ///< GL buffers the transient buffers needed
+        uint64_t TransientBytes = 0;              ///< bytes of those framebuffers and buffers
+        uint64_t UnaliasedBytes = 0;              ///< what the transient targets and buffers would take one each
         double GPUMilliseconds = 0.0, CPUMilliseconds = 0.0; ///< the passes' sum
     };
 
@@ -254,6 +292,11 @@ namespace Zamin {
         /// A transient target (made from the pool when the graph runs; its contents are undefined before a pass
         /// writes it).
         RenderGraphResource CreateTarget(std::string_view name, const RenderGraphTargetDesc& desc);
+        /// A transient buffer (made from RenderBufferPool when the graph runs; its contents are undefined before a pass
+        /// writes it). Lights, clusters, readbacks: data a pass hands to the passes after it.
+        RenderGraphResource CreateBuffer(std::string_view name, const RenderGraphBufferDesc& desc);
+        /// An existing GL buffer (and its buffer texture, 0 for none): its contents are kept; writes to it count as results.
+        RenderGraphResource ImportBuffer(std::string_view name, uint32_t buffer, uint32_t texture, const RenderGraphBufferDesc& desc);
         /// An existing framebuffer (its contents are kept; writes to it count as results).
         RenderGraphResource Import(std::string_view name, const Ref<Framebuffer>& framebuffer);
         /// An existing texture (read only; `depth`: a depth texture).
@@ -303,10 +346,16 @@ namespace Zamin {
         /// The running passes in execution order.
         const std::vector<uint32_t>& GetOrder() const { return m_Order; }
         bool IsCulled(RenderGraphPass pass) const;
-        /// A transient target's pooled framebuffer slot (equal numbers: aliased), -1 for imported or unused targets.
+        /// A transient target's pooled framebuffer slot (equal numbers: aliased), a transient buffer's pooled buffer slot
+        /// (numbered on their own), -1 for imported or unused resources.
         int GetPhysicalIndex(RenderGraphResource resource) const;
         /// How many framebuffers the transient targets need (after aliasing).
         uint32_t GetPhysicalCount() const { return uint32_t(m_Physical.size()); }
+        /// How many GL buffers the transient buffers need (after aliasing).
+        uint32_t GetPhysicalBufferCount() const { return uint32_t(m_PhysicalBuffers.size()); }
+        /// Whether the resource is a buffer (CreateBuffer / ImportBuffer).
+        bool IsBuffer(RenderGraphResource resource) const;
+        const RenderGraphBufferDesc& GetBufferDesc(RenderGraphResource resource) const;
         /// First / last execution order position touching the target (-1, -1 when no running pass does).
         std::pair<int, int> GetLifetime(RenderGraphResource resource) const;
         const RenderGraphTargetDesc& GetDesc(RenderGraphResource resource) const;
@@ -335,8 +384,12 @@ namespace Zamin {
             Transient,
             Framebuffer,
             Texture,
-            BoundTarget
+            BoundTarget,
+            TransientBuffer,
+            ImportedBuffer
         };
+        static bool IsTransientKind(ResourceKind kind) { return kind == ResourceKind::Transient || kind == ResourceKind::TransientBuffer; }
+        static bool IsBufferKind(ResourceKind kind) { return kind == ResourceKind::TransientBuffer || kind == ResourceKind::ImportedBuffer; }
         struct Access
         {
             uint32_t Resource;
@@ -361,11 +414,14 @@ namespace Zamin {
             Ref<Framebuffer> Imported;
             uint32_t Texture = 0;
             bool DepthTexture = false;
+            RenderGraphBufferDesc BufferDesc;     // buffers
+            uint32_t Buffer = 0;                  // an imported buffer (execution: the bound one)
             // compile results
             int First = -1, Last = -1;
             int Physical = -1;
             // execution
             Framebuffer* Bound = nullptr;
+            uint32_t BoundBuffer = 0, BoundBufferTexture = 0;
         };
         struct TimingSlot;
         struct TimerState;
@@ -397,6 +453,13 @@ namespace Zamin {
             Ref<Framebuffer> Target;
         };
         std::vector<PhysicalSlot> m_Physical;
+        struct PhysicalBufferSlot
+        {
+            RenderGraphBufferDesc Desc;
+            int Last = -1;
+            Ref<RenderGraphBufferObject> Object;
+        };
+        std::vector<PhysicalBufferSlot> m_PhysicalBuffers;
         std::vector<uint32_t> m_SortScratch;
 
         // execution
@@ -422,6 +485,35 @@ namespace Zamin {
         struct Stats
         {
             uint32_t Framebuffers = 0, InUse = 0;
+            uint64_t Bytes = 0;
+            uint64_t Created = 0, Reused = 0; ///< since start
+        };
+        static Stats GetStats();
+    };
+
+    /// A GL buffer (and its buffer texture) made by RenderBufferPool for transient graph buffers.
+    struct RenderGraphBufferObject
+    {
+        RenderGraphBufferDesc Desc;
+        uint32_t Buffer = 0, Texture = 0;
+        RenderGraphBufferObject() = default;
+        RenderGraphBufferObject(const RenderGraphBufferObject&) = delete;
+        RenderGraphBufferObject& operator=(const RenderGraphBufferObject&) = delete;
+        ~RenderGraphBufferObject();
+    };
+
+    /// The GL buffers transient render graph buffers are made from, shared by every graph (as RenderTargetPool).
+    class RenderBufferPool
+    {
+    public:
+        static Ref<RenderGraphBufferObject> Acquire(const RenderGraphBufferDesc& desc);
+        static void Release(const Ref<RenderGraphBufferObject>& buffer);
+        /// Deletes the free buffers not used for `maxAge` graph executions.
+        static void Trim(uint64_t maxAge = 240);
+        static void Clear();
+        struct Stats
+        {
+            uint32_t Buffers = 0, InUse = 0;
             uint64_t Bytes = 0;
             uint64_t Created = 0, Reused = 0; ///< since start
         };

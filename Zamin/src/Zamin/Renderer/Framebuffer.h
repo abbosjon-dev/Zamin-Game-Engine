@@ -15,6 +15,7 @@ namespace Zamin {
         RED_INTEGER,    // entity ID (mouse picking)
         DEPTH24STENCIL8,
         DEPTH32F,       // sampleable depth (shadow maps)
+        R32F,           // one float (the occlusion culling's depth pyramid)
         Depth = DEPTH24STENCIL8
     };
 

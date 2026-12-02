@@ -289,6 +289,86 @@ TEST(RenderGraphResetKeepsWorkingFrameAfterFrame)
     CHECK(!f && moved);
 }
 
+TEST(RenderGraphBufferResourcesOrderCullAndAlias)
+{
+    // The light clusters as a buffer: one pass writes it, the opaque and transparent passes read it. A write waits for
+    // the earlier readers (a second scene's clusters may not overwrite the first scene's before its transparent pass).
+    RenderGraph graph("Test");
+    RenderGraphResource scene = graph.Import("Scene", nullptr);
+    const RenderGraphBufferDesc lights{ 64 * 1024, RenderGraphBufferFormat::RGBA32UI };
+    RenderGraphResource clusters = graph.CreateBuffer("Light clusters", lights);
+    RenderGraphResource clusters2 = graph.CreateBuffer("Light clusters (more scenes)", lights);
+    RenderGraphResource heatmap = graph.CreateBuffer("Heatmap", { 4096, RenderGraphBufferFormat::None });
+    RenderGraphResource target = graph.CreateTarget("T", HDR());
+    graph.AddPass("Opaque", [&](RenderGraphBuilder& b) { b.Read(clusters); b.ReadWrite(scene); }, None);
+    graph.AddPass("Light clusters", [&](RenderGraphBuilder& b) { b.Write(clusters); }, None);
+    graph.AddPass("Transparent", [&](RenderGraphBuilder& b) { b.Read(clusters); b.ReadWrite(scene); }, None);
+    graph.AddPass("Light clusters (more scenes)", [&](RenderGraphBuilder& b) { b.Write(clusters2); }, None);
+    graph.AddPass("Opaque (more scenes)", [&](RenderGraphBuilder& b) { b.Read(clusters2); b.ReadWrite(scene); }, None);
+    graph.AddPass("Heatmap", [&](RenderGraphBuilder& b) { b.Read(clusters); b.Write(heatmap); b.Write(target); }, None);
+    CHECK(graph.Compile());
+    CHECK(graph.IsBuffer(clusters) && !graph.IsBuffer(scene) && !graph.IsBuffer(target) && !graph.IsImported(clusters));
+    CHECK(graph.GetBufferDesc(clusters) == lights);
+    // The forward read of "Opaque" binds to the clusters' first writer, declared after it.
+    CHECK((Order(graph) == std::vector<std::string>{ "Light clusters", "Opaque", "Transparent", "Light clusters (more scenes)",
+                                                     "Opaque (more scenes)" }));
+    // Nothing reads the heatmap buffer or its target: culled, and neither gets a buffer or a framebuffer.
+    CHECK(graph.IsCulled(graph.FindPass("Heatmap")));
+    CHECK(graph.GetPhysicalIndex(heatmap) == -1 && graph.GetPhysicalCount() == 0);
+    // The two scenes' cluster buffers never live at once: one GL buffer (numbered apart from the framebuffers).
+    CHECK(graph.GetLifetime(clusters) == std::make_pair(0, 2));
+    CHECK(graph.GetLifetime(clusters2) == std::make_pair(3, 4));
+    CHECK(graph.GetPhysicalIndex(clusters) == 0 && graph.GetPhysicalIndex(clusters2) == 0);
+    CHECK(graph.GetPhysicalBufferCount() == 1);
+    RenderGraphSnapshot snapshot;
+    graph.FillSnapshot(snapshot);
+    CHECK(snapshot.PhysicalBuffers == 1 && snapshot.PhysicalTargets == 0);
+    CHECK(snapshot.Resources[clusters.Index].Buffer && snapshot.Resources[clusters.Index].Bytes == lights.Bytes);
+    CHECK(snapshot.TransientBytes == lights.Bytes && snapshot.UnaliasedBytes == 2 * lights.Bytes);
+
+    // Another description (size or format) never shares; buffers alive at once never share.
+    RenderGraph other("Test");
+    RenderGraphResource out = other.Import("Output", nullptr);
+    RenderGraphResource a = other.CreateBuffer("A", lights);
+    RenderGraphResource b = other.CreateBuffer("B", { lights.Bytes, RenderGraphBufferFormat::RGBA32F });
+    RenderGraphResource c = other.CreateBuffer("C", lights);
+    other.AddPass("Make A", [&](RenderGraphBuilder& x) { x.Write(a); }, None);
+    other.AddPass("A to B", [&](RenderGraphBuilder& x) { x.Read(a); x.Write(b); }, None);
+    other.AddPass("B to C", [&](RenderGraphBuilder& x) { x.Read(b); x.Write(c); }, None);
+    other.AddPass("Out", [&](RenderGraphBuilder& x) { x.Read(c); x.Write(out); }, None);
+    CHECK(other.Compile());
+    CHECK(other.GetPhysicalIndex(a) == other.GetPhysicalIndex(c));
+    CHECK(other.GetPhysicalIndex(a) != other.GetPhysicalIndex(b));
+    CHECK(other.GetPhysicalBufferCount() == 2);
+
+    // An imported buffer written by a pass is a result: the pass runs although nothing in the graph reads it.
+    RenderGraph imported("Test");
+    RenderGraphResource readback = imported.ImportBuffer("Readback", 3, 0, { 256, RenderGraphBufferFormat::None });
+    imported.AddPass("Copy", [&](RenderGraphBuilder& x) { x.Write(readback); }, None);
+    CHECK(imported.Compile());
+    CHECK(!imported.IsCulled(imported.FindPass("Copy")) && imported.IsImported(readback) && imported.GetPhysicalIndex(readback) == -1);
+
+    // A buffer nobody writes, a buffer without a size.
+    RenderGraph ghost("Test");
+    RenderGraphResource o = ghost.Import("Output", nullptr);
+    RenderGraphResource unwritten = ghost.CreateBuffer("Ghost buffer", lights);
+    ghost.AddPass("Use", [&](RenderGraphBuilder& x) { x.Read(unwritten); x.Write(o); }, None);
+    CHECK(!ghost.Compile());
+    CHECK(ghost.GetError().find("Ghost buffer") != std::string::npos);
+    RenderGraph empty("Test");
+    RenderGraphResource o2 = empty.Import("Output", nullptr);
+    RenderGraphResource zero = empty.CreateBuffer("Zero", {});
+    empty.AddPass("Make", [&](RenderGraphBuilder& x) { x.Write(zero); }, None);
+    empty.AddPass("Use", [&](RenderGraphBuilder& x) { x.Read(zero); x.Write(o2); }, None);
+    CHECK(!empty.Compile());
+    CHECK(empty.GetError().find("Zero") != std::string::npos);
+
+    // Sizes that change every frame keep one description.
+    CHECK(RenderGraphBufferDesc::RoundUp(1) == 4096 && RenderGraphBufferDesc::RoundUp(4096) == 4096);
+    CHECK(RenderGraphBufferDesc::RoundUp(4097) == 8192 && RenderGraphBufferDesc::RoundUp(100000) == 131072);
+    CHECK(std::string(GetBufferFormatName(RenderGraphBufferFormat::RGBA32UI)) == "RGBA32UI");
+}
+
 // ------------------------------------------------------------------ temporal anti-aliasing: CPU side
 TEST(TemporalAAJitterIsALowDiscrepancySequenceInsideThePixel)
 {

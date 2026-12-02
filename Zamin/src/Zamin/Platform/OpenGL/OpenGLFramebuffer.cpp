@@ -171,6 +171,10 @@ namespace Zamin {
                         glTexImage2D(GL_TEXTURE_2D, 0, GL_R32I, w, h, 0, GL_RED_INTEGER, GL_INT, nullptr);
                         filter = GL_NEAREST;
                         break;
+                    case FramebufferTextureFormat::R32F:
+                        glTexImage2D(GL_TEXTURE_2D, 0, GL_R32F, w, h, 0, GL_RED, GL_FLOAT, nullptr);
+                        filter = GL_NEAREST;
+                        break;
                     default: break;
                 }
                 glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);

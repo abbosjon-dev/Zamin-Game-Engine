@@ -306,7 +306,7 @@ no slot. The inspector writes every sun's role ("Casts no shadow: '...' casts it
 sun and the lights used. From a script: `GetScene().CollectLights(viewPosition)` (`LightSet`). The editor draws the
 selected point light's radius and the spot cone. To create one: *Object > Light > Sun (directional) / Point / Spot
 (cone)*. Samples: Showcase3D `Scenes/Lights.zscene` (29 lights), `Scenes/Sunset.zscene` (3 suns), `Projects/NightCity`
-(2 048 lights).
+(1 957 lights).
 
 ---
 
@@ -995,7 +995,7 @@ street shows is drawn (green).*
 ### The stress sample
 
 `Projects/NightCity` (C++ gameplay): a 16 x 16 block city of towers and walls around closed courtyards with props in them,
-2 048 street lamps and neon spots (`Source/CityLayout.h`, built by the `CityDirector` script when the game starts; the
+1 957 street lamps and neon spots (`Source/CityLayout.h`, built by the `CityDirector` script when the game starts; the
 lamps flicker) and a fast fly-through along the streets with sharp turns (`CityFlythrough`). Keys: Space stop / go on, O
 occlusion culling, L the heatmap, B the occlusion boxes. The render tests and `ZaminBench --large-scene` build the same
 city; the numbers: [Benchmarks.md](Benchmarks.md#large-scenes-clustered-lights-and-occlusion-culling-zaminbench---large-scene).

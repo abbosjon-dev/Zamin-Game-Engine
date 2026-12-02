@@ -180,6 +180,13 @@ python3 Tools/samples/gen_world_scale.py --size 32 --out /tmp/w             # 1 
 In the editor, **Window → World (cells)** loads cells around the camera, saves edited cells and shows the runtime
 streaming in Play. Tests: `ctest -R 'BenchWorldSmoke|WorldScaleFlythrough'`, `Tests/world_editor_test.py`.
 
+## Night City (large-scene stress)
+
+[Night City](../Projects/NightCity/README.md) (`Projects/NightCity`, C++): a dense city of 2 000 towers and walls, 1 536
+courtyard props and ~2 000 lights on a fast fly-through - clustered lights and occlusion culling under stress
+([Rendering.md](Rendering.md#clustered-lights-and-occlusion-culling)); the render case `OcclusionCity` and
+`ZaminBench --large-scene` build the same city.
+
 ## The older samples
 
 | Platformer2D | Showcase3D | Adventure3D |

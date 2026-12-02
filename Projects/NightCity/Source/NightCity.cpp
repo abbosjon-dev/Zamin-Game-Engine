@@ -22,6 +22,8 @@ public:
         options.Seed = uint32_t(Seed);
         const NightCity::CityStats stats = NightCity::BuildCity(GetScene(), options);
         ZM_INFO("Night City: {} buildings, {} props, {} street lamps, {} neon spots", stats.Buildings, stats.Props, stats.PointLights, stats.SpotLights);
+        ZM_INFO("Night City: Space stop / go on, O occlusion culling, L light cluster heatmap, B occlusion boxes (numbers: the editor's Render "
+                "Graph and Statistics windows)");
         for (auto e : GetScene().GetAllEntitiesWith<PointLightComponent>())
             m_Lamps.push_back({ Entity(e, &GetScene()), GetScene().GetRegistry().get<PointLightComponent>(e).Intensity });
     }
@@ -48,15 +50,6 @@ public:
             const float wave = 0.5f + 0.5f * std::sin(m_Time * speed + float(i) * 1.7f);
             lamp.Light.GetComponent<PointLightComponent>().Intensity = lamp.Intensity * (1.0f - Flicker * wave);
         }
-        // Every two seconds the renderer's numbers in the log.
-        m_Report -= ts;
-        if (m_Report <= 0.0f)
-        {
-            m_Report = 2.0f;
-            const RenderStatistics& s = Renderer::GetStats();
-            ZM_INFO("Night City: {} lights, {} in view, at most {} in a cluster | occlusion: {} tested, {} hidden | {} draw calls", s.LocalLights,
-                    s.ClusteredLights, s.LightClusterMax, s.OcclusionTested, s.OcclusionCulled, s.DrawCalls);
-        }
     }
 
 private:
@@ -66,7 +59,7 @@ private:
         float Intensity = 0.0f;
     };
     std::vector<Lamp> m_Lamps;
-    float m_Time = 0.0f, m_Report = 1.0f;
+    float m_Time = 0.0f;
 };
 ZM_REGISTER_SCRIPT(CityDirector, ZM_FIELD(CityDirector, Blocks).Label("Blocks").Tooltip("City blocks per side"),
                    ZM_FIELD(CityDirector, MaxLights).Label("Lights").Tooltip("Street lamps and neon spots at most"),

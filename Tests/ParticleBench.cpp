@@ -60,6 +60,10 @@
 // (FoliageBench.cpp, a GL context: Tests/foliage_bench.sh) - ~1M instances, CPU against GPU compute culling, with and
 // without HLOD: frame time, culling time (CPU and GPU), draw calls, instances per LOD, HLOD cells.
 //
+// ZaminBench --large-scene [--blocks N] [--lights N] [--frames N] [--case ...] [--json <file>]: the stress sample's city
+// instead (LargeSceneBench.cpp, a GL context: Tests/large_scene_bench.sh) - clustered lights and occlusion culling on a
+// fast fly-through: frame time, the clusters and the occlusion counts, with and without occlusion culling.
+//
 // ZaminBench --render [--sprites N] [--meshes N] [--frames N] [--case ...] [--json <file>]: drawing instead
 // (RenderBench.cpp, a GL context: xvfb-run without a display; Tests/render_bench.sh) - 10 000 sprites, 1 000
 // meshes (instanced and not) and both in one scene, ms / frame on the CPU and with the GPU.
@@ -93,6 +97,7 @@ int RunPhysicsBench(int argc, char** argv);                 // PhysicsBench.cpp
 int RunAnimationBench(int argc, char** argv);               // AnimationBench.cpp
 int RunSliceStressBench(int argc, char** argv);             // SliceStressBench.cpp
 int RunFoliageBench(int argc, char** argv);                 // FoliageBench.cpp
+int RunLargeSceneBench(int argc, char** argv);              // LargeSceneBench.cpp
 int RunTerrainTilesBench(int argc, char** argv);            // TerrainTilesBench.cpp
 int RunTextureBench(int argc, char** argv);                 // TextureStreamingBench.cpp
 int RunGraphBench(int argc, char** argv);                   // GraphBench.cpp
@@ -518,6 +523,8 @@ int main(int argc, char** argv)
             return RunSliceStressBench(argc, argv);
         else if (!std::strcmp(argv[i], "--foliage"))
             return RunFoliageBench(argc, argv);
+        else if (!std::strcmp(argv[i], "--large-scene"))
+            return RunLargeSceneBench(argc, argv);
         else if (!std::strcmp(argv[i], "--terrain-tiles"))
             return RunTerrainTilesBench(argc, argv);
         else if (!std::strcmp(argv[i], "--textures"))
@@ -591,6 +598,7 @@ int main(int argc, char** argv)
                         "ZaminBench --ecs [--entities N] [--frames N] [--json <file>]\n"
                         "ZaminBench --fonts [--json <file>]\n"
                         "ZaminBench --render [--sprites N] [--meshes N] [--frames N] [--case <part of a name>] [--json <file>]\n"
+                        "ZaminBench --large-scene [--blocks N] [--lights N] [--frames N] [--case <part of a name>] [--size WxH] [--json <file>]\n"
                         "ZaminBench --combat [--projectiles N] [--actors N] [--walls N] [--effects N] [--frames N] [--2d|--3d|--effects-only] [--json <file>]\n"
                         "ZaminBench --physics [--2d|--3d] [--bodies N] [--actors N] [--frames N] [--json <file>]\n"
                         "ZaminBench --animation [--humanoids N] [--sprites N] [--model <glb>] [--controller <scene>:<UUID>] [--frames N] [--jobs N] [--json <file>]\n"

@@ -16,8 +16,12 @@
 // shows it on the run's page). Exit code 0: every case matched.
 #include <Zamin/Zamin.h>
 #include <Zamin/Scene/Foliage.h>
+#include <Zamin/Renderer/LightClusters.h>
+
+#include "CityLayout.h" // Projects/NightCity/Source: the stress sample's city
 
 #include <glm/gtc/constants.hpp>
+#include <glm/gtc/quaternion.hpp>
 
 #include <cmath>
 #include <cstdio>
@@ -63,6 +67,9 @@ namespace {
         int Frames = 1;
         bool TemporalAA = false;
         std::function<void(Scene&, int)> Animate;
+        std::function<EditorCameraState(int)> CameraPath; // the camera of each frame (instead of Camera)
+        bool NoOcclusion = false;              // occlusion culling off
+        glm::uvec3 ClusterGrid{ 0 };           // the light clusters' tiles x tiles x slices (0: the renderer's default)
         // A check of its own besides the reference (an error text, empty when it passed); it may draw variants.
         std::function<std::string(const RenderCase&, const std::vector<uint8_t>&)> Check;
     };
@@ -541,6 +548,74 @@ namespace {
         return v;
     }
 
+    // 256 local lights over a field of pillars: 250 coloured point lights on a grid and 6 spot lights, a dim moon.
+    Ref<Scene> BuildManyLightsScene()
+    {
+        Ref<Scene> scene = CreateRef<Scene>();
+        scene->GetSettings().AmbientIntensity = 0.08f;
+        scene->GetSettings().SkyTopColor = { 0.02f, 0.02f, 0.05f };
+        scene->GetSettings().SkyHorizonColor = { 0.06f, 0.05f, 0.08f };
+        AddSun(scene, "Moon", { glm::radians(-60.0f), glm::radians(20.0f), 0.0f }, { 0.5f, 0.6f, 1.0f }, 0.15f, true);
+        AddMesh(scene, "Ground", PrimitiveMesh::Plane, { 0, 0, 0 }, { 44, 1, 44 }, { 0.5f, 0.5f, 0.5f, 1 }, 0.0f, 0.8f);
+        for (int z = 0; z < 7; z++)
+            for (int x = 0; x < 7; x++)
+                AddMesh(scene, "Pillar", (x + z) % 3 == 0 ? PrimitiveMesh::Cylinder : PrimitiveMesh::Cube, { x * 5.5f - 16.5f, 1.5f, z * 5.5f - 16.5f },
+                        { 1.2f, 3.0f, 1.2f }, { 0.8f, 0.78f, 0.74f, 1 }, (x * z) % 4 == 0 ? 1.0f : 0.0f, 0.35f);
+        NightCity::CityRandom rng(42);
+        for (int i = 0; i < 250; i++)
+        {
+            const glm::vec3 color(0.3f + 0.7f * rng.Unit(), 0.3f + 0.7f * rng.Unit(), 0.3f + 0.7f * rng.Unit());
+            AddPointLight(scene, { (i % 25) * 1.7f - 20.4f + rng.Range(-0.4f, 0.4f), rng.Range(0.3f, 2.5f), (i / 25) * 4.2f - 18.9f }, color,
+                          rng.Range(2.0f, 6.0f), rng.Range(1.5f, 4.0f));
+        }
+        for (int i = 0; i < 6; i++)
+            AddSpotLight(scene, { i * 6.0f - 15.0f, 6.0f, 2.0f }, { glm::radians(-90.0f), 0.0f, 0.0f }, { 1.0f, 0.9f, 0.7f }, 60.0f, 9.0f, 15.0f, 28.0f);
+        return scene;
+    }
+
+    // The stress sample's city (a smaller one) for the occlusion culling cases.
+    NightCity::CityOptions OcclusionCityOptions()
+    {
+        NightCity::CityOptions o;
+        o.Blocks = 8;
+        o.MaxLights = 320;
+        o.LampSpacing = 12.0f;
+        o.PropsPerCourtyard = 5;
+        return o;
+    }
+
+    Ref<Scene> BuildOcclusionCity()
+    {
+        Ref<Scene> scene = CreateRef<Scene>();
+        NightCity::BuildCity(*scene, OcclusionCityOptions());
+        return scene;
+    }
+
+    // A fast fly-through: 13 m a frame along a street, a sharp turn into the crossing street after frame 7.
+    EditorCameraState CityCamera(int frame)
+    {
+        const NightCity::CityCameraPose pose = NightCity::CityCameraAt(OcclusionCityOptions(), 0.1f + frame * 0.325f, 40.0f);
+        const glm::vec3 forward = glm::quat(glm::vec3(pose.Pitch, pose.Yaw, 0.0f)) * glm::vec3(0, 0, -1);
+        EditorCameraState s;
+        s.Distance = 1.0f;
+        s.FocalPoint = pose.Position + forward * s.Distance;
+        s.Pitch = -pose.Pitch;
+        s.Yaw = -pose.Yaw;
+        return s;
+    }
+
+    // The largest channel difference between two pictures (RGB).
+    int MaxDifference(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b)
+    {
+        if (a.size() != b.size())
+            return 256;
+        int largest = 0;
+        for (size_t i = 0; i < a.size(); i++)
+            if (i % 4 != 3)
+                largest = std::max(largest, std::abs(int(a[i]) - int(b[i])));
+        return largest;
+    }
+
     std::vector<RenderCase> MakeCases()
     {
         std::vector<RenderCase> cases;
@@ -656,6 +731,68 @@ namespace {
             };
             cases.push_back(c);
         }
+        {
+            // Clustered lights: 256 lights, each pixel adds only its cluster's. The same picture as a 1 x 1 x 1 grid - one
+            // cluster listing every light, the plain loop over all of them.
+            RenderCase c{ "ManyLights", "256 point and spot lights, clustered (16 x 9 x 24): the same picture as one cluster with every light",
+                          BuildManyLightsScene, LookAt({ 0, 0.5f, 0 }, 26.0f, 38.0f, 30.0f) };
+            c.Check = [](const RenderCase& c, const std::vector<uint8_t>& clustered) -> std::string {
+                const RenderStatistics stats = Renderer::GetStats(); // (the clustered picture's last frame)
+                RenderCase plain = Variant(c, false, 1);
+                plain.ClusterGrid = { 1, 1, 1 };
+                const std::vector<uint8_t> all = Render(plain);
+                const int largest = MaxDifference(clustered, all);
+                std::printf("       %u lights, %u clustered, at most %u in a cluster, %u dropped; largest difference from the plain loop %d\n",
+                            stats.LocalLights, stats.ClusteredLights, stats.LightClusterMax, stats.LightClusterOverflow, largest);
+                if (stats.LocalLights != 256 || stats.LightClusterOverflow != 0)
+                    return std::format("{} lights given, {} dropped (256 and 0 expected)", stats.LocalLights, stats.LightClusterOverflow);
+                return largest <= 1 ? "" : std::format("the clustered picture differs from the plain loop by {} (at most 1)", largest);
+            };
+            cases.push_back(c);
+        }
+        {
+            // Occlusion culling on a fast fly-through of the stress city (13 m a frame, a sharp turn): every frame the
+            // same picture as without occlusion culling - nothing visible is ever dropped, also right after the turn.
+            RenderCase c{ "OcclusionCity", "Occlusion culling on a fast camera through a dense city: each frame the same as without it",
+                          BuildOcclusionCity, CityCamera(0) };
+            c.Frames = 10;
+            c.CameraPath = CityCamera;
+            c.Check = [](const RenderCase& c, const std::vector<uint8_t>&) -> std::string {
+                uint32_t culled = 0, tested = 0;
+                for (int frames : { 1, 2, 4, 7, 8, 9, 10 })
+                {
+                    RenderCase on = Variant(c, false, frames);
+                    const std::vector<uint8_t> withOcclusion = Render(on);
+                    const RenderStatistics stats = Renderer::GetStats();
+                    culled += stats.OcclusionCulled;
+                    tested += stats.OcclusionTested;
+                    RenderCase off = on;
+                    off.NoOcclusion = true;
+                    const int largest = MaxDifference(withOcclusion, Render(off));
+                    std::printf("       frame %2d: %u candidates, %u occluders, %u tested, %u culled; largest difference without occlusion culling %d\n",
+                                frames, stats.OcclusionCandidates, stats.OcclusionOccluders, stats.OcclusionTested, stats.OcclusionCulled, largest);
+                    if (largest > 0)
+                        return std::format("frame {}: the picture differs from the one without occlusion culling by {}", frames, largest);
+                }
+                // The lamps' clusters too: the same picture as one cluster with every light (320 lights, fewer than 256 touch the view).
+                RenderCase plain = Variant(c, false, c.Frames);
+                plain.ClusterGrid = { 1, 1, 1 };
+                const std::vector<uint8_t> clustered = Render(Variant(c, false, c.Frames));
+                const RenderStatistics lights = Renderer::GetStats();
+                const std::vector<uint8_t> all = Render(plain);
+                const RenderStatistics loop = Renderer::GetStats();
+                const int lightError = MaxDifference(clustered, all);
+                std::printf("       the last frame: %u lights, %u touch the view, at most %u in a cluster (one cluster: %u, %u dropped); "
+                            "largest difference from one cluster with every light %d\n",
+                            lights.LocalLights, loop.ClusteredLights, lights.LightClusterMax, loop.LightClusterMax, loop.LightClusterOverflow, lightError);
+                if (loop.LightClusterOverflow > 0)
+                    return "the one-cluster oracle dropped lights: the case needs fewer lights in view";
+                if (lightError > 1)
+                    return std::format("the clustered lights differ from the plain loop by {}", lightError);
+                return culled > 0 && tested > 0 ? "" : "occlusion culling culled nothing";
+            };
+            cases.push_back(c);
+        }
         return cases;
     }
 
@@ -708,6 +845,9 @@ namespace {
         Renderer3D::SetFrustumCulling(!c.NoCullingOrInstancing);
         Renderer3D::SetInstancing(!c.NoCullingOrInstancing);
         Renderer3D::SetFoliageLODDebugView(c.FoliageLODDebug);
+        Renderer3D::SetOcclusionCulling(!c.NoOcclusion);
+        if (c.ClusterGrid.x > 0)
+            LightClusterGrid::SetRendererDimensions(c.ClusterGrid.x, c.ClusterGrid.y, c.ClusterGrid.z);
         // The frame as the editor and the player draw it: one view's render graph (ViewFrame) - the scene's passes
         // recorded while it draws, then temporal AA (when on), post-processing and the selection outline.
         ViewFrame frame("Render test");
@@ -724,6 +864,8 @@ namespace {
         {
             if (c.Animate)
                 c.Animate(*scene, f);
+            if (c.CameraPath)
+                camera.SetViewState(c.CameraPath(f));
             Renderer::ResetStats();
             frame.BeginRecording(desc);
             scene->OnRenderEditor(camera, c.Options);
@@ -773,6 +915,8 @@ namespace {
         Renderer3D::SetFrustumCulling(true);
         Renderer3D::SetInstancing(true);
         Renderer3D::SetFoliageLODDebugView(false);
+        Renderer3D::SetOcclusionCulling(true);
+        LightClusterGrid::SetRendererDimensions(LightClusterGrid::DefaultTilesX, LightClusterGrid::DefaultTilesY, LightClusterGrid::DefaultSlices);
 
         std::vector<uint8_t> pixels = output->ReadColorPixels(0); // bottom row first
         std::vector<uint8_t> flipped(pixels.size());

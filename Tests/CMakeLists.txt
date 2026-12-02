@@ -73,6 +73,7 @@ zamin_target_settings(ZaminScriptTemplateCheck)
 # after an intended change of the look), Tests/render_tests.sh, or the executable itself.
 add_executable(ZaminRenderTests RenderTests.cpp)
 target_link_libraries(ZaminRenderTests PRIVATE Zamin ZaminEditorSupport)
+target_include_directories(ZaminRenderTests PRIVATE ${PROJECT_SOURCE_DIR}/Projects/NightCity/Source) # the stress sample's city
 target_compile_definitions(ZaminRenderTests PRIVATE ZAMIN_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
     ZAMIN_RENDER_TEST_OUTPUT="${CMAKE_BINARY_DIR}/RenderTests")
 set_target_properties(ZaminRenderTests PROPERTIES BUILD_RPATH "${CMAKE_BINARY_DIR}/bin")
@@ -97,8 +98,9 @@ add_custom_target(update_render_references
 # particles per case, the profiler's scopes with --profile. Run build/bin/ZaminBench, or the
 # particle_bench target (--nav: the navigation benchmark, the nav_bench target).
 add_executable(ZaminBench ParticleBench.cpp NavBench.cpp PrefabBench.cpp RenderBench.cpp EcsBench.cpp SerializeBench.cpp FontBench.cpp CombatBench.cpp
-    PhysicsBench.cpp AnimationBench.cpp SliceStressBench.cpp FoliageBench.cpp TerrainTilesBench.cpp TextureStreamingBench.cpp GraphBench.cpp NetBench.cpp WorldBench.cpp)
+    PhysicsBench.cpp AnimationBench.cpp SliceStressBench.cpp FoliageBench.cpp LargeSceneBench.cpp TerrainTilesBench.cpp TextureStreamingBench.cpp GraphBench.cpp NetBench.cpp WorldBench.cpp)
 target_link_libraries(ZaminBench PRIVATE Zamin)
+target_include_directories(ZaminBench PRIVATE ${PROJECT_SOURCE_DIR}/Projects/NightCity/Source) # the stress sample's city (--large-scene)
 set_target_properties(ZaminBench PROPERTIES BUILD_RPATH "${CMAKE_BINARY_DIR}/bin")
 zamin_target_settings(ZaminBench)
 # --serialize saves / loads a large scene in the sample Platformer2D project.
@@ -399,6 +401,11 @@ if(ZAMIN_FOLIAGE_XVFB_RUN)
     add_test(NAME BenchFoliageSmoke COMMAND ${CMAKE_COMMAND} -E env LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
         ${ZAMIN_FOLIAGE_XVFB_RUN} -a -s "-screen 0 1600x900x24 -nolisten tcp" $<TARGET_FILE:ZaminBench> --foliage --instances 262144 --frames 5 --size 640x360)
     set_tests_properties(BenchFoliageSmoke PROPERTIES LABELS "gui;bench" TIMEOUT 600)
+    # Clustered lights and occlusion culling on the stress sample's city at a small size (8 x 8 blocks, 512 lights, 8 frames):
+    # every case runs, no light reference is dropped and occlusion culling hides part of the city (ZaminBench --large-scene).
+    add_test(NAME BenchLargeSceneSmoke COMMAND ${CMAKE_COMMAND} -E env LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
+        ${ZAMIN_FOLIAGE_XVFB_RUN} -a -s "-screen 0 1600x900x24 -nolisten tcp" $<TARGET_FILE:ZaminBench> --large-scene --blocks 8 --lights 512 --frames 8 --size 640x360)
+    set_tests_properties(BenchLargeSceneSmoke PROPERTIES LABELS "gui;bench" TIMEOUT 600)
     # The terrain tile streaming benchmark at a small size (6 x 6 tiles of 65 samples, 20 frames): every case runs,
     # resident memory stays within the budget and resident neighbours share every edge sample (no cracks).
     add_test(NAME BenchTerrainTilesSmoke COMMAND ${CMAKE_COMMAND} -E env LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe

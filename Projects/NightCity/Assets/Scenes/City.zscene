@@ -1,0 +1,143 @@
+{
+    "Scene": "City",
+    "Version": 5,
+    "Settings": {
+        "DrawSky": true,
+        "SkyTop": [
+            0.02,
+            0.03,
+            0.07
+        ],
+        "SkyHorizon": [
+            0.1,
+            0.08,
+            0.12
+        ],
+        "Ground": [
+            0.03,
+            0.03,
+            0.03
+        ],
+        "Ambient": 0.3,
+        "Exposure": 1.2,
+        "ShadowDistance": 60,
+        "Post": {
+            "Tonemap": 1,
+            "Bloom": true,
+            "BloomThreshold": 1.0,
+            "BloomKnee": 0.5,
+            "BloomIntensity": 0.6,
+            "BloomRadius": 1.0,
+            "Vignette": 0.2
+        }
+    },
+    "Metadata": {
+        "Description": "Night City: a dense city of towers and courtyards, ~2 000 street lamps and neon spots, a fast fly-through - clustered lights and occlusion culling under stress",
+        "Author": "Zamin",
+        "Tags": [
+            "sample",
+            "3D",
+            "rendering",
+            "stress"
+        ]
+    },
+    "RootOrder": [
+        5560000000000001,
+        5560000000000002
+    ],
+    "Entities": [
+        {
+            "Entity": 5560000000000001,
+            "Tag": "Camera",
+            "Transform": {
+                "Translation": [
+                    0.0,
+                    3.2,
+                    0.0
+                ],
+                "Rotation": [
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                "Scale": [
+                    1.0,
+                    1.0,
+                    1.0
+                ]
+            },
+            "Camera": {
+                "ProjectionType": 0,
+                "PerspectiveFOV": 1.0472,
+                "PerspectiveNear": 0.1,
+                "PerspectiveFar": 600,
+                "OrthographicSize": 10.0,
+                "OrthographicNear": -1,
+                "OrthographicFar": 1,
+                "Primary": true,
+                "FixedAspectRatio": false,
+                "ClearColor": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    1.0
+                ]
+            },
+            "NativeScript": {
+                "Class": "CityFlythrough",
+                "Fields": {
+                    "Blocks": {
+                        "Type": "Int",
+                        "Value": 16
+                    },
+                    "Speed": {
+                        "Type": "Float",
+                        "Value": 20.0
+                    }
+                }
+            }
+        },
+        {
+            "Entity": 5560000000000002,
+            "Tag": "City Director",
+            "Transform": {
+                "Translation": [
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                "Rotation": [
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                "Scale": [
+                    1.0,
+                    1.0,
+                    1.0
+                ]
+            },
+            "NativeScript": {
+                "Class": "CityDirector",
+                "Fields": {
+                    "Blocks": {
+                        "Type": "Int",
+                        "Value": 16
+                    },
+                    "MaxLights": {
+                        "Type": "Int",
+                        "Value": 2048
+                    },
+                    "Seed": {
+                        "Type": "Int",
+                        "Value": 7
+                    },
+                    "Flicker": {
+                        "Type": "Float",
+                        "Value": 0.25
+                    }
+                }
+            }
+        }
+    ]
+}

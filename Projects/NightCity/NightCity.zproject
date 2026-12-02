@@ -1,0 +1,28 @@
+{
+    "Version": 2,
+    "Project": {
+        "Name": "NightCity",
+        "StartScene": "Scenes/City.zscene",
+        "StartSceneUUID": "6e1c17c17e5ce001",
+        "AssetDirectory": "Assets",
+        "SourceDirectory": "Source",
+        "ScriptModulePath": "Binaries/libNightCity.so",
+        "EngineVersion": "0.1.0",
+        "Description": "Large-scene stress sample: a dense night city, ~2 000 clustered lights, occlusion culling on a fast fly-through",
+        "Thumbnail": "Thumbnail.jpg"
+    },
+    "Player": {
+        "Company": "",
+        "Product": "Night City",
+        "Version": "1.0.0",
+        "Width": 1280,
+        "Height": 720,
+        "WindowMode": "Windowed",
+        "Resizable": true,
+        "VSync": true,
+        "Title": "",
+        "VersionInTitle": false,
+        "TargetFrameRate": 0,
+        "RunInBackground": true
+    }
+}

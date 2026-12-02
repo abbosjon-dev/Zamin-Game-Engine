@@ -67,6 +67,8 @@ if(ZAMIN_BUILD_EXAMPLES)
     add_subdirectory(Projects/Sokoban)
     add_subdirectory(Projects/EndlessRunner)
     add_subdirectory(Projects/Racing)
+    # NightCity: the large-scene stress sample (clustered lights, occlusion culling).
+    add_subdirectory(Projects/NightCity)
     add_subdirectory(Projects/WorldWorkshop3D)
     add_subdirectory(Projects/WorldWorkshop2D)
     # VisualWorkshop: graphs only, plus the native methods its NativeMethods graph calls.

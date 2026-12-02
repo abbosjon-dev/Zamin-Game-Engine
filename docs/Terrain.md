@@ -696,8 +696,8 @@ warning) and `<world>.hlod/` is always included in the package. `ZaminBench --wo
 
 ![WorldScale in Play: the cells around the camera loaded, the far ones drawn as HLOD proxies](images/world-hlod-far.png)
 
-*The 8 x 8 WorldScale seed: the near cells are loaded (their props, foliage and terrain), and everything beyond the
-unload radius (208 m) is drawn as proxies out to 640 m.*
+*The 8 x 8 WorldScale seed in Play with the HLOD overlay: the cells near the flying camera are loaded (green outlines:
+their props, foliage and terrain), and the cells beyond are drawn as their proxies (blue outlines), out to 640 m.*
 
 ## Floating origin
 

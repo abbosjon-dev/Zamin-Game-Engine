@@ -159,7 +159,54 @@ rasteriser's), the budgets' accounting against the policy (24 MiB CPU, 16 MiB GP
 GPU bytes, RSS and heap peaks, and every 30 frames that the 3D physics world holds exactly one body per Rigidbody3D of
 the loaded cells. `--check` fails the run (exit code 3) on a lost change, a frame over a budget, a hitch, a physics
 mismatch, a failed cell or no cancellation; `--json` writes the results (`Tests/Baselines/world-release.json`),
-`--shots DIR` two frames.
+`--shots DIR` two frames (and the HLOD debug view of the second).
+
+**HLOD and the floating origin** ([Terrain.md](Terrain.md#hlod-proxies-for-unloaded-cells)).
+
+- **Bake**: with the policy's `HLODDistance` the missing / stale proxies are baked first (`WorldHLOD::Cook`, timed;
+  the world is started again when any were baked).
+- **During the flight**: the proxies drawn (peak and triangles), swapped after their cell's import and shown again at
+  its unload, the uploads, evictions, the resident bytes against `HLODMaxResidentBytes`, and the **gaps**: frames
+  where a cell in reach was drawn by neither its content nor its proxy.
+- **Floating origin**: with `FloatingOriginDistance` the camera is placed at the path's world position minus the
+  origin. The rebases are counted and timed, along with how far the camera got from the scene's origin.
+- **Timing**: the HLOD tick and the rebases run inside the streaming update, so the CPU-time hitch / p99 gates cover
+  streaming, HLOD swap and rebase together.
+- **`--check`** also fails on a proxy that did not bake, a gap, no proxy swapped, the proxies over their budget, no
+  rebase when the path leaves the rebase distance, a rebase over `--hitch-ms`, or the camera farther than the rebase
+  distance plus a frame and a cell.
+- **`WorldScaleFlythrough`** flies a third time on the same world generated 50 km out (`--origin 50000`).
+
+### Baseline with HLOD and the floating origin (2026-12-02)
+
+The same environment and flight (Release, 640x360, the 32 x 32 world, `Tests/Baselines/world-release.json`).
+
+**Settings**: proxies within 640 m, 1536 triangles each, a 64 MiB budget; rebase every 1024 m. The cook of the 1040
+proxies took 2.75 s (1.02 M triangles, 59.9 MiB on disk); 0.46 s to check them up to date.
+
+**Streaming** (CPU time, ms, includes the HLOD tick and the rebases):
+
+| Run | p50 / p99 / max | Hitches > 16.7 ms | Loads / unloads | Frame ms (p50, llvmpipe) |
+|---|---|---:|---|---:|
+| 1 source | 1.11 / 4.02 / 5.80 | 0 | 507 / 508 | 39.1 |
+| 2 sources | 1.56 / 4.16 / 6.47 | 0 | 635 / 654 | 36.8 |
+| 1 source, 50 km out | 1.12 / 3.85 / 5.57 | 0 | 511 / 512 | 39.3 |
+
+**HLOD and rebases**:
+
+| Run | Proxies drawn (peak) / triangles | Swaps / shows | Gaps | Proxy budget peak | HLOD tick max | Rebases (flight / all), worst |
+|---|---|---|---:|---|---:|---|
+| 1 source | 376 / 376 K | 453 / 451 | 0 | 22.8 / 64 MiB | 4.57 ms | 5 / 7, 0.15 ms |
+| 2 sources | 601 / 601 K | 616 / 635 | 0 | 36.0 / 64 MiB | 3.11 ms | 5 / 7, 0.15 ms |
+| 1 source, 50 km out | 376 / 376 K | 455 / 453 | 0 | 22.8 / 64 MiB | 0.44 ms | 5 / 8, 0.28 ms |
+
+In every run the camera stayed within 1022.5 m of the scene origin and no frame went over a budget.
+
+- **Proxies replace the cells beyond the unload radius**: about 376 K extra triangles in view on llvmpipe, which moved
+  the median frame from 31.3 to 39.1 ms. The streaming CPU time did not grow (p99 4.0 against 4.7 ms before).
+- **The HLOD tick's maximum** is the first frames' upload burst (four proxies a tick into a new buffer page).
+- **The Debug build** (the ctest) on the same machine: streaming p50 / p99 / max about 5 / 9.6 / 23 ms with the
+  same 0 gaps, and the worst rebase about 1 ms.
 
 ### Baseline (2026-11-29)
 

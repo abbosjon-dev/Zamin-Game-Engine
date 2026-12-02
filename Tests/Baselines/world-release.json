@@ -12,23 +12,23 @@
   "Sources": 1,
   "Results": {
     "world.FrameMs": {
-      "Ms": 31.262,
+      "Ms": 39.078,
       "PerFrame": true
     },
     "world.StreamCpuP50": {
-      "Ms": 1.4315,
+      "Ms": 1.109,
       "PerFrame": true
     },
     "world.StreamCpuP99": {
-      "Ms": 4.7179,
+      "Ms": 4.0245,
       "PerFrame": true
     },
     "world.StreamCpuMax": {
-      "Ms": 5.9195,
+      "Ms": 5.7981,
       "PerFrame": true
     },
     "world.PeakAccountedCPUMiB": {
-      "Value": 23.95,
+      "Value": 24.0,
       "Unit": "MiB"
     },
     "world.PeakAccountedGPUMiB": {
@@ -36,19 +36,19 @@
       "Unit": "MiB"
     },
     "world.PeakRequestedGPUMiB": {
-      "Value": 84.75,
+      "Value": 88.67,
       "Unit": "MiB"
     },
     "world.PeakRSSMiB": {
-      "Value": 276.07,
+      "Value": 321.34,
       "Unit": "MiB"
     }
   },
-  "Loads": 510,
-  "Unloads": 511,
+  "Loads": 507,
+  "Unloads": 508,
   "Cancellations": 16,
-  "PriorityEvictions": 510,
-  "PeakActive": 43,
+  "PriorityEvictions": 508,
+  "PeakActive": 42,
   "Failed": 0,
   "Hitches": 0,
   "HitchMs": 16.7,
@@ -56,35 +56,64 @@
   "BudgetOvershootFrames": 0,
   "BudgetCPUBytes": 25165824,
   "BudgetGPUBytes": 16777216,
-  "PeakHeapBytes": 254848416,
+  "PeakHeapBytes": 288524224,
   "PhysicsChecks": 56,
   "PhysicsMismatches": 0,
   "Persisted": true,
+  "HLOD": {
+    "Enabled": true,
+    "Available": 1040,
+    "Baked": 1040,
+    "BakeMs": 2751.7,
+    "PeakVisible": 376,
+    "PeakTriangles": 376322,
+    "Swaps": 453,
+    "Shows": 451,
+    "Uploads": 1407,
+    "Evictions": 1263,
+    "PeakResidentMiB": 22.8,
+    "BudgetMiB": 64.0,
+    "GapFrames": 0,
+    "GapCells": 0,
+    "Stale": 0,
+    "WorstTickMs": 4.5715
+  },
+  "FloatingOrigin": {
+    "Distance": 1024,
+    "Rebases": 5,
+    "WorstRebaseMs": 0.1467,
+    "FarthestLocal": 1022.54,
+    "Origin": [
+      448,
+      0,
+      448
+    ]
+  },
   "CheckFailures": 0,
-  "Note": "ZaminBench --world --project <gen_world_scale.py --size 32>/WorldScale --size 640x360 --check; Release, GCC 13.3, 4 vCPU Intel Xeon @ 2.10 GHz, Mesa llvmpipe; 2026-11-29. TwoSources: the same flight with --sources 2.",
+  "Note": "ZaminBench --world --project <gen_world_scale.py --size 32>/WorldScale --size 640x360 --check; Release, GCC 13.3, 4 vCPU Intel Xeon @ 2.10 GHz, Mesa llvmpipe; 2026-12-02. HLOD proxies (640 m, 1536 triangles each) and the floating origin (1024 m) on; the streaming CPU time includes the HLOD tick and the rebases. TwoSources: the same flight with --sources 2. FarOrigin: the same world generated with --origin 50000.",
   "TwoSources": {
-    "Loads": 637,
-    "Unloads": 656,
-    "Cancellations": 10,
-    "PriorityEvictions": 656,
+    "Loads": 635,
+    "Unloads": 654,
+    "Cancellations": 9,
+    "PriorityEvictions": 654,
     "PeakActive": 54,
     "Hitches": 0,
     "BudgetOvershootFrames": 0,
     "Results": {
       "world.FrameMs": {
-        "Ms": 25.568,
+        "Ms": 36.833,
         "PerFrame": true
       },
       "world.StreamCpuP50": {
-        "Ms": 1.8967,
+        "Ms": 1.5611,
         "PerFrame": true
       },
       "world.StreamCpuP99": {
-        "Ms": 5.2661,
+        "Ms": 4.1601,
         "PerFrame": true
       },
       "world.StreamCpuMax": {
-        "Ms": 5.8005,
+        "Ms": 6.4722,
         "PerFrame": true
       },
       "world.PeakAccountedCPUMiB": {
@@ -96,13 +125,114 @@
         "Unit": "MiB"
       },
       "world.PeakRequestedGPUMiB": {
-        "Value": 85.68,
+        "Value": 89.68,
         "Unit": "MiB"
       },
       "world.PeakRSSMiB": {
-        "Value": 283.07,
+        "Value": 375.48,
         "Unit": "MiB"
       }
+    },
+    "HLOD": {
+      "Enabled": true,
+      "Available": 1040,
+      "Baked": 0,
+      "BakeMs": 456.9,
+      "PeakVisible": 601,
+      "PeakTriangles": 601098,
+      "Swaps": 616,
+      "Shows": 635,
+      "Uploads": 1950,
+      "Evictions": 1662,
+      "PeakResidentMiB": 36.0,
+      "BudgetMiB": 64.0,
+      "GapFrames": 0,
+      "GapCells": 0,
+      "Stale": 0,
+      "WorstTickMs": 3.1073
+    },
+    "FloatingOrigin": {
+      "Distance": 1024,
+      "Rebases": 5,
+      "WorstRebaseMs": 0.1521,
+      "FarthestLocal": 1022.54,
+      "Origin": [
+        448,
+        0,
+        448
+      ]
+    }
+  },
+  "FarOrigin": {
+    "Loads": 511,
+    "Unloads": 512,
+    "Cancellations": 17,
+    "PriorityEvictions": 511,
+    "PeakActive": 43,
+    "Hitches": 0,
+    "BudgetOvershootFrames": 0,
+    "Results": {
+      "world.FrameMs": {
+        "Ms": 39.285,
+        "PerFrame": true
+      },
+      "world.StreamCpuP50": {
+        "Ms": 1.1224,
+        "PerFrame": true
+      },
+      "world.StreamCpuP99": {
+        "Ms": 3.8504,
+        "PerFrame": true
+      },
+      "world.StreamCpuMax": {
+        "Ms": 5.5707,
+        "PerFrame": true
+      },
+      "world.PeakAccountedCPUMiB": {
+        "Value": 23.99,
+        "Unit": "MiB"
+      },
+      "world.PeakAccountedGPUMiB": {
+        "Value": 7.06,
+        "Unit": "MiB"
+      },
+      "world.PeakRequestedGPUMiB": {
+        "Value": 88.75,
+        "Unit": "MiB"
+      },
+      "world.PeakRSSMiB": {
+        "Value": 321.14,
+        "Unit": "MiB"
+      }
+    },
+    "HLOD": {
+      "Enabled": true,
+      "Available": 1040,
+      "Baked": 1040,
+      "BakeMs": 2751.5,
+      "PeakVisible": 376,
+      "PeakTriangles": 376322,
+      "Swaps": 455,
+      "Shows": 453,
+      "Uploads": 1407,
+      "Evictions": 1263,
+      "PeakResidentMiB": 22.8,
+      "BudgetMiB": 64.0,
+      "GapFrames": 0,
+      "GapCells": 0,
+      "Stale": 0,
+      "WorstTickMs": 0.4367
+    },
+    "FloatingOrigin": {
+      "Distance": 1024,
+      "Rebases": 5,
+      "WorstRebaseMs": 0.2809,
+      "FarthestLocal": 1022.54,
+      "Origin": [
+        50448,
+        0,
+        50448
+      ]
     }
   }
 }

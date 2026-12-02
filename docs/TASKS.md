@@ -14,7 +14,7 @@ down are kept; a mark on them does not replace evidence that a new capability wo
 |---|---|---|---|
 | P0 Reliable foundation | Atomic save, recovery, safe build, bounded Undo, CPU profile, separated runtime | No data lost on a save error, a malicious folder name is not executed, a Player without UI, an SSE2 test | The 7 audit items are done; baseline evidence 645 unit / 12 render / 265 editor steps |
 | P1 Large-map 2D/3D rendering foundation | Terrain patch LOD, crack-free neighbour borders, partial GPU mesh updates; hierarchical tilemap culling | Geometry reduction, LOD transitions/hysteresis, collision accuracy, 2D visibility and draw order matching an oracle | Done (2026-11-10): 656 unit / 12 render / 265 editor steps; measurements below |
-| P2 Content quality and authoring | Terrain GPU layers/PBR, normal/roughness, atlas/cook, foliage, 2D palette/animation convenience | 2D/3D scenes with real assets, import/export/undo roundtrip, a texture memory budget | GPU terrain v1, atlas/cook/tile streaming v1 and texture residency v1 done (a per-quality texture budget held with mip streaming, BC cook, texture import settings with undo, 2D/3D budget samples - procedurally generated textures, llvmpipe only); scenes with authored (not generated) assets and a full-content import/export/undo roundtrip are still open |
+| P2 Content quality and authoring | Terrain GPU layers/PBR, normal/roughness, atlas/cook, foliage, 2D palette/animation convenience | 2D/3D scenes with real assets, import/export/undo roundtrip, a texture memory budget | Done (2026-12-02): GPU terrain v1, atlas/cook/tile streaming v1, texture residency v1 (a per-quality texture budget held with mip streaming, BC cook) and authored content: the Brookside2D / Brookside3D samples (hand-drawn tiles and props in atlases, painted PBR maps, hand-built glTF / OBJ models, a heightmap terrain, foliage, sounds) and the full-content roundtrip (ctest `ContentRoundtrip`: import, import settings / material / placement edits as Undo steps with byte-identical undo, save, deterministic cook, the exported game against a reference picture). Limits: llvmpipe only; small art (16 px tiles, 64 / 128 px PBR maps); terrain paint has no splat-map import; 2D sprites have no normal maps; the roundtrip edits a few settings per sample |
 | P3 World and asset streaming | Disk cells, async load/unload, data layers, HLOD, floating origin, asset residency | No objects lost during fast movement/cancel/reload, bounded RAM/VRAM, no heavy IO on the main thread | Runtime v2: LRU cleanup, observed pressure gate, terrain tiles and grid mosaic done; world partition v2 done; HLOD (one level per cell), floating origin and the flythrough timing gate done (2026-12-02, Release and Debug, llvmpipe); not done: 2x2/4x4 cluster HLOD, baked texture atlases (proxies use averaged material colours), a two-sided crossfade, floating origin for networked games, a physical VRAM budget |
 | P4 The next renderer generation | GPU timer v1 exists; render graph, Vulkan, temporal AA/upscaling, large-scene visibility and lighting | A driver/physical GPU matrix, HDR/alpha/picking/shadow regressions, a reference hardware budget | Planned; virtual geometry and dynamic GI — separate research |
 | P5 Gameplay, animation, physics and UI | Bringing the existing 2D/3D systems together at production level, large content and gameplay workflows | Two finished vertical slices, save/load, controller, animation/physics stress, UI input/scale tests | Motor/combat/AI/save/UI, quest, equipment/abilities, projectiles/effects and the Animator 1D/2D chain finished (2026-11-22); with two complete vertical slices (Lantern Keeper 2D, Beacon Pass 3D) the stress, UI input/scale, fresh-process resume, relocated export and profiling gates are done too (2026-11-22) |
@@ -1013,6 +1013,7 @@ signature help, semantic highlighting.
 - [x] Packed foliage instancing/culling and two model LODs v1 (the package above).
 - [x] Atlas/cook, terrain tile streaming and 2D content workflow work (v1, 2026-11-27).
 - [x] Texture residency v1: mip streaming within a per-quality texture budget, BC1/BC3/BC4/BC5 cook to ZTEX 2 mip chains, the Texture Residency panel, mip debug view, texture import settings with undo (2026-12-02).
+- [x] Authored content and the full-content roundtrip: Brookside2D / Brookside3D, asset edits in the editor's Undo history, ctest `ContentRoundtrip` (2026-12-02).
 
 P2 evidence: the 12 source PBR textures went into the package through export reachability; the exported Player passed 12 measurement frames, a screenshot and a move to another folder. The editor showed 67600 bytes of control, 1 upload, 0 missing maps. The GL test confirmed the LOD UV match, normal/ORM/AO, picking/wire, the native mesh binding, reimport, safe paths and no upload over 120 validation frames. Losing the render target on a shadow atlas resize and a paint float oscillation were fixed. A GPU test step was added to CI; in this session the tests ran locally on a VPS/Mesa llvmpipe. A physical GPU, Windows/macOS and full professional parity are not confirmed yet.
 
@@ -1071,13 +1072,38 @@ textures of the samples are generated, not authored art; no sparse / virtual tex
 texture's object); the editor streams uncompressed sources; textures of world streaming's stager, embedded model images
 and version 1 cooked files are pinned; frame times are Mesa llvmpipe, not a physical GPU.
 
+Authored content evidence (2026-12-02, [Rendering.md](Rendering.md#authored-content-and-the-content-roundtrip)): two
+samples whose content is asset files with their import settings, imported through the editor's import path - nothing
+is generated at load time. `Projects/Brookside2D`: 18 hand-drawn 16 px tiles built by the editor into a grid atlas (the
+tilemap's tileset), 11 props in a packed atlas, the hero's walk frames and clip, 64 px PBR water / flagstone maps
+(albedo, normal, metal-roughness) on planes under the tilemap, a brook sound, a Visual Script walk. `Projects/Brookside3D`:
+a terrain imported from a 16-bit heightmap with grass / dirt / rock layers (albedo, normal, ORM), hand-built glTF models
+(a three-part well, crates, a lamp) and OBJ meshes with six PBR materials, 900 grass tufts and 36 bushes as packed foliage
+with far LODs, flower sprites from an atlas, a wind sound, a Visual Script orbit camera (0.8 + 1.8 MB). The editor now
+records a material's Save and an applied import setting (textures, models, sounds) as steps of its Undo history (the
+`.zmat` / `.zmeta` text before and after; Undo writes it back byte for byte and reimports, the scene and the inspector
+stay). Checks: ctest `ContentRoundtrip` (`Tests/content_roundtrip_test.py`, 52 checks over both samples, ~95 s Debug):
+atlas pages rebuilt byte-identical, every asset imported (2D: 38 textures, 2 materials, a sound, a clip, a graph, a
+scene; 3D: 25 textures, 8 models, 6 materials, ...), the heightmap import reproducing the terrain, 5 / 6 Undo steps
+(import settings, a material, a move) with undo and redo giving byte-identical files, save touching only the scene,
+two cooks from scratch identical (36 / 84 files) and a third from the cache, the edited BC5 / BC1 / max size in the cook
+manifest, the exported game's frame within the render thresholds of `Tests/Reference/ContentRoundtrip` (0.000 % of the
+pixels differ), and after undoing everything and saving every project file identical to the commit (SHA-256);
+`Tests/content_editor_test.py` (real input: the Roughness slider, Save, Ctrl+Z / Ctrl+Y / Ctrl+Z, the file
+byte-identical and the inspector back); `ZaminTerrainSurfaceTests` (a two-channel normal texel); ZaminTests --quick
+1520/1520; ZaminRenderTests 15/15 unchanged; `Tests/texture_editor_test.py`; EditorSmoke, DocsCheck, DocsSnippets. Found
+and fixed: BC5 normal maps rendered with z = -1 in exported games (meshes flipped, terrain layers nearly black at
+grazing light) - the shader now rebuilds Z; undoing an asset step restored the scene snapshot and cleared the asset
+inspector. Not done: a splat-map import for terrain paint, normal maps on 2D sprites, a physical GPU (llvmpipe only),
+MaxSize on textures without mipmaps (one level: the cook keeps it).
+
 ### Criteria for reaching Unity / Unreal / Godot quality
 
 Parity with these engines is not decided by a single feature or by the amount of code. For every area the work a user can do, a repeatable test and the open limits are shown; no unconfirmed percentage is given.
 
 | Area | State in Zamin | The next evidence for acceptance |
 |---|---|---|
-| 2D | Tilemaps, sprites, animation, Box2D, UI, large-map visibility, sprite atlases and alpha slicing exist; texture residency within a budget (v1) | A finished 2D game with authored art; input/UI and a stress profile |
+| 2D | Tilemaps, sprites, animation, Box2D, UI, large-map visibility, sprite atlases and alpha slicing exist; texture residency within a budget (v1); an authored pixel-art sample with an import/edit/undo/export roundtrip (Brookside2D) | A finished 2D game with authored art; input/UI and a stress profile |
 | 3D maps | Heightfield authoring, collision, patch LOD, GPU PBR layers, tiled terrain streaming with stitched LOD borders | A map with real assets and a physical GPU frame-time budget |
 | Gameplay authoring | A C++ code editor with clangd (completion, go-to-definition, rename, live errors; [CodeEditor.md](CodeEditor.md)) and a typed visual graph with functions, arrays, enums, structs, inline macros, curves, inheritance, native C++ method calls, a bytecode cook for export, a VM profiler with a heat overlay for large graphs, breakpoints, networking and world streaming nodes; tested in the real editor and the Player (see the Visual Script and code editor evidence above) | Native code generation from graphs, graph diff/merge for teams, a debugger that steps from a graph into C++ |
 | World | World partition v2 (2026-11-29): cells streamed from disk around streaming sources (camera, players, a server's clients) by a distance / weight / view-direction priority, async reads and budgeted main-thread builds, cancellation, measured CPU/GPU budgets with eviction by priority, always-loaded layers, cell-state persistence, physics and navigation for loaded cells only, graph events; the editor authors the grid (split, load/unload/save cells atomically, overlay, runtime view); a 32 x 32 world (~35 000 entities) flown out and back under a CPU-time hitch gate | Floating origin, HLOD / impostors for unloaded cells, cell state on disk without an explicit checkpoint and spatial migration of entities between cells, physical VRAM measurement on real GPUs, async edit-mode cell loads for very large worlds |

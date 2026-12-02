@@ -25,6 +25,7 @@ scripts. Numbers and measured results: [Quality.md](Quality.md).
 | Plugins (manifests, load / unload / reload, crash isolation, the Plugins window, export) | `./build/bin/ZaminTests --filter Plugin`, `ctest --test-dir build -R PluginSystem`, `xvfb-run -a -s '-screen 0 1600x1000x24 -nolisten tcp' python3 Tests/plugin_editor_test.py` | ~1 s, ~20 s, ~3 minutes |
 | Long sessions (leaks, growth, crashes over time), saving, autosave, crash handling | `python3 Tests/soak.py` (ctest `Soak`; `--profile long` for 60 minutes a scenario), `python3 Tests/crash_recovery_test.py` (ctest `CrashRecovery`) | ~8 minutes, ~5 minutes |
 | Documentation, a component, the script API or a player option | `Tests/docs_check.py` (after a component change first `Tests/docs_components.py --update docs/Components.md`), `Tests/docs_snippets.py` | ~1 s, ~5 s |
+| Content authoring: import settings, materials, atlases, the cook, asset undo | `ctest --test-dir build -R ContentRoundtrip` (`python3 Tests/content_roundtrip_test.py --sample Brookside3D`), `xvfb-run -a -s '-screen 0 1600x1000x24 -nolisten tcp' python3 Tests/content_editor_test.py` | ~1.5 minutes, ~1 minute |
 | Everything (with the GUI tests) | `ctest --test-dir build` (`-LE gui` - the quick ones, `-L gui` - editor/export) | ~10 minutes |
 
 Without a display (SSH, CI) the GUI tests use `xvfb-run` themselves (`sudo apt-get install xvfb`).
@@ -156,6 +157,54 @@ Tests/export_test.sh                                   # Platformer2D
 Tests/export_test.sh --project Projects/Adventure3D --frames 60 --keep
 Tests/package_games.sh --out dist                      # all three games -> dist/*.tar.gz
 ```
+
+## Content roundtrip
+
+`Tests/content_roundtrip_test.py` (ctest `ContentRoundtrip`, labels `gui;render`) takes the two samples made of
+authored assets, `Projects/Brookside2D` and `Projects/Brookside3D` ([Rendering.md](Rendering.md#authored-content-and-the-content-roundtrip)),
+through the real editor on a copy of each. The editor runs a list of steps (`ZAMIN_EDITOR_SCRIPT=<file>`,
+`Editor/src/EditorContentScript.cpp`: `import-all`, `asset`, `import`, `material`, `move`, `heightmap`, `undo`,
+`redo`, `save`, `hash`, `history`, `export`, `remove`, `quit`; one line `CONTENT <n> <step>: ok|FAILED` each):
+
+1. **Import** (a first session): the atlas pages are deleted before it - the editor builds them again from their
+   source sprites, byte for byte the committed pages - and every registered asset is loaded through its importer:
+   the count per type (textures, models, materials, audio, sprite clips, graphs, scenes) must match the files on disk,
+   none may fail, no atlas may be stale. In the second session the 3D terrain's heightmap import reproduces the saved
+   terrain exactly (no Undo step).
+2. **Edit with undo / redo**: texture import settings (BC5 / BC1 compression, a max size), a model's import scale, a
+   sound's volume and a material's values are changed in the asset inspector (Apply / Save) and an entity is moved -
+   one Undo step each, each asset step writing exactly its `.zmeta` / `.zmat`. Undoing them all gives every project
+   file byte for byte as imported; redoing them all, the edited files again.
+3. **Save**: only the scene file changes.
+4. **Export / cook**: three exports - the cook cache removed before the second. The first two (both cooked from
+   scratch) must give identical `Game/` folders; the third takes every texture from the cache and differs only in
+   the manifest's `"CacheHit"` flags. The cook manifest lists every used texture (cooked, or its smaller pixel-art
+   source kept), the edited formats and sizes and the atlas UV table; every unused source (atlas sprites, the
+   heightmap) is in `excluded-assets.txt`.
+5. **The exported game** runs under xvfb (640 x 360, 90 frames at a fixed 30 fps capture, no error in its log) and its
+   frame is compared with `Tests/Reference/ContentRoundtrip/<sample>.png` with the render test's thresholds (a pixel
+   differs when a channel differs by more than 8; at most 0.5 % may). `--update` rewrites the pictures.
+6. **Undo after save**: everything undone and the scene saved again - every file of the project is byte-identical
+   (SHA-256) to the committed sample.
+
+Hashes, Undo histories, cook manifests, logs, the exported frames and difference pictures go to `build/ContentRoundtrip`.
+The test found that BC5 normal maps rendered with z = -1 in exported games (their Z is now rebuilt in the shader;
+`ZaminTerrainSurfaceTests` checks an RG texel against its three-channel equivalent) and that undoing an asset step
+replaced the scene and cleared the inspector.
+
+`Tests/content_editor_test.py` (manual, xvfb + xdotool, like the other `*_editor_test.py`) does the material part with
+real input on Brookside3D: a click on the material editor's Roughness slider (the crates change at once, the file does
+not), **Save** (the Undo step "Material saved: Crate.zmat"), `Ctrl+Z` (the `.zmat` byte-identical to the original, the
+inspector shows the old value), `Ctrl+Y`, `Ctrl+Z`; screenshots in `build/ContentEditor`.
+
+```bash
+ctest --test-dir build -R ContentRoundtrip --output-on-failure
+python3 Tests/content_roundtrip_test.py --sample Brookside2D --out /tmp/roundtrip
+xvfb-run -a -s '-screen 0 1600x1000x24 -nolisten tcp' python3 Tests/content_editor_test.py
+```
+
+Limits: llvmpipe only; the references are llvmpipe pictures; the roundtrip edits a few settings and one material per
+sample, not every field.
 
 ## 5a. Sample games test
 
@@ -376,6 +425,7 @@ itself: the lines that would change in the whole code base must not exceed 3.5 %
 | `ExportTest` | `gui;slow` | `Tests/export_test.sh` (Platformer2D) |
 | `SampleAssets` | `samples` | `Tests/samples_assets.py` - the procedural assets of the sample games |
 | `Sample<Game>` (10 of them: `SampleTopDownShooter` ... `SampleAdventure3D`, `SampleNetArena`) | `samples;gui;slow` | `Tests/samples_test.py --game <Game>` (logs and pictures in `build/SampleTests/<Game>`) |
+| `ContentRoundtrip` | `gui;render` | `Tests/content_roundtrip_test.py` - the Brookside samples imported, edited with undo, saved, cooked three times, exported and rendered against `Tests/Reference/ContentRoundtrip` (section Content roundtrip) |
 | `SampleExports` | `samples;gui;slow` | `Tests/samples_export.py` - every sample is exported and the exported game is played headless (`build/SampleExports`) |
 
 `ctest --test-dir build -LE gui` - the quick ones (the "Unit tests" step of CI), `ctest --test-dir build -L gui` -

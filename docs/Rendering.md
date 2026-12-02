@@ -570,6 +570,8 @@ More about the editor: [Editor.md](Editor.md#5-viewport).
 | Platformer2D `Scenes/TopDown2D.zscene` | 2D lighting, sort by Y, the pixel-perfect camera, a 9-slice HUD, tint animations |
 | Platformer2D `Scenes/Tilemap2D.zscene` | tilemap layers, auto-tile, animated tiles |
 | Adventure3D `Scenes/Island.zscene` | a complete 3D scene: a skinned robot, a spot lantern, fog, particles |
+| Brookside2D `Scenes/Brookside.zscene` | authored pixel art: a grid-atlas tileset, a packed props atlas, a sprite walk clip, PBR water / flagstones under the tilemap ([below](#authored-content-and-the-content-roundtrip)) |
+| Brookside3D `Scenes/Clearing.zscene` | authored 3D content: a heightmap terrain with PBR layers, glTF / OBJ models with PBR materials, grass and bush foliage, atlas sprites |
 
 ---
 
@@ -594,6 +596,9 @@ More about the editor: [Editor.md](Editor.md#5-viewport).
 - **Rendering regression test** (`ZaminRenderTests`, `Tests/render_tests.sh`): reference scenes are drawn offscreen
   and compared with `Tests/Reference/*.png` — [Testing.md](Testing.md#2-rendering-regression-test---zaminrendertests).
 - **Render benchmark**: `ZaminBench --render` (10 000 sprites, 1 000 meshes; `Tests/render_bench.sh`) — [Benchmarks.md](Benchmarks.md).
+- **Content roundtrip** (`Tests/content_roundtrip_test.py`, ctest `ContentRoundtrip`): the authored Brookside samples
+  imported, edited with undo, saved, cooked three times and exported; the exported frame against
+  `Tests/Reference/ContentRoundtrip/` with the same thresholds — [below](#authored-content-and-the-content-roundtrip).
 - **Dense foliage benchmark**: `ZaminBench --foliage` (~1M packed instances, CPU against GPU culling, with and without
   HLOD; `Tests/foliage_bench.sh`, smoke `ctest -R BenchFoliageSmoke`); the GL oracle `ctest -R FoliageGPUCulling`.
 - **Unit tests** (the part without a GPU: sorting, culling math, materials JSON, particle simulation, shadow
@@ -688,14 +693,16 @@ gives it to `TextureStreaming::SetBudget`, and from then on:
 **Formats.** In the editor textures are their sources: R8 / RGB8 / RGBA8. An export cooks them to ZTEX 2 mip chains,
 by default **BC1 / BC3 / BC4** blocks - a 2048 px texture's chain is 2.7 MB instead of 16.8 MB as RGB8
 ([BuildAndExport.md](BuildAndExport.md#texture-cook)); a single-channel BC4 texture samples like R8 (white with the
-value as alpha), BC5 keeps red and green.
+value as alpha), BC5 keeps red and green - a BC5 normal map has its Z rebuilt by the shader (`UnpackNormal` in
+`Renderer3D.cpp`: z = sqrt(1 - x^2 - y^2) when the sampled blue is 0; meshes and terrain layers alike).
 
 **Per-texture import settings** (the asset inspector's texture section, the Texture Residency panel; `.zmeta`):
 *Max size* (`"MaxSize"`: the largest level ever resident or cooked; the logical size stays), *Compression* (`Auto`,
 `None`, `BC1`, `BC3`, `BC4`, `BC5`: what the cook stores), *Streaming* (`"Streaming": false` - always whole, e.g. a
-texture read back by code), *sRGB*, *Mipmaps*, filtering. Applying them reimports the texture in place; every applied
-change is a step of the **texture import history**: *Undo* / *Redo* in the panel, Ctrl+Z / Ctrl+Y while the panel has
-focus (the scene's own undo is not touched) write the settings back and reimport.
+texture read back by code), *sRGB*, *Mipmaps*, filtering. Applying them reimports the texture in place. Applied in the
+panel, a change is a step of the panel's **texture import history**: *Undo* / *Redo* in the panel, Ctrl+Z / Ctrl+Y while
+the panel has focus (the scene's own undo is not touched) write the settings back and reimport. Applied in the asset
+inspector, it is a step of the editor's Undo history like a material's Save ([Editor.md](Editor.md#11-undo-autosave-and-recovery)).
 
 **The Texture Residency panel** (*Window > Texture Residency*): the active quality level and its budget (editable), a
 budget bar (resident + transient against the budget: green, yellow above 90 %, red over), the wanted / peak / whole
@@ -739,3 +746,40 @@ ASTC. Textures of world streaming's stager (`TextureLibrary::Stage`), of models'
 files load whole and are pinned (counted, never dropped). One budget for every texture; no separate budgets per
 category. The size feedback uses each object's nearest point and its larger texture axis (conservative: anisotropic
 surfaces keep a finer level than they need).
+
+## Authored content and the content roundtrip
+
+Two samples are made of authored asset files only - pictures drawn pixel by pixel or painted, models built by hand -
+each imported through the editor's normal import path with its import settings (`.zmeta`); nothing is generated when
+they load:
+
+![Brookside2D: hand-drawn tiles from a grid atlas, props from a packed atlas, PBR water and flagstones under the tilemap](images/brookside2d.png)
+
+- **`Projects/Brookside2D`** - 18 tiles of 16 px (`Sprites/Tiles/`) built by the editor into a **grid atlas**
+  (`Tiles.zatlas`, 6 columns: the tilemap's tileset), 11 props (`Sprites/Props/`) packed into `Props.zatlas`, the
+  hero's four named walk frames and `Animations/hero_walk.zsanim`, **PBR** water and flagstone maps of 64 px (albedo,
+  normal, metal-roughness, nearest filtering) on two planes under holes in the 28 x 16 tilemap, lit by the sun and two
+  point lights, a brook sound and a Visual Script walk. The orthographic camera shows 15 tiles: 3 screen pixels per art
+  pixel at 720 p.
+- **`Projects/Brookside3D`** - a 65 x 65 terrain imported from a 16-bit heightmap (`Terrain/clearing-height.png`, the
+  terrain panel's *Heightmap import*), grass / dirt / rock layers of 128 px (albedo, normal, ORM), hand-built glTF
+  models (`Well.gltf` with stone / water / wood parts, `Crate.gltf`, `Lamp.gltf`) and OBJ meshes (boulders, bushes) with
+  six PBR `.zmat` materials (the crate's metal-roughness map makes its iron corners metallic), 900 grass tufts and 36
+  bushes as packed foliage with far LODs, ten flower sprites from `Flowers.zatlas`, a wind sound and a Visual Script
+  orbit camera.
+
+![Brookside3D: the clearing in the exported game](images/brookside3d.jpg)
+
+**The content roundtrip** (`Tests/content_roundtrip_test.py`, ctest `ContentRoundtrip`; [Testing.md](Testing.md#content-roundtrip))
+takes both through the real editor: the atlas pages rebuilt byte-identical from their sources, every asset imported,
+texture / model / sound import settings and a material edited in the asset inspector and an entity moved - each an Undo
+step, undo and redo giving byte-identical files - the scene saved, three exports whose cooks are identical, the exported
+game's frame compared with `Tests/Reference/ContentRoundtrip/` and, after undoing everything and saving again, every
+project file identical to the committed sample. `Tests/content_editor_test.py` does the material part with real input:
+
+![A material saved in the inspector, then undone with Ctrl+Z: the file is the original again, the inspector shows its values](images/content-material-undo.jpg)
+
+**Limits.** llvmpipe only (no physical GPU measured). The art is small (16 px tiles, 64 / 128 px PBR maps): it shows the
+pipeline, not a production art budget. The terrain's paint weights are part of the scene (there is no splat-map import);
+only its heights come from the heightmap. 2D sprites have no normal maps (the PBR surfaces in the 2D sample are 3D
+planes under the tilemap). The roundtrip edits one material and a few import settings, not every field.

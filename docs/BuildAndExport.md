@@ -379,7 +379,14 @@ the cook: the 512 px terrain textures halved, the atlas page cooked, ZTEX files 
 sprites left out, the tiles exported, a second export served entirely from the cook cache, and the report window.
 `Tests/texture_residency_test.py` (ctest `TextureResidency`) exports `Projects/TextureResidency3D`: all 15 textures of
 2048 px become BC1 chains of 12 levels, 2 796 216 GPU bytes each (16.8 MB as RGB8 in the editor), and the exported game
-stays within its Low level's 32 MiB texture budget. Limits: one page per atlas; the cooked format is read by this
+stays within its Low level's 32 MiB texture budget. `Tests/content_roundtrip_test.py` (ctest `ContentRoundtrip`)
+exports the authored samples `Projects/Brookside2D` / `Brookside3D` three times after editing them in the editor: two
+exports from scratch (the cook cache removed in between) give **byte-identical `Game/` folders** - cooked ZTEX chains,
+the atlas UV table, the binary scene, the asset registry (36 and 84 files) - the third takes every texture from the
+cache and differs only in the manifest's `"CacheHit"` flags; the import settings edited in the editor (BC5 / BC1
+compression, a max size) are what the manifest lists. A texture without mipmaps has one level, so its *Max size* changes
+nothing in the cook. A BC5 normal map keeps two channels; the renderer rebuilds its Z (`UnpackNormal`,
+[Rendering.md](Rendering.md#texture-residency)). Limits: one page per atlas; the cooked format is read by this
 engine version only (a format change cooks again); BC encoding is single-threaded per texture (the cook runs four
 textures at once).
 

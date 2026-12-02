@@ -273,6 +273,12 @@ Prefab mode (editing a prefab on its own), Apply / Revert and variants: [Prefabs
 
 - Almost every operation in the scene (create, delete, move, component fields, the hierarchy, the selection) can be
   undone: `Ctrl+Z`, `Ctrl+Y` (or `Ctrl+Shift+Z`), **Undo history** (`Ctrl+H`). Writes to prefab files too.
+- **Asset edits** made in the asset inspector are steps of the same history: a material's **Save** (`.zmat`) and the
+  **Apply** of a texture's, model's or sound's import settings (`.zmeta`) - named "Material saved: Crate.zmat",
+  "Import settings: rock.png". Undo / Redo write the file's text back byte for byte and import the asset again (every
+  object using it updates in place); the scene and the selection stay as they are, and the inspector keeps showing the
+  asset with the restored values. A change made in Play mode is not a step. The **Texture Residency** panel keeps its own
+  history for the settings applied there (`Ctrl+Z` while it has focus).
 - **Autosave**: while there are unsaved changes, the editor regularly writes a safety copy of the open scene
   (`<project>/.zamin/autosave/`, the original file does not change); the interval — **Preferences → Saving and undo**. When the editor
   closes unexpectedly, recovering the copy is offered when the scene is opened.

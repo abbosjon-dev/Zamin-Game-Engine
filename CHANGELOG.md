@@ -85,6 +85,13 @@ milestone starts, add a section for it ([CONTRIBUTING.md](CONTRIBUTING.md#9-the-
   - **Tests**: the flythrough now gates HLOD gaps and the rebases inside the streaming CPU time, including a world
     50 km out; `Tests/WorldHLODTests.cpp` (precision at 50 km with and without rebasing); `Tests/world_editor_test.py`
     covers the HLOD workflow.
+- **Authored content and the content roundtrip** (2026-12-02, [docs/Rendering.md](docs/Rendering.md#authored-content-and-the-content-roundtrip)):
+  the `Brookside2D` / `Brookside3D` samples made only of authored asset files (hand-drawn tiles and props in atlases,
+  painted PBR maps, hand-built glTF / OBJ models, a heightmap terrain, foliage, sounds); a material's Save and an
+  applied import setting are steps of the editor's Undo history (byte-identical undo, the asset reimported); the editor's
+  content script (`ZAMIN_EDITOR_SCRIPT`); ctest `ContentRoundtrip` (import, edits with undo / redo, save, a deterministic
+  cook, the exported game against a reference picture) and `Tests/content_editor_test.py`; BC5 normal maps rebuild Z in
+  the shader (they rendered inverted in exported games).
 - **Key chords** read the modifiers held when their key went down (`Zamin/ImGui/KeyChordPress.h`): a Ctrl released in the
   same frame right after the S (xdotool, a quick chord) no longer loses Ctrl+S in the code editor or the other panels.
 

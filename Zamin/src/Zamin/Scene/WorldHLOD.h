@@ -35,7 +35,7 @@ namespace Zamin {
     struct HLODSettings
     {
         float ClusterSize = 8.0f;     // the coarsest vertex clustering (metres): large meshes; terrain spacing at most this
-        float RelativeDetail = 0.5f;  // a mesh's cluster size: its largest extent x this (at most ClusterSize): ~2 per side
+        float RelativeDetail = 0.5f;  // a mesh's clusters per axis: its extent on that axis x this (at most ClusterSize): ~2 per side
         float MinObjectSize = 1.0f;   // meshes whose largest extent is smaller are left out (sub-pixel at HLOD distances)
         uint32_t MaxTriangles = 4096; // per proxy: the clustering coarsens until it fits, then the smallest meshes go
         float FoliageCellSize = 16.0f; // packed foliage becomes one clump per square of this size (FoliageHLOD)
@@ -81,9 +81,10 @@ namespace Zamin {
         uint64_t SourceHash(const std::string& sceneText, const std::filesystem::path& assets, const HLODSettings& settings);
         bool Bake(const BakeInput& input, HLODProxy& out, std::string& error);
 
-        // Vertex clustering of one mesh (the simplification): positions snapped to a `cell`-sized grid, every cluster
+        // Vertex clustering of one mesh (the simplification): positions snapped to a `cell`-sized grid (per axis), every cluster
         // one vertex (the average position and normal), degenerate / repeated triangles dropped.
         void Cluster(std::vector<MeshVertex>& vertices, std::vector<uint32_t>& indices, float cell);
+        void Cluster(std::vector<MeshVertex>& vertices, std::vector<uint32_t>& indices, const glm::vec3& cell); // per axis
 
         // <world>.hlod next to the .zworld, <world>.hlod/<16 hex digits of the cell id>.zhlod.
         std::filesystem::path Directory(const std::filesystem::path& worldFile);

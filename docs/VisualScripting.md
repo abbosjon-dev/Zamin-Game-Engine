@@ -248,7 +248,7 @@ An error stops that graph instance and is printed to the console/debug panel.
 
 ## Saving, C++ and export
 
-`.zgraph` files are format version 9: version 2 added the `Enums` section and the `Enum` key of enum-typed pins, variables and locals;
+`.zgraph` files are format version 10: version 2 added the `Enums` section and the `Enum` key of enum-typed pins, variables and locals;
 version 3 added the `Structs` section (each struct's `Fields`: name, type, default and, for an enum field, `Enum`) and the `Struct` key
 of struct-typed pins, variables and locals; version 4 added the `Macros` section (each macro's `Inputs`/`Outputs`, `Exec` pins
 included), the `Macro` key of a macro's body nodes, the `ArrayEnum` type and struct fields of struct type; version 5 added the `Curve`
@@ -258,13 +258,14 @@ Parent.Call/Parent.Event nodes; version 6 added the `Natives` section (the signa
 added networking (the `Rpcs` section - each RPC's `Kind`, `Reliable`, `AnyClient`, `Params` -, the `Replicated` key of a variable and
 the [networking nodes](#networking)); version 8 added networked scene changes and lag compensation (the `Net.ServerLoadScene`,
 `Event.NetworkSceneLoaded` and `Net.RewoundRaycast` nodes); version 9 added [world streaming](#world-streaming) (the
-`Event.WorldCellLoaded`, `Event.WorldCellUnloaded`, `World.IsCellLoaded` and `World.SetStreamingSource` nodes). A child's file
-holds only its own members. Version 1-8 files load unchanged, including legacy Function/Call nodes, typed functions, enums, structs, macros, curves, parents, native calls and
-networking; the window header says `(format 8: saving writes format 9)` until the graph is saved. An enum
+`Event.WorldCellLoaded`, `Event.WorldCellUnloaded`, `World.IsCellLoaded` and `World.SetStreamingSource` nodes); version 10
+added the floating origin (the `Event.WorldOriginShifted` and `World.GetOrigin` nodes). A child's file
+holds only its own members. Version 1-9 files load unchanged, including legacy Function/Call nodes, typed functions, enums, structs, macros, curves, parents, native calls and
+networking; the window header says `(format 9: saving writes format 10)` until the graph is saved. An enum
 type in a version 1 file, a struct type in a version 1 or 2 file, macros, enum arrays or nested struct fields in a version 1-3 file,
 curves, a parent, renames or Parent nodes in a version 1-4 file, native method calls in a version 1-5 file, RPCs, replicated
 variables or networking nodes in a version 1-6 file, the scene change / lag compensation nodes in a version 1-7 file, the world
-streaming nodes in a version 1-8 file, or a newer version is rejected.
+streaming nodes in a version 1-8 file, the floating origin nodes in a version 1-9 file, or a newer version is rejected.
 
 A graph runs in the engine's existing `NativeScriptComponent` lifecycle through the built-in `Zamin.VisualGraph` host.
 That is why either C++ or a visual graph is attached to an entity's single script slot. On an entity with a C++ script the attach button says clearly that it replaces it.
@@ -384,11 +385,14 @@ Graph format 9 reaches a streamed world (the project's `.zworld`, [world partiti
 | **Event.WorldCellUnloaded** | A cell left (the same outputs); its entities are gone |
 | **World.IsCellLoaded** (pure) | Whether the cell holding `Position` (in the selected or always-loaded layers) is active, and its `Cell` id ("" outside the grid) |
 | **World.SetStreamingSource** | Adds or changes the target's Streaming Source: `Enabled`, `RadiusScale` (0.1 .. 16), `Weight` (0.01 .. 100) |
+| **Event.WorldOriginShifted** (format 10) | The [floating origin](Terrain.md#floating-origin) moved the scene by -`Delta`; `Origin` is the world position of the scene's (0, 0, 0) now. A position kept in a variable moves by subtracting `Delta` |
+| **World.GetOrigin** (pure, format 10) | The world position of the scene's (0, 0, 0) (0 without a floating origin): scene position + Origin = world position (single precision in the graph) |
 
 The events reach every graph of the running scenes (the scene manager's bus); they come from the world's update at the
 end of a frame, after the scripts ran. Without a streamed world no cell is loaded and the events never come.
 `Projects/WorldScale/Assets/Scripts/Flythrough.zgraph` flies its camera around the world and counts the cells that come
-and go with these nodes.
+and go with these nodes; its path is in world coordinates and it sets the camera to the world position minus
+World.GetOrigin, counting the rebases with Event.WorldOriginShifted. World.IsCellLoaded takes a scene position.
 
 ## Profiling large graphs
 

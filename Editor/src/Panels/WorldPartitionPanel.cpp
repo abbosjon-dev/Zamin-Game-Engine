@@ -199,9 +199,9 @@ namespace Zamin {
                 p.SceneTime = sceneTime;
                 p.ProxyTime = proxyTime;
                 // The preview shows the new file.
-                if (s.Preview && p.Slot >= 0)
+                if (s.Preview && p.Slot != -1)
                 {
-                    s.Preview->Remove(p.Slot);
+                    if (p.Slot >= 0) s.Preview->Remove(p.Slot);
                     p.Slot = -1;
                 }
             }
@@ -285,18 +285,23 @@ namespace Zamin {
             {
                 auto& p = s.Proxies[i];
                 const bool show = !cells[i].Loaded && p.Known && (p.State == WorldHLOD::ProxyState::Current || p.State == WorldHLOD::ProxyState::Stale);
-                if (!show && p.Slot >= 0)
+                if (!show && p.Slot != -1)
                 {
-                    s.Preview->Remove(p.Slot);
+                    if (p.Slot >= 0) s.Preview->Remove(p.Slot);
                     p.Slot = -1;
                 }
-                if (show && p.Slot < 0 && reads < 8)
+                if (show && p.Slot == -1 && reads < 8)
                 {
                     HLODProxy proxy;
                     std::string error;
                     ++reads;
                     if (WorldHLOD::Read(WorldHLOD::FileOf(partition.GetFile(), manifest.Cells[i].ID), proxy, error))
                         p.Slot = s.Preview->Add(proxy, manifest.Bounds(manifest.Cells[i]).first);
+                    if (p.Slot < 0)
+                    {
+                        if (!error.empty()) ZM_WARN("HLOD preview: the proxy of {} cannot be read: {}", manifest.Cells[i].ScenePath, error);
+                        p.Slot = -2; // nothing to show (an empty proxy) until the file changes
+                    }
                 }
                 if (p.Slot >= 0) s.Preview->SetFade(p.Slot, WorldHLODBatch::FadeLevels);
             }
@@ -345,7 +350,7 @@ namespace Zamin {
         else if (context.EditScene && !partition.IsOpen() && context.EditScene->GetWorldHLOD() == s.Preview && s.Preview)
             context.EditScene->SetWorldHLOD(nullptr);
         if (!s.Open) return result;
-        ImGui::SetNextWindowSize(ImVec2(520, 820), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize(ImVec2(520, 900), ImGuiCond_FirstUseEver);
         ImGui::SetNextWindowPos(ImVec2(ImGui::GetMainViewport()->WorkPos.x + ImGui::GetMainViewport()->WorkSize.x - 540, ImGui::GetMainViewport()->WorkPos.y + 60), ImGuiCond_FirstUseEver);
         if (!ImGui::Begin(Tr("Dunyo###World"), &s.Open))
         {
@@ -454,39 +459,6 @@ namespace Zamin {
             GraphLayout::RecordValue("world/loaded", double(loaded));
             GraphLayout::RecordValue("world/dirty", double(dirty));
             GraphLayout::RecordValue("world/members", double(members));
-            ImGui::TextDisabled("%s", Tr("Katakni bosing: yuklash / bo'shatish (o'zgargan bo'lsa avval saqlanadi). Ctrl+S kataklarni ham saqlaydi"));
-            std::vector<ImU32> colors;
-            for (const auto& c : cells) colors.push_back(c.Dirty ? IM_COL32(236, 160, 60, 255) : c.Loaded ? IM_COL32(46, 190, 130, 255) : IM_COL32(70, 80, 98, 255));
-            MiniMap(manifest, policy.AxisMask, [&](size_t i) { return colors[i]; }, { glm::dvec3(context.Camera) });
-            if (ImGui::BeginChild("worldcells", { 0, 220 }, ImGuiChildFlags_Borders))
-            {
-                GraphLayout::RecordRegion("worldcells");
-                if (ImGui::BeginTable("cells", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp))
-                {
-                    ImGui::TableSetupColumn(Tr("Katak"));
-                    ImGui::TableSetupColumn(Tr("Holat"));
-                    ImGui::TableSetupColumn(Tr("Obyekt"));
-                    ImGui::TableSetupColumn(Tr("Fayl"));
-                    ImGui::TableHeadersRow();
-                    for (const auto& c : cells)
-                    {
-                        ImGui::TableNextRow();
-                        ImGui::TableNextColumn();
-                        const auto name = CellName(c.Coordinate, policy.AxisMask);
-                        if (ImGui::Selectable(std::format("{}  {}##{}", name, c.Layer, name).c_str(), c.Loaded, ImGuiSelectableFlags_SpanAllColumns))
-                            act([&] { c.Loaded ? partition.UnloadCell(*scene, c.ID, s.Error) : partition.LoadCell(*scene, c.ID, s.Error); });
-                        GraphLayout::RecordKey("cell/" + name);
-                        ImGui::TableNextColumn();
-                        ImGui::TextUnformatted(c.Dirty ? Tr("o'zgargan") : c.Loaded ? Tr("yuklangan") : Tr("diskda"));
-                        ImGui::TableNextColumn();
-                        if (c.Loaded) ImGui::Text("%zu", c.Entities);
-                        ImGui::TableNextColumn();
-                        ImGui::Text("%.1f KB", double(c.FileBytes) / 1024.0);
-                    }
-                    ImGui::EndTable();
-                }
-            }
-            ImGui::EndChild();
             // ---- HLOD proxies and the floating origin
             ImGui::SeparatorText("HLOD and floating origin");
             if (policy.HLODDistance <= 0 || policy.FloatingOriginDistance <= 0)
@@ -579,11 +551,48 @@ namespace Zamin {
             GraphLayout::RecordValue("world/hlod/previewSlots", s.Preview ? double(s.Preview->GetStats().Slots) : 0.0);
             GraphLayout::RecordValue("world/hlod/distance", policy.HLODDistance);
             GraphLayout::RecordValue("world/hlod/rebaseDistance", policy.FloatingOriginDistance);
-            if (s.OverlayMode == 1)
-                MiniMap(manifest, policy.AxisMask, [&](size_t i) {
-                    const auto c = i < s.Proxies.size() && s.Proxies[i].Known ? ProxyColor(s.Proxies[i].State, 1) : glm::vec4(.4f, .4f, .45f, 1);
-                    return ImGui::ColorConvertFloat4ToU32(ImVec4(c.r, c.g, c.b, c.a));
-                }, { glm::dvec3(context.Camera) });
+            ImGui::TextDisabled("%s", Tr("Katakni bosing: yuklash / bo'shatish (o'zgargan bo'lsa avval saqlanadi). Ctrl+S kataklarni ham saqlaydi"));
+            std::vector<ImU32> colors;
+            for (size_t i = 0; i < cells.size(); ++i)
+            {
+                const auto& c = cells[i];
+                if (s.OverlayMode == 1 && !c.Loaded)
+                {
+                    const auto hl = i < s.Proxies.size() && s.Proxies[i].Known ? ProxyColor(s.Proxies[i].State, 1) : glm::vec4(.27f, .31f, .38f, 1);
+                    colors.push_back(ImGui::ColorConvertFloat4ToU32(ImVec4(hl.r, hl.g, hl.b, hl.a)));
+                }
+                else colors.push_back(c.Dirty ? IM_COL32(236, 160, 60, 255) : c.Loaded ? IM_COL32(46, 190, 130, 255) : IM_COL32(70, 80, 98, 255));
+            }
+            MiniMap(manifest, policy.AxisMask, [&](size_t i) { return colors[i]; }, { glm::dvec3(context.Camera) });
+            if (ImGui::BeginChild("worldcells", { 0, 170 }, ImGuiChildFlags_Borders))
+            {
+                GraphLayout::RecordRegion("worldcells");
+                if (ImGui::BeginTable("cells", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp))
+                {
+                    ImGui::TableSetupColumn(Tr("Katak"));
+                    ImGui::TableSetupColumn(Tr("Holat"));
+                    ImGui::TableSetupColumn(Tr("Obyekt"));
+                    ImGui::TableSetupColumn(Tr("Fayl"));
+                    ImGui::TableHeadersRow();
+                    for (const auto& c : cells)
+                    {
+                        ImGui::TableNextRow();
+                        ImGui::TableNextColumn();
+                        const auto name = CellName(c.Coordinate, policy.AxisMask);
+                        if (ImGui::Selectable(std::format("{}  {}##{}", name, c.Layer, name).c_str(), c.Loaded, ImGuiSelectableFlags_SpanAllColumns))
+                            act([&] { c.Loaded ? partition.UnloadCell(*scene, c.ID, s.Error) : partition.LoadCell(*scene, c.ID, s.Error); });
+                        GraphLayout::RecordKey("cell/" + name);
+                        ImGui::TableNextColumn();
+                        ImGui::TextUnformatted(c.Dirty ? Tr("o'zgargan") : c.Loaded ? Tr("yuklangan") : Tr("diskda"));
+                        ImGui::TableNextColumn();
+                        if (c.Loaded) ImGui::Text("%zu", c.Entities);
+                        ImGui::TableNextColumn();
+                        ImGui::Text("%.1f KB", double(c.FileBytes) / 1024.0);
+                    }
+                    ImGui::EndTable();
+                }
+            }
+            ImGui::EndChild();
         }
         // ---- play: the runtime world
         if (world)

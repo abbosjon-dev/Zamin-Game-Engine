@@ -718,6 +718,21 @@ see the comment in `BlastOnClick`).
 
 ---
 
+### Floating origin
+
+A streamed world with `FloatingOriginDistance` ([Terrain.md](Terrain.md#floating-origin)) moves everything back when
+the camera gets far from the scene's (0, 0, 0). The physics worlds move with it, and the step after a rebase is the
+step it would have been:
+
+- `PhysicsWorld3D::ShiftOrigin(delta)` moves every Jolt body and character by -delta without waking them; velocities
+  and sleep are kept.
+- `PhysicsWorld2D::ShiftOrigin(delta)` calls `b2World::ShiftOrigin`: bodies, joints and contacts are moved.
+
+Jolt integrates in single precision, so a body at 50 km is rounded to 3.9 mm a step. The
+`FloatingOriginPrecisionAt50KilometresWithAndWithoutRebasing` test measures a drifting body ending centimetres off
+without rebasing and less than 0.1 mm off with it. A joint held to a world point keeps that point; joints between two
+bodies follow them.
+
 ## 17. Sample scenes
 
 | Project / scene | What it shows | Scripts |

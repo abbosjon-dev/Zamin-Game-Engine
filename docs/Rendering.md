@@ -498,6 +498,12 @@ void OnMessage(const ScriptMessage& m) override
   volume in that cascade's range (with a margin for the filter and the normal offset) — the image does not change.
   Statistics: drawn / culled per cascade and the "invisible shadow" count (`CascadeShadowCasters`,
   `CulledShadowByViewCount`); `Renderer3D::SetShadowReceiverCulling(false)` — for comparison.
+- **World HLOD proxies** (`WorldHLODBatch`, [Terrain.md](Terrain.md#hlod-proxies-for-unloaded-cells)) — a streamed
+  world's baked cell proxies, all in one set of paged vertex / index buffers with one 1024 x 1024 palette atlas (an
+  8 x 8 tile per proxy). `Renderer3D::SubmitWorldHLOD` tests each visible proxy against the camera frustum and draws
+  them in the opaque pass with the lit mesh shader: one `glMultiDrawElements` per page and crossfade step (the foliage
+  HLOD's 16-step dither), with no shadow. The batch's model matrix follows the floating origin. The counts are
+  `WorldHLODProxies`, `WorldHLODTriangles` and `WorldHLODDraws`; the foliage LOD debug view draws the proxies flat blue.
 - **Packed foliage culling, LOD and HLOD** (`FoliageComponent`, `FoliageBatch`) — up to 65 536 static instances per
   component culled per instance (frustum + distance) with a per-instance near/far LOD: on OpenGL 4.3 by a compute shader
   that writes compacted instance buffers and the indirect draw commands (`glDrawElementsIndirect`), on GL 4.1 (or the

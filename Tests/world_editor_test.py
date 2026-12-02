@@ -7,9 +7,14 @@ of 32 m cells); the World panel's "Create world" splits the props into cell file
 stay in the anchor) and links the world to the project; Ctrl+S writes the anchor without the props; "Unload all"
 empties the scene of the cells, "Load around camera" brings the cells near the camera back, a click on a cell's row
 loads that one; Ctrl+S after a load writes nothing new (no change), the files stay valid JSON.
-Phase 2 - the WorldScale seed (8 x 8 cells of terrain, foliage and props, Tools/samples/gen_world_scale.py): load
-around the camera (the cell overlay in the viewport), Play: the panel shows the runtime cells streamed around the camera
-(a Streaming Source), the budgets and the minimap; Stop.
+Phase 2 - the WorldScale seed (8 x 8 cells of terrain, foliage and props, Tools/samples/gen_world_scale.py): HLOD -
+every proxy is missing, "Bake HLOD: all" bakes the 65 (current), the edit scene draws the proxies of the unloaded cells,
+the HLOD overlay; a cell file edited on disk turns its proxy stale and "Bake HLOD: dirty" bakes that one again; load
+around the camera (the cell overlay in the viewport: loaded cells and proxies beyond), Play: the panel shows the runtime
+cells streamed around the camera (a Streaming Source), the budgets, the minimap and the proxies drawn / swapped with no
+gap; Stop.
+Phase 3 - the same world generated 50 km out (--origin 50000): Play rebases the floating origin (the panel shows the
+origin and the rebases), the cells stream in around the camera near the scene's (0, 0, 0).
 
     xvfb-run -a -s '-screen 0 1600x1000x24 -nolisten tcp' python3 Tests/world_editor_test.py
 Requires xdotool and ImageMagick (import). ZAMIN_BUILD_DIR chooses the build (default build). Screenshots and the
@@ -166,7 +171,7 @@ try:
     cells = wait_value("world/cells", lambda v: v >= 12)
     members = wait_value("world/members", lambda v: v == 48)
     world = json.loads((split / "Assets/Worlds/Main.zworld").read_text())
-    assert world["Version"] == 2 and len(world["Cells"]) == cells, (world["Version"], len(world["Cells"]))
+    assert world["Version"] == 3 and len(world["Cells"]) == cells, (world["Version"], len(world["Cells"]))
     assert world["Streaming"]["PersistCellState"] and world["Streaming"]["MeasuredBudgets"]
     project = json.loads((split / "Split.zproject").read_text())
     assert project["Project"]["StreamingWorld"] == "Worlds/Main.zworld", project["Project"]
@@ -212,21 +217,62 @@ subprocess.run([sys.executable, str(repo / "Tools/samples/gen_world_scale.py"), 
 app, log = start_editor(seed / "WorldScale.zproject", "editor-play.log", "256,0,256,260,50,20")
 try:
     wait_value("world/cells", lambda v: v == 65)
+    # HLOD: a fresh world has no proxy; Bake HLOD: all bakes every cell's.
+    wait_value("world/hlod/known", lambda v: v == 65)
+    assert value("world/hlod/missing") == 65 and value("world/hlod/distance") == 640, (value("world/hlod/missing"), value("world/hlod/distance"))
+    press("world/Bake HLOD all")
+    wait_value("world/hlod/current", lambda v: v == 65, 120)
+    wait_value("world/hlod/baking", lambda v: v == 0)
+    proxies = sorted((seed / "Assets/Worlds/Main.hlod").glob("*.zhlod"))
+    assert len(proxies) == 65 and all(p.read_bytes()[:4] == b"ZHLD" for p in proxies), len(proxies)
+    triangles = wait_value("world/hlod/triangles", lambda v: v > 10000)
+    wait_value("world/hlod/previewSlots", lambda v: v == 65, 60)
+    time.sleep(2)
+    shot("world-editor-hlod-bake.png")
+    passed.append(f"Bake HLOD: all - 65 proxies baked ({int(triangles)} triangles), the edit scene draws them for the unloaded cells")
+    press("world/Overlay HLOD")
+    time.sleep(2)
+    shot("world-editor-hlod-overlay.png")
+    # A cell edited on disk: its proxy is stale; Bake HLOD: dirty bakes it alone.
+    cell = seed / "Assets/Scenes/Cells/Cell_2_3.zscene"
+    doc = json.loads(cell.read_text())
+    doc["Entities"][-1]["Transform"]["Translation"][1] += 3
+    cell.write_text(json.dumps(doc, separators=(",", ":")))
+    wait_value("world/hlod/stale", lambda v: v == 1, 60)
+    before = {p.name: p.stat().st_mtime_ns for p in proxies}
+    press("world/Bake HLOD dirty")
+    wait_value("world/hlod/current", lambda v: v == 65, 60)
+    changed = [p.name for p in proxies if p.stat().st_mtime_ns != before[p.name]]
+    assert len(changed) == 1, changed
+    passed.append(f"An edited cell's proxy turned stale; Bake HLOD: dirty baked only it ({changed[0]})")
+    press("world/Overlay cells")
     press("world/Load around camera")
     loaded = wait_value("world/loaded", lambda v: v >= 8)
     members = wait_value("world/members", lambda v: v > 200)
     passed.append(f"WorldScale: Load around camera loaded {int(loaded)} cells ({int(members)} root entities) into the edit scene")
     shot("world-editor-overlay.png")
+    shot("world-editor-hlod-loaded.png")  # the loaded cells near the camera, proxies beyond
     press("world/Unload all")
     wait_value("world/loaded", lambda v: v == 0)
+    wait_value("world/hlod/previewSlots", lambda v: v == 65, 60)
+    time.sleep(2)
+    shot("world-editor-hlod-far.png")  # nothing loaded: the whole world as proxies
     press("toolbar/Play")
     active = wait_value("world/runtime/active", lambda v: v >= 8, 120)
+    visible = wait_value("world/runtime/hlodVisible", lambda v: v > 0, 60)
     assert value("world/runtime/sources") == 1
     accounted, budget = value("world/runtime/accountedCPU"), value("world/runtime/budgetCPU")
     assert 0 < accounted <= budget, (accounted, budget)
     time.sleep(3)
     shot("world-editor-play.png")
     passed.append(f"Play: {int(active)} cells streamed around the camera's Streaming Source, CPU budget {accounted / 1048576:.1f} / {budget / 1048576:.1f} MiB")
+    swaps = wait_value("world/runtime/hlodSwaps", lambda v: v > 0, 120)
+    assert value("world/runtime/hlodGaps") == 0, value("world/runtime/hlodGaps")
+    press("world/Overlay HLOD")
+    time.sleep(2)
+    shot("world-editor-hlod-play.png")
+    passed.append(f"Play: {int(visible)} HLOD proxies drawn, {int(swaps)} swapped after their cell's import, 0 gaps")
+    press("world/Overlay cells")
     press("toolbar/Play")  # Stop
     time.sleep(3)
 except BaseException:
@@ -234,6 +280,31 @@ except BaseException:
     raise
 finally:
     stop_editor(app, log, "editor-play.log")
+
+# ---------------------------------------------------------------- phase 3: a world 50 km out, the floating origin
+far = work / "far"
+subprocess.run([sys.executable, str(repo / "Tools/samples/gen_world_scale.py"), "--size", "8", "--origin", "50000", "--out", str(far)], check=True,
+               stdout=subprocess.DEVNULL)
+app, log = start_editor(far / "WorldScale/WorldScale.zproject", "editor-far.log", "50256,0,50256,260,50,20")
+try:
+    wait_value("world/cells", lambda v: v == 65)
+    press("world/Bake HLOD all")
+    wait_value("world/hlod/current", lambda v: v == 65, 120)
+    press("toolbar/Play")
+    rebases = wait_value("world/runtime/rebases", lambda v: v >= 1, 120)
+    origin = value("world/runtime/originX")
+    assert origin > 49000, origin
+    active = wait_value("world/runtime/active", lambda v: v >= 8, 120)
+    time.sleep(3)
+    shot("world-editor-far-origin.png")
+    passed.append(f"50 km out: Play rebased the floating origin ({int(rebases)} rebases, origin x {origin:.0f}), {int(active)} cells streamed near the scene origin")
+    press("toolbar/Play")  # Stop
+    time.sleep(3)
+except BaseException:
+    shot("world-editor-far-failure.png")
+    raise
+finally:
+    stop_editor(app, log, "editor-far.log")
 
 for line in passed:
     print("PASS", line)

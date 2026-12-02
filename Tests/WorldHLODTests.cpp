@@ -255,6 +255,10 @@ TEST(WorldHLODClusterKeepsColoursAndDropsDegenerateTriangles)
     }
     CHECK(colours.size() == 2);
     for (auto index : indices) CHECK(index < vertices.size());
+    // A tall thin pillar (WorldScale's waystone, 2 x 12 x 2) keeps its sides: the clusters follow each axis.
+    const auto pillar = BakeText(R"({"Scene":"W","Version":5,"Entities":[{"Entity":1,"Transform":{"Translation":[32,15,32],"Scale":[2,12,2]},
+        "MeshRenderer":{"Mesh":"Cylinder","Albedo":[0.35,0.65,0.95,1]}}]})");
+    CHECK(pillar.GetTriangleCount() >= 8 && pillar.BoundsMax.y - pillar.BoundsMin.y > 8 && pillar.BoundsMax.x - pillar.BoundsMin.x > 1);
 }
 
 TEST(WorldHLODProxyFilesAreVersionedAndContentHashed)

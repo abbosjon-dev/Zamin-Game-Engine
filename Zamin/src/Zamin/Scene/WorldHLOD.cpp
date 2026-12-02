@@ -110,6 +110,7 @@ namespace Zamin {
             std::vector<uint32_t> Indices;
             uint32_t Palette = 0; // the colour of every triangle (terrain: per quad in the vertices' UVs already)
             float Size = 0;       // the largest extent (meshes; 0: never clustered / dropped)
+            glm::vec3 Extent{ 0 }; // per axis: the clusters follow the shape (a thin pillar keeps its sides)
             bool Clustered = true;
         };
         struct Palette
@@ -206,9 +207,10 @@ namespace Zamin {
             return h;
         }
 
-        void Cluster(std::vector<MeshVertex>& vertices, std::vector<uint32_t>& indices, float cell)
+        void Cluster(std::vector<MeshVertex>& vertices, std::vector<uint32_t>& indices, float cell) { Cluster(vertices, indices, glm::vec3(cell)); }
+        void Cluster(std::vector<MeshVertex>& vertices, std::vector<uint32_t>& indices, const glm::vec3& cell)
         {
-            if (!(cell > 0) || vertices.empty()) return;
+            if (!(cell.x > 0) || !(cell.y > 0) || !(cell.z > 0) || vertices.empty()) return;
             struct Key
             {
                 int64_t X, Y, Z;
@@ -224,7 +226,7 @@ namespace Zamin {
             {
                 const auto& v = vertices[i];
                 const glm::vec2 t = v.TexCoord * 64.0f;
-                const Key key{ int64_t(std::floor(v.Position.x / cell)), int64_t(std::floor(v.Position.y / cell)), int64_t(std::floor(v.Position.z / cell)),
+                const Key key{ int64_t(std::floor(v.Position.x / cell.x)), int64_t(std::floor(v.Position.y / cell.y)), int64_t(std::floor(v.Position.z / cell.z)),
                                uint32_t(int(t.x)) | uint32_t(int(t.y)) << 16 };
                 auto [it, added] = clusters.emplace(key, uint32_t(sumPosition.size()));
                 if (added)
@@ -413,6 +415,11 @@ namespace Zamin {
                         if (glm::determinant(glm::mat3(m)) < 0) FlipWinding(indices);
                         Part part;
                         part.Size = Extent(vertices);
+                        {
+                            AABB box = AABB::Empty();
+                            for (const auto& v : vertices) box.Encapsulate(v.Position);
+                            part.Extent = box.IsValid() ? box.GetSize() : glm::vec3(0);
+                        }
                         if (part.Size < s.MinObjectSize)
                         {
                             ++out.SkippedObjects;
@@ -525,7 +532,12 @@ namespace Zamin {
                 for (const auto& part : parts)
                 {
                     Part copy = part;
-                    if (copy.Clustered) Cluster(copy.Vertices, copy.Indices, std::min(s.ClusterSize, copy.Size * s.RelativeDetail) * scale);
+                    if (copy.Clustered)
+                    {
+                        // ~1 / RelativeDetail clusters along each axis of the mesh's box (at most ClusterSize, at least 5 cm)
+                        const glm::vec3 cell = glm::clamp(copy.Extent * s.RelativeDetail, glm::vec3(0.05f), glm::vec3(s.ClusterSize)) * scale;
+                        Cluster(copy.Vertices, copy.Indices, cell);
+                    }
                     if (copy.Indices.empty())
                     {
                         ++collapsed; // too small for the clusters: gone

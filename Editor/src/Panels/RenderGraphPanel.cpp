@@ -3,6 +3,8 @@
 #include <Zamin/Editor/EditorLanguage.h>
 #include <Zamin/ImGui/Icons.h>
 #include <Zamin/Renderer/RenderGraph.h>
+#include <Zamin/Renderer/Renderer.h>
+#include <Zamin/Renderer/Renderer3D.h>
 #include <imgui.h>
 #include <algorithm>
 #include <cstdlib>
@@ -177,27 +179,38 @@ namespace Zamin {
                     if (ImGui::Selectable(r.Name.c_str(), selected, ImGuiSelectableFlags_SpanAllColumns))
                     {
                         s.Resource = r.Name;
-                        const auto list = Attachments(r.Desc);
-                        s.Attachment = list.empty() ? 0 : list.front().first;
-                        if (s.Attachment == RenderGraphDebug::DepthAttachment || r.Name.find("Velocity") == std::string::npos)
-                            s.Mode = 0;
+                        if (r.Buffer)
+                            RenderGraphDebug::ClearView(); // a buffer is no picture: the viewer says so
                         else
-                            s.Mode = (int)RenderGraphDebug::ViewMode::Motion;
-                        ApplyView(s);
+                        {
+                            const auto list = Attachments(r.Desc);
+                            s.Attachment = list.empty() ? 0 : list.front().first;
+                            if (s.Attachment == RenderGraphDebug::DepthAttachment || r.Name.find("Velocity") == std::string::npos)
+                                s.Mode = 0;
+                            else
+                                s.Mode = (int)RenderGraphDebug::ViewMode::Motion;
+                            ApplyView(s);
+                        }
                     }
                     GraphLayout::RecordKey("target/" + r.Name);
                     ImGui::PopID();
                     ImGui::TableSetColumnIndex(1);
-                    ImGui::Text("%ux%u", r.Desc.Width, r.Desc.Height);
+                    if (r.Buffer)
+                        ImGui::Text("%.1f KiB", double(r.BufferDesc.Bytes) / 1024.0);
+                    else
+                        ImGui::Text("%ux%u", r.Desc.Width, r.Desc.Height);
                     ImGui::TableSetColumnIndex(2);
-                    ImGui::TextUnformatted(Formats(r.Desc).c_str());
+                    if (r.Buffer)
+                        ImGui::TextUnformatted(std::format("{} ({})", Tr("bufer"), GetBufferFormatName(r.BufferDesc.Format)).c_str());
+                    else
+                        ImGui::TextUnformatted(Formats(r.Desc).c_str());
                     ImGui::TableSetColumnIndex(3);
                     if (r.Imported)
                         ImGui::TextDisabled("%s", Tr("tashqi"));
                     else if (r.Physical < 0)
                         ImGui::TextDisabled("%s", Tr("yaratilmagan"));
                     else
-                        ImGui::Text("#%d", r.Physical + 1);
+                        ImGui::Text(r.Buffer ? "B#%d" : "#%d", r.Physical + 1);
                     ImGui::TableSetColumnIndex(4);
                     if (r.FirstPass >= 0)
                         ImGui::Text("%d-%d", r.FirstPass + 1, r.LastPass + 1);
@@ -207,6 +220,7 @@ namespace Zamin {
                     ImGui::Text("%.2f", double(r.Bytes) / 1048576.0);
                 }
                 ImGui::EndTable();
+                GraphLayout::RecordKey("targets");
             }
         }
 
@@ -220,6 +234,11 @@ namespace Zamin {
             if (!resource)
             {
                 ImGui::TextDisabled("%s", Tr("Ro'yxatdan nishonni tanlang: uni oxirgi yozgan o'tishdan keyingi holati shu yerda ko'rinadi"));
+                return;
+            }
+            if (resource->Buffer)
+            {
+                ImGui::TextDisabled("%s", Tr("Bu bufer (rasm emas): uni o'qigan o'tishlar ro'yxatda; yorug'lik klasterlarini \"Light cluster heatmap\" nishoni ko'rsatadi"));
                 return;
             }
             const auto list = Attachments(resource->Desc);
@@ -267,6 +286,50 @@ namespace Zamin {
             const float scale = std::max(0.05f, std::min(avail.x / std::max(1.0f, w), std::max(160.0f, avail.y - 4.0f) / std::max(1.0f, h)));
             ImGui::Image((ImTextureID)(uintptr_t)texture, ImVec2(w * scale, h * scale), ImVec2(0, 1), ImVec2(1, 0));
             GraphLayout::RecordKey("viewer");
+        }
+    }
+
+    namespace {
+        // Clustered lights and occlusion culling: the switches, the debug overlays and the last frame's numbers.
+        void DrawLargeScene()
+        {
+            if (!ImGui::CollapsingHeader(Tr("Yorug'lik klasterlari va okklyuziya###largescene"), ImGuiTreeNodeFlags_DefaultOpen))
+                return;
+            bool occlusion = Renderer3D::IsOcclusionCullingEnabled();
+            if (ImGui::Checkbox(Tr("Okklyuziya bo'yicha kesish###occlusion"), &occlusion))
+                Renderer3D::SetOcclusionCulling(occlusion);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", Tr("Avval o'tgan kadrda ko'ringan obyektlar chiziladi, ularning chuqurlik piramidasi qolganlarini tekshiradi: "
+                                           "hech bir piksel ko'rsata olmaydigan obyekt chizilmaydi"));
+            GraphLayout::RecordKey("occlusion");
+            ImGui::SameLine();
+            bool heatmap = Renderer3D::IsLightClusterOverlay();
+            if (ImGui::Checkbox(Tr("Klasterlar issiqlik xaritasi###heatmap"), &heatmap))
+                Renderer3D::SetLightClusterOverlay(heatmap);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", Tr("Har piksel klasteridagi yorug'liklar soni: to'q ko'k - bitta, qizil - 32 va undan ko'p; qora - hech biri"));
+            GraphLayout::RecordKey("heatmap");
+            ImGui::SameLine();
+            bool overlay = Renderer3D::IsOcclusionOverlay();
+            if (ImGui::Checkbox(Tr("Okklyuziya qutilari###occlusion-overlay"), &overlay))
+                Renderer3D::SetOcclusionOverlay(overlay);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", Tr("Tekshirilgan obyektlarning qutilari: qizil - yashirilgan (chizilmadi), yashil - ko'rindi"));
+            GraphLayout::RecordKey("occlusion-overlay");
+            const RenderStatistics& stats = Renderer::GetStats();
+            ImGui::TextDisabled("%s", TrFormat("Yorug'liklar: {} ta, {} tasi ko'rinishda; klasterda eng ko'pi {}, havolalar {}, tashlab ketilgan {}  |  {:.2f} ms",
+                                               stats.LocalLights, stats.ClusteredLights, stats.LightClusterMax, stats.LightClusterReferences,
+                                               stats.LightClusterOverflow, stats.LightClusterMilliseconds)
+                                          .c_str());
+            ImGui::TextDisabled("%s", TrFormat("Okklyuziya: {} nomzod, {} to'suvchi, {} tekshirildi, {} yashirildi, {} proksi yashirildi  |  {:.2f} ms",
+                                               stats.OcclusionCandidates, stats.OcclusionOccluders, stats.OcclusionTested, stats.OcclusionCulled,
+                                               stats.OcclusionCulledProxies, stats.OcclusionMilliseconds)
+                                          .c_str());
+            GraphLayout::RecordValue("rendergraph/clustered-lights", double(stats.ClusteredLights));
+            GraphLayout::RecordValue("rendergraph/occlusion-culled", double(stats.OcclusionCulled));
+            GraphLayout::RecordValue("rendergraph/occlusion-tested", double(stats.OcclusionTested));
+            GraphLayout::RecordValue("rendergraph/heatmap-overlay", heatmap ? 1.0 : 0.0);
+            GraphLayout::RecordValue("rendergraph/occlusion-overlay", overlay ? 1.0 : 0.0);
         }
     }
 
@@ -344,6 +407,7 @@ namespace Zamin {
             gpuTimed += p.Timing.GPUSamples > 0 ? 1 : 0;
         GraphLayout::RecordValue("rendergraph/gpu-timed-passes", gpuTimed);
 
+        DrawLargeScene();
         ImGui::SeparatorText(Tr("O'tishlar (bajarilish tartibida)"));
         DrawPasses(*graph, s);
         ImGui::SeparatorText(Tr("Nishonlar"));

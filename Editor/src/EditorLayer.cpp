@@ -1036,6 +1036,14 @@ namespace Zamin {
                 Renderer3D::SetFrustumCulling(false);
             if (std::getenv("ZAMIN_EDITOR_NO_INSTANCING"))
                 Renderer3D::SetInstancing(false);
+            // ZAMIN_EDITOR_OCCLUSION=0 / 1: occlusion culling off / on; ZAMIN_EDITOR_LIGHT_CLUSTERS=1 /
+            // ZAMIN_EDITOR_OCCLUSION_OVERLAY=1: the light cluster heatmap / the occlusion boxes over the 3D picture.
+            if (const char* occlusion = std::getenv("ZAMIN_EDITOR_OCCLUSION"))
+                Renderer3D::SetOcclusionCulling(std::atoi(occlusion) != 0);
+            if (const char* heatmap = std::getenv("ZAMIN_EDITOR_LIGHT_CLUSTERS"))
+                Renderer3D::SetLightClusterOverlay(std::atoi(heatmap) != 0);
+            if (const char* overlay = std::getenv("ZAMIN_EDITOR_OCCLUSION_OVERLAY"))
+                Renderer3D::SetOcclusionOverlay(std::atoi(overlay) != 0);
             // ZAMIN_EDITOR_RENDER_SCALE=<0.5..2> / ZAMIN_EDITOR_AUTO_EXPOSURE=1: the open scene's settings
             // (not saved unless the scene is).
             if (const char* scale = std::getenv("ZAMIN_EDITOR_RENDER_SCALE"))
@@ -10973,6 +10981,17 @@ namespace Zamin {
                     if (ImGui::IsItemHovered())
                         ImGui::SetTooltip("%s", Tr("Nofaol obyektlardagi yorug'liklar hisobga olinmaydi va joy egallamaydi"));
                 }
+                // Clustered lights and occlusion culling (the last frame; docs/Rendering.md).
+                UI::PropertyLabel("Yorug'lik klasterlari", "Nuqtali va spot yorug'liklar ekran plitkasi x chuqurlik qatlami klasterlariga "
+                                                           "taqsimlanadi: piksel faqat o'z klasteridagi yorug'liklarni qo'shadi");
+                ImGui::TextUnformatted(TrFormat("{} / {} ko'rinishda, klasterda eng ko'pi {}", stats.ClusteredLights, stats.LocalLights, stats.LightClusterMax).c_str());
+                if (stats.LightClusterOverflow && ImGui::IsItemHovered())
+                    ImGui::SetTooltip("%s", TrFormat("{} ta havola klaster limitidan oshdi: ba'zi yorug'liklar tushib qoldi", stats.LightClusterOverflow).c_str());
+                UI::PropertyLabel("Okklyuziya", "Avval o'tgan kadrda ko'ringanlar chiziladi; qolganlari ularning chuqurlik piramidasi bilan "
+                                                "tekshiriladi va hech bir piksel ko'rsata olmaydiganlari chizilmaydi");
+                ImGui::TextUnformatted(TrFormat("{} tekshirildi, {} yashirildi (+{} proksi), {:.2f} ms", stats.OcclusionTested, stats.OcclusionCulled,
+                                                stats.OcclusionCulledProxies, stats.OcclusionMilliseconds)
+                                           .c_str());
                 UI::PropertyLabel("Hover");
                 ImGui::TextUnformatted(m_HoveredEntity ? m_HoveredEntity.GetName().c_str() : "-");
                 UI::EndPropertyGrid();

@@ -6624,6 +6624,10 @@ namespace Zamin {
         if (GraphLayout::Recording()) // the viewport and the dock tabs of a few windows (a GUI test brings a window to the front)
         {
             GraphLayout::RecordRect("viewport", ImVec2(m_ViewportBounds[0].x, m_ViewportBounds[0].y), ImVec2(m_ViewportBounds[1].x, m_ViewportBounds[1].y));
+            // The Undo history as GUI tests see it: the steps, where the cursor is, the step Ctrl+Z would take back.
+            GraphLayout::RecordValue("undo/steps", double(m_UndoHistory.GetEntries().size()));
+            GraphLayout::RecordValue("undo/current", double(m_UndoHistory.GetCurrentIndex()));
+            GraphLayout::RecordValue("undo/name", m_UndoHistory.GetUndoName());
             for (const char* name : { "ContentBrowser", "SpriteEditor", "Console" })
                 if (ImGuiWindow* window = ImGui::FindWindowByName(std::format("###{}", name).c_str()); window && window->DockIsActive)
                     GraphLayout::RecordRect(std::string("tab/") + name, window->DockTabItemRect.Min, window->DockTabItemRect.Max);

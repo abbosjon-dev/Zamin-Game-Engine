@@ -1,6 +1,7 @@
 // The material part of the asset inspector: a turning preview of the material and its editor.
 #include "AssetInspectorPanel.h"
 #include "../UI.h"
+#include "VisualGraphLayout.h"
 
 #include <imgui.h>
 
@@ -275,7 +276,9 @@ namespace Zamin {
         {
             UI::PropertyHeader("Sirt");
             changed |= UI::PropertySlider("Metallik", d.Metallic, 0.0f, 1.0f);
+            GraphLayout::RecordKey("material/metallic");
             changed |= UI::PropertySlider("G'adir-budurlik", d.Roughness, 0.0f, 1.0f);
+            GraphLayout::RecordKey("material/roughness");
             texture("Metal/Roughness", d.MetalRoughMap, live.MetalRoughMap,
                     Tr("glTF tartibi: G kanal - g'adir-budurlik, B kanal - metallik (qiymatlar shu bilan ko'paytiriladi)"));
             texture("Normal map", d.NormalMap, live.NormalMap, Tr("Sirt notekisligi (tangent-space normal map)"));
@@ -307,11 +310,19 @@ namespace Zamin {
             ImGui::PushStyleColor(ImGuiCol_Button, UI::AccentU32(0.75f));
         if (ImGui::Button(Tr(ICON_FA_FLOPPY_DISK "  Saqlash")))
             SaveMaterial();
+        GraphLayout::RecordKey("material/save");
         if (dirty)
             ImGui::PopStyleColor();
         ImGui::SameLine();
         if (ImGui::Button(Tr(ICON_FA_ROTATE_LEFT "  Bekor qilish")))
             RevertMaterial();
+        GraphLayout::RecordKey("material/revert");
+        if (GraphLayout::Recording())
+        {
+            GraphLayout::RecordValue("material/roughness", double(m_MaterialEdit.Roughness));
+            GraphLayout::RecordValue("material/metallic", double(m_MaterialEdit.Metallic));
+            GraphLayout::RecordValue("material/unsaved", dirty ? 1.0 : 0.0);
+        }
         ImGui::EndDisabled();
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
             UI::Tooltip("Faylda saqlangan qiymatlarga qaytarish");

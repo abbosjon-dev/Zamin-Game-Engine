@@ -8,6 +8,7 @@
 #include <imgui_internal.h>
 #include <ImGuizmo.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
@@ -203,11 +204,17 @@ namespace Zamin {
     {
         if (!move.Target)
             return;
-        // Files the steps wrote (a prefab Apply) are put back first: the scene follows them.
+        // Files the steps wrote (a prefab Apply) are put back first: the scene follows them. Steps that wrote only asset
+        // files (a material saved, import settings applied) leave the scene and the selection as they are - the assets
+        // follow their files, and the inspector keeps showing the asset.
         ApplyUndoFiles(move.Files);
-        if ((move.SceneChanged || !move.Files.empty()) && move.Target->Scene)
+        const bool assetFilesOnly = !move.Files.empty() && std::all_of(move.Files.begin(), move.Files.end(), [](const UndoHistory::FileStep& f) {
+            return f.Edit && IsAssetFileEdit(f.Edit->Path);
+        });
+        if ((move.SceneChanged || (!move.Files.empty() && !assetFilesOnly)) && move.Target->Scene)
             RestoreSnapshot(*move.Target->Scene);
-        ApplyUndoSelection(move.Target->Selection);
+        if (!assetFilesOnly || move.SceneChanged || CaptureUndoSelection() != move.Target->Selection)
+            ApplyUndoSelection(move.Target->Selection);
         m_SceneDirty = !m_UndoHistory.IsAtSavedState();
         m_UndoHistoryScroll = true;
         UpdateWindowTitle();

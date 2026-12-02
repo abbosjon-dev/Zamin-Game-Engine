@@ -33,6 +33,13 @@ namespace Zamin {
         UpdateWindowTitle();
     }
 
+    bool EditorLayer::IsAssetFileEdit(const std::string& path)
+    {
+        // A material (.zmat) or an asset's import settings (.zmeta): the asset follows the file itself (reload / reimport),
+        // the scene needs no restoring.
+        return AssetMetaFile::IsMetaFile(path) || FileSystem::HasExtension(path, ".zmat");
+    }
+
     void EditorLayer::CommitAssetFileStep(std::string name, std::vector<FileEdit> files)
     {
         if (files.empty())
@@ -64,7 +71,7 @@ namespace Zamin {
             if (exists != expected.has_value() || (exists && FileSystem::ReadTextFile(file) != *expected))
                 ZM_WARN("The file changed outside the editor: {} - undo/redo overwrote it", edit.Path);
             const std::optional<std::string>& text = step.Undo ? edit.Before : std::optional<std::string>(edit.After);
-            if (text && (AssetMetaFile::IsMetaFile(file) || FileSystem::HasExtension(file, ".zmat")))
+            if (text && IsAssetFileEdit(edit.Path))
             {
                 // An asset file (a material, an asset's import settings): the exact text back, then the asset follows it.
                 if (!FileSystem::WriteTextFileAtomic(file, *text))

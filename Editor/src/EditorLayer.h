@@ -190,6 +190,7 @@ namespace Zamin {
         // An asset edit of the inspector (a material saved, import settings applied) as a step of the Undo history: Undo
         // writes the files' texts back and imports the assets again (EditorPrefabs.cpp, ApplyUndoFiles).
         void CommitAssetFileStep(std::string name, std::vector<FileEdit> files);
+        static bool IsAssetFileEdit(const std::string& path);
         // Undo / redo of such a step: the files put back (Before / After) first.
         void ApplyUndoFiles(const std::vector<UndoHistory::FileStep>& files);
         // The editor scene's instances linked (old scenes) and brought up to date with their prefabs;

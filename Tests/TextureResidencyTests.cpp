@@ -133,11 +133,11 @@ namespace {
     struct StreamingScope
     {
         TextureStreaming::Settings Saved = TextureStreaming::GetSettings();
-        bool Async = AsyncLoader::IsEnabled();
+        bool Synchronous = TextureStreaming::IsSynchronous();
         ~StreamingScope()
         {
             TextureStreaming::SetSettings(Saved);
-            AsyncLoader::SetEnabled(Async);
+            TextureStreaming::SetSynchronous(Synchronous);
         }
     };
 }
@@ -349,7 +349,7 @@ TEST(TextureStreamingScreenSizeFeedback)
     TextureStreaming::SetSettings({});
     FakeTexture texture(1024, ImageFormat::RGBA8, "quad");
     texture.Register(4); // loaded at its minimum mip: finer levels are wanted at once
-    AsyncLoader::SetEnabled(false);
+    TextureStreaming::SetSynchronous(true);
     TextureStreaming::NoteQuad(&texture, transform, projection, { 1024.0f, 512.0f }, { 1.0f, 1.0f });
     TextureStreaming::Update();
     auto info = TextureStreaming::Inspect();
@@ -376,7 +376,7 @@ TEST(TextureStreamingScreenSizeFeedback)
 TEST(TextureStreamingFramesStayWithinBudget)
 {
     StreamingScope scope;
-    AsyncLoader::SetEnabled(true); // transitions over several frames, as in a game
+    TextureStreaming::SetSynchronous(false); // transitions over several frames, as in a game
     TextureStreaming::Settings settings;
     settings.MinResidentSize = 64;
     settings.UploadBytesPerFrame = 1 << 20;

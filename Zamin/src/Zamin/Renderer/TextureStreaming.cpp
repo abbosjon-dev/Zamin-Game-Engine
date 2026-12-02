@@ -4,7 +4,9 @@
 #include "Zamin/Core/Profiler.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <format>
 #include <cmath>
 #include <mutex>
 #include <queue>
@@ -185,6 +187,7 @@ namespace Zamin {
             TextureStreaming::Stats Stats;
             uint64_t Frame = 0;
             bool DebugView = false;
+            bool Synchronous = !AsyncLoader::GetStartupMode(true);
             std::recursive_mutex Mutex; // Register / Unregister may come from a worker (a texture's last owner)
         };
 
@@ -365,7 +368,9 @@ namespace Zamin {
         NoteTexelRatio(texture, ratio, ex * ey / (viewportSize.x * viewportSize.y));
     }
 
-    static bool Immediate() { return !AsyncLoader::IsEnabled(); }
+    static bool Immediate() { return S().Synchronous; }
+    void TextureStreaming::SetSynchronous(bool synchronous) { S().Synchronous = synchronous; }
+    bool TextureStreaming::IsSynchronous() { return S().Synchronous; }
 
     // One round: wanted levels (when `consumeNotes`), the budget, transitions. Returns whether anything changed.
     static bool Round(bool consumeNotes, bool immediate)
@@ -375,6 +380,7 @@ namespace Zamin {
         const TextureStreaming::Settings& settings = s.Settings;
         if (consumeNotes)
             s.Frame++;
+        const uint8_t skipped = uint8_t(std::clamp(Texture2D::GetSkippedMips(), 0, 15));
         std::vector<size_t> live;
         live.reserve(s.Entries.size());
         for (size_t i = 0; i < s.Entries.size(); i++)
@@ -386,7 +392,8 @@ namespace Zamin {
             if (!consumeNotes)
                 continue;
             const bool seen = e.FrameWanted != 255;
-            const uint8_t frameWanted = seen ? std::clamp(e.FrameWanted, e.Top, e.Min) : e.Min;
+            // (levels the quality level skips are never sampled: never wanted either)
+            const uint8_t frameWanted = seen ? std::clamp(std::max(e.FrameWanted, skipped), e.Top, e.Min) : e.Min;
             e.LastFrameWanted = frameWanted;
             if (seen)
             {
@@ -511,12 +518,13 @@ namespace Zamin {
             }
 
         const auto [resident, transient] = residentTotal();
-        uint64_t wantedBytes = 0;
+        uint64_t wantedBytes = 0, wholeBytes = 0;
         uint32_t pinned = 0, below = 0, atMin = 0;
         for (size_t i : live)
         {
             const Entry& e = s.Entries[i];
             wantedBytes += TextureBytes::Chain(e.Format, e.Width, e.Height, e.Pinned ? e.Top : e.Wanted);
+            wholeBytes += TextureBytes::Chain(e.Format, e.Width, e.Height, e.Top);
             pinned += e.Pinned ? 1 : 0;
             below += e.Resident > e.Wanted && !e.Pinned ? 1 : 0;
             atMin += e.Resident == e.Min ? 1 : 0;
@@ -526,6 +534,7 @@ namespace Zamin {
         st.ResidentBytes = resident;
         st.TransientBytes = transient;
         st.WantedBytes = wantedBytes;
+        st.WholeBytes = wholeBytes;
         st.PeakBytes = std::max(st.PeakBytes, resident + transient);
         st.UploadedBytes += uploaded;
         st.LastFrameUploadBytes = consumeNotes ? uploaded : st.LastFrameUploadBytes + uploaded;
@@ -560,10 +569,25 @@ namespace Zamin {
             changed = Round(false, true);
     }
 
+    static std::atomic<uint64_t> s_Holes{ 0 };
+    void TextureStreaming::NoteHole() { s_Holes++; }
+
+    std::string TextureStreaming::FormatStats(uint64_t frame)
+    {
+        const Stats st = GetStats();
+        return std::format("Texture residency: frame={} resident={} transient={} budget={} peak={} wanted={} whole={} textures={} pinned={} inflight={} below={} "
+                           "minimum={} in={} dropped={} failed={} over={} holes={} upload={} uploaded={} update_ms={:.3f} max_update_ms={:.3f}",
+                           frame, st.ResidentBytes, st.TransientBytes, st.Budget, st.PeakBytes, st.WantedBytes, st.WholeBytes, st.Textures, st.Pinned, st.InFlight,
+                           st.BelowWanted, st.AtMinimum, st.StreamedIn, st.Dropped, st.Failed, st.OverBudgetFrames, st.Holes, st.LastFrameUploadBytes,
+                           st.UploadedBytes, st.LastUpdateMilliseconds, st.MaxUpdateMilliseconds);
+    }
+
     TextureStreaming::Stats TextureStreaming::GetStats()
     {
         std::lock_guard lock(S().Mutex);
-        return S().Stats;
+        Stats st = S().Stats;
+        st.Holes = s_Holes.load();
+        return st;
     }
 
     void TextureStreaming::ResetStats()
@@ -577,6 +601,7 @@ namespace Zamin {
         st.TransientBytes = keep.TransientBytes;
         st.Textures = keep.Textures;
         st.Frame = keep.Frame;
+        s_Holes = 0;
     }
 
     std::vector<TextureStreaming::TextureInfo> TextureStreaming::Inspect()

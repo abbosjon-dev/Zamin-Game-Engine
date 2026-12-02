@@ -45,8 +45,8 @@ namespace Zamin {
     ///   recently and smallest on screen); a texture never goes coarser than its minimum mip (the levels no larger than
     ///   MinResidentSize: there is always something to draw, never a hole).
     /// - Never a stall: levels are read and decoded on job system workers, uploaded by the main thread a few MiB a
-    ///   frame (UploadBytesPerFrame) into a new GPU object that replaces the old one when it is complete. Without
-    ///   workers or with AsyncLoader off (automated captures, tests) each Update finishes its transitions at once.
+    ///   frame (UploadBytesPerFrame) into a new GPU object that replaces the old one when it is complete. Synchronous
+    ///   (automated captures, tests) each Update finishes its transitions at once.
     /// - With no budget (0, the default) textures load whole as they always did; they are still listed (Inspect).
     class TextureStreaming
     {
@@ -69,6 +69,11 @@ namespace Zamin {
         static uint64_t GetBudget();
         /// A budget is set: textures loaded from now on start at their minimum mip and stream the rest.
         static bool IsActive();
+        /// Synchronous: every Update finishes its transitions at once on the main thread (frame-exact captures and tests).
+        /// The default follows AsyncLoader::GetStartupMode: off, except for automated captures (ZAMIN_SCREENSHOT /
+        /// ZAMIN_MAX_FRAMES) - ZAMIN_ASYNC_LOAD=1 / 0 decides over both.
+        static void SetSynchronous(bool synchronous);
+        static bool IsSynchronous();
 
         // ------------------------------------------------------------------ the policy (pure; tested without a GPU)
         struct PolicyEntry
@@ -151,6 +156,7 @@ namespace Zamin {
             uint64_t ResidentBytes = 0;      ///< every streamed texture's GPU object
             uint64_t TransientBytes = 0;     ///< new objects of transitions under way
             uint64_t WantedBytes = 0;        ///< what the wanted levels would take
+            uint64_t WholeBytes = 0;         ///< every texture with all of its levels (what no budget would hold)
             uint64_t TargetBytes = 0;        ///< what FitBudget allows
             uint64_t PeakBytes = 0;          ///< the most resident + transient seen at the end of an Update
             uint64_t UploadedBytes = 0;      ///< sent to the GPU by transitions (since ResetStats)
@@ -158,11 +164,18 @@ namespace Zamin {
             uint64_t StreamedIn = 0, Dropped = 0, Failed = 0; ///< finished transitions (finer / coarser), failures
             uint32_t Textures = 0, Pinned = 0, InFlight = 0, BelowWanted = 0, AtMinimum = 0;
             uint64_t OverBudgetFrames = 0;   ///< Updates that ended above the budget (minimum mips alone over it)
+            uint64_t Holes = 0;              ///< draws of a file texture still loading (its placeholder pixel shown)
             double LastUpdateMilliseconds = 0.0, MaxUpdateMilliseconds = 0.0;
             uint64_t Frame = 0;
         };
         static Stats GetStats();
         static void ResetStats();
+        /// A file texture was bound for drawing before any of its levels arrived (TextureLibrary::LoadAsync's
+        /// placeholder): counted in Stats::Holes. Once a texture has its minimum mip it never shows a hole again.
+        static void NoteHole();
+        /// One line of key=value statistics ("Texture residency: frame=... resident=..."): ZAMIN_TEXTURE_STATS=<N> logs
+        /// it every N frames and at exit (Application); the residency tests read it.
+        static std::string FormatStats(uint64_t frame);
 
         struct TextureInfo
         {

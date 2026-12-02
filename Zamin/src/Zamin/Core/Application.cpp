@@ -351,6 +351,13 @@ namespace Zamin {
             }
             // Texture residency: the mip levels the last frame's draws asked for, within the texture budget.
             TextureStreaming::Update();
+            // ZAMIN_TEXTURE_STATS=<N>: the residency statistics every N frames (tests, benchmarks).
+            static const uint64_t s_TextureStatsEvery = [] {
+                const char* every = std::getenv("ZAMIN_TEXTURE_STATS");
+                return every ? (uint64_t)std::max(1, std::atoi(every)) : 0ull;
+            }();
+            if (s_TextureStatsEvery && m_FrameCount % s_TextureStatsEvery == 0)
+                ZM_CORE_INFO("{}", TextureStreaming::FormatStats(m_FrameCount));
             // Snapshot keyboard / mouse / gamepads once per frame (JustPressed, actions, axes).
             Input::Update();
             // The game's cursor (hidden / locked / its picture) as its wishes, the focus and a pause say.
@@ -411,6 +418,8 @@ namespace Zamin {
                 }
             }
         }
+        if (std::getenv("ZAMIN_TEXTURE_STATS"))
+            ZM_CORE_INFO("{} (final)", TextureStreaming::FormatStats(m_FrameCount));
         // However the loop ended: the layers can still use everything (and set the exit code).
         for (Layer* layer : m_LayerStack)
             layer->OnRunEnded();

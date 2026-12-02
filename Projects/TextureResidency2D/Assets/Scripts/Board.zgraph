@@ -1,0 +1,405 @@
+{
+ "Format": "Zamin.VisualGraph",
+ "Version": 10,
+ "Nodes": [
+  {
+   "ID": 1,
+   "Kind": "Event.Update",
+   "X": 0,
+   "Y": 0,
+   "Inputs": {}
+  },
+  {
+   "ID": 2,
+   "Kind": "Get.Number",
+   "X": 0,
+   "Y": 200,
+   "Inputs": {
+    "Name": "T"
+   }
+  },
+  {
+   "ID": 3,
+   "Kind": "Add",
+   "X": 260,
+   "Y": 200,
+   "Inputs": {}
+  },
+  {
+   "ID": 4,
+   "Kind": "Set.Number",
+   "X": 260,
+   "Y": 0,
+   "Inputs": {
+    "Name": "T"
+   }
+  },
+  {
+   "ID": 5,
+   "Kind": "Multiply",
+   "X": 520,
+   "Y": 300,
+   "Inputs": {
+    "B": 0.35
+   }
+  },
+  {
+   "ID": 6,
+   "Kind": "Add",
+   "X": 720,
+   "Y": 300,
+   "Inputs": {
+    "B": -1.2
+   }
+  },
+  {
+   "ID": 7,
+   "Kind": "Sin",
+   "X": 920,
+   "Y": 300,
+   "Inputs": {}
+  },
+  {
+   "ID": 8,
+   "Kind": "Multiply",
+   "X": 1120,
+   "Y": 300,
+   "Inputs": {
+    "B": 2.8
+   }
+  },
+  {
+   "ID": 9,
+   "Kind": "Add",
+   "X": 1320,
+   "Y": 300,
+   "Inputs": {
+    "B": 3.2
+   }
+  },
+  {
+   "ID": 10,
+   "Kind": "Multiply",
+   "X": 520,
+   "Y": 500,
+   "Inputs": {
+    "B": 0.11
+   }
+  },
+  {
+   "ID": 11,
+   "Kind": "Add",
+   "X": 720,
+   "Y": 500,
+   "Inputs": {
+    "B": 0.0
+   }
+  },
+  {
+   "ID": 12,
+   "Kind": "Sin",
+   "X": 920,
+   "Y": 500,
+   "Inputs": {}
+  },
+  {
+   "ID": 13,
+   "Kind": "Multiply",
+   "X": 1120,
+   "Y": 500,
+   "Inputs": {
+    "B": -11.0
+   }
+  },
+  {
+   "ID": 14,
+   "Kind": "Add",
+   "X": 1320,
+   "Y": 500,
+   "Inputs": {
+    "B": 0.0
+   }
+  },
+  {
+   "ID": 15,
+   "Kind": "Multiply",
+   "X": 520,
+   "Y": 700,
+   "Inputs": {
+    "B": 0.23
+   }
+  },
+  {
+   "ID": 16,
+   "Kind": "Add",
+   "X": 720,
+   "Y": 700,
+   "Inputs": {
+    "B": 0.0
+   }
+  },
+  {
+   "ID": 17,
+   "Kind": "Sin",
+   "X": 920,
+   "Y": 700,
+   "Inputs": {}
+  },
+  {
+   "ID": 18,
+   "Kind": "Multiply",
+   "X": 1120,
+   "Y": 700,
+   "Inputs": {
+    "B": -2.6
+   }
+  },
+  {
+   "ID": 19,
+   "Kind": "Add",
+   "X": 1320,
+   "Y": 700,
+   "Inputs": {
+    "B": 1.0
+   }
+  },
+  {
+   "ID": 20,
+   "Kind": "Multiply",
+   "X": 1600,
+   "Y": 500,
+   "Inputs": {}
+  },
+  {
+   "ID": 21,
+   "Kind": "Multiply",
+   "X": 1600,
+   "Y": 700,
+   "Inputs": {}
+  },
+  {
+   "ID": 22,
+   "Kind": "MakeVec3",
+   "X": 1850,
+   "Y": 500,
+   "Inputs": {}
+  },
+  {
+   "ID": 23,
+   "Kind": "SetPosition",
+   "X": 2100,
+   "Y": 0,
+   "Inputs": {}
+  },
+  {
+   "ID": 24,
+   "Kind": "MakeVec3",
+   "X": 1850,
+   "Y": 300,
+   "Inputs": {
+    "Z": 1
+   }
+  },
+  {
+   "ID": 25,
+   "Kind": "SetScale",
+   "X": 2350,
+   "Y": 0,
+   "Inputs": {}
+  }
+ ],
+ "Links": [
+  {
+   "From": 2,
+   "Output": "Value",
+   "To": 3,
+   "Input": "A"
+  },
+  {
+   "From": 1,
+   "Output": "Delta",
+   "To": 3,
+   "Input": "B"
+  },
+  {
+   "From": 1,
+   "Output": "Then",
+   "To": 4,
+   "Input": "In"
+  },
+  {
+   "From": 3,
+   "Output": "Value",
+   "To": 4,
+   "Input": "Value"
+  },
+  {
+   "From": 3,
+   "Output": "Value",
+   "To": 5,
+   "Input": "A"
+  },
+  {
+   "From": 5,
+   "Output": "Value",
+   "To": 6,
+   "Input": "A"
+  },
+  {
+   "From": 6,
+   "Output": "Value",
+   "To": 7,
+   "Input": "A"
+  },
+  {
+   "From": 7,
+   "Output": "Value",
+   "To": 8,
+   "Input": "A"
+  },
+  {
+   "From": 8,
+   "Output": "Value",
+   "To": 9,
+   "Input": "A"
+  },
+  {
+   "From": 3,
+   "Output": "Value",
+   "To": 10,
+   "Input": "A"
+  },
+  {
+   "From": 10,
+   "Output": "Value",
+   "To": 11,
+   "Input": "A"
+  },
+  {
+   "From": 11,
+   "Output": "Value",
+   "To": 12,
+   "Input": "A"
+  },
+  {
+   "From": 12,
+   "Output": "Value",
+   "To": 13,
+   "Input": "A"
+  },
+  {
+   "From": 13,
+   "Output": "Value",
+   "To": 14,
+   "Input": "A"
+  },
+  {
+   "From": 3,
+   "Output": "Value",
+   "To": 15,
+   "Input": "A"
+  },
+  {
+   "From": 15,
+   "Output": "Value",
+   "To": 16,
+   "Input": "A"
+  },
+  {
+   "From": 16,
+   "Output": "Value",
+   "To": 17,
+   "Input": "A"
+  },
+  {
+   "From": 17,
+   "Output": "Value",
+   "To": 18,
+   "Input": "A"
+  },
+  {
+   "From": 18,
+   "Output": "Value",
+   "To": 19,
+   "Input": "A"
+  },
+  {
+   "From": 14,
+   "Output": "Value",
+   "To": 20,
+   "Input": "A"
+  },
+  {
+   "From": 9,
+   "Output": "Value",
+   "To": 20,
+   "Input": "B"
+  },
+  {
+   "From": 19,
+   "Output": "Value",
+   "To": 21,
+   "Input": "A"
+  },
+  {
+   "From": 9,
+   "Output": "Value",
+   "To": 21,
+   "Input": "B"
+  },
+  {
+   "From": 20,
+   "Output": "Value",
+   "To": 22,
+   "Input": "X"
+  },
+  {
+   "From": 21,
+   "Output": "Value",
+   "To": 22,
+   "Input": "Y"
+  },
+  {
+   "From": 4,
+   "Output": "Then",
+   "To": 23,
+   "Input": "In"
+  },
+  {
+   "From": 22,
+   "Output": "Value",
+   "To": 23,
+   "Input": "Vector"
+  },
+  {
+   "From": 9,
+   "Output": "Value",
+   "To": 24,
+   "Input": "X"
+  },
+  {
+   "From": 9,
+   "Output": "Value",
+   "To": 24,
+   "Input": "Y"
+  },
+  {
+   "From": 23,
+   "Output": "Then",
+   "To": 25,
+   "Input": "In"
+  },
+  {
+   "From": 24,
+   "Output": "Value",
+   "To": 25,
+   "Input": "Vector"
+  }
+ ],
+ "Variables": {
+  "T": {
+   "Type": "Number",
+   "Default": 0
+  }
+ }
+}

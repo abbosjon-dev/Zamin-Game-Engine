@@ -126,7 +126,7 @@ int main(int argc, char** argv)
         settings.BudgetBytes = 2 * full + 3 * TextureBytes::Chain(ImageFormat::RGB8, Size, Size, 1) + Count * minimum;
         TextureStreaming::SetSettings(settings);
         TextureStreaming::ResetStats();
-        AsyncLoader::SetEnabled(true);
+        TextureStreaming::SetSynchronous(false); // worker reads, time-sliced uploads (as in the editor and the Player)
         std::vector<Ref<Texture2D>> textures;
         for (const auto& file : files)
         {
@@ -281,7 +281,6 @@ int main(int argc, char** argv)
         const uint64_t left = MemoryStats::Get(MemoryCategory::Textures).Bytes - baseline;
         Check(left == 0 || left == minimum, std::format("every GPU allocation returned ({} bytes left)", left));
         Check(TextureStreaming::Inspect().size() == (left ? 1u : 0u), "every streamed texture unregistered");
-        AsyncLoader::SetEnabled(false);
         std::printf("PASS texture streaming GPU: %d checks\n", s_Checks);
         return 0;
     }

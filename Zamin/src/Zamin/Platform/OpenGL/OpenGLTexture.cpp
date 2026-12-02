@@ -2,6 +2,7 @@
 #include "Zamin/Core/MemoryStats.h"
 #include "Zamin/Asset/AssetImportLog.h"
 #include "Zamin/Asset/AssetImporter.h"
+#include "Zamin/Asset/AssetMetadata.h"
 #include "Zamin/Asset/AsyncLoader.h"
 #include "Zamin/Asset/TextureCompress.h"
 #include "Zamin/Asset/TextureCook.h"
@@ -501,8 +502,15 @@ namespace Zamin {
             ApplySettings(settings);
             auto image = std::make_unique<GLDecodedImage>();
             const GLDecodeOptions options = OptionsFor(m_Specification);
-            // Decoded ahead on a loading thread (an async scene load): only the upload is left.
-            if (!TakePredecoded(path, *image) && !Decode(path, *image, &options))
+            // Decoded ahead on a loading thread (an async scene load): only the upload is left - unless it was decoded as
+            // a mip chain and this copy has no mipmaps (the pixel-art copy).
+            bool predecoded = TakePredecoded(path, *image);
+            if (predecoded && !options.Mipmaps && image->Chain && !image->Mips.empty())
+            {
+                image = std::make_unique<GLDecodedImage>();
+                predecoded = false;
+            }
+            if (!predecoded && !Decode(path, *image, &options))
             {
                 AssetImportLog::Report(path, image->Error); // once per file version
                 return;
@@ -918,6 +926,8 @@ namespace Zamin {
                 glBindTexture(GL_TEXTURE_2D, DebugTexture(TextureStreaming::DebugClass(this)));
                 return;
             }
+            if (m_Pending && m_FromFile)
+                TextureStreaming::NoteHole();
             glBindTexture(GL_TEXTURE_2D, m_Pending ? PlaceholderTexture() : (m_RendererID ? m_RendererID : MissingTexture()));
         }
 
@@ -1477,8 +1487,20 @@ namespace Zamin {
             if (s_Predecoded.contains(file))
                 return true;
         }
+        // Decoded as its load will want it: the import settings from its .zmeta (read from the file - the asset
+        // registry is the main thread's), so a streamed texture is predecoded from its minimum mip.
+        TextureSpecification spec;
+        if (std::optional<AssetMetadata> meta = AssetMetaFile::Read(file))
+        {
+            const TextureImportSettings settings = AssetImporter::ReadTextureSettings(meta->Import);
+            spec.Filter = settings.Filter;
+            spec.GenerateMips = settings.Mipmaps;
+            spec.MaxSize = settings.MaxSize;
+            spec.Streaming = settings.Streaming;
+        }
+        const GLDecodeOptions options = OptionsFor(spec);
         auto image = std::make_unique<GLDecodedImage>();
-        if (!Decode(file, *image))
+        if (!Decode(file, *image, &options))
             return false; // the upload decodes it again and reports why it cannot be read
         std::lock_guard lock(s_PredecodeMutex);
         s_Predecoded.try_emplace(file, std::move(image));

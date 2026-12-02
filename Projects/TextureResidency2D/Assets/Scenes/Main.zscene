@@ -1,0 +1,411 @@
+{
+  "Scene": "Main",
+  "Version": 5,
+  "Settings": {
+    "DrawSky": false,
+    "Ambient": 0.6,
+    "Exposure": 1.0,
+    "Gravity": [0.0, 0.0],
+    "Post": {
+      "Tonemap": 1,
+      "Bloom": true,
+      "BloomThreshold": 1.2,
+      "BloomKnee": 0.5,
+      "BloomIntensity": 0.3,
+      "BloomRadius": 1.0,
+      "Vignette": 0.15,
+      "ChromaticAberration": 0.0,
+      "FilmGrain": 0.0,
+      "Saturation": 1.1,
+      "Contrast": 1.05,
+      "Brightness": 0.0,
+      "Tint": [1, 1, 1],
+      "FXAA": false
+    },
+    "Lighting2D": {
+      "AmbientColor": [0.5, 0.55, 0.8],
+      "AmbientIntensity": 0.6
+    }
+  },
+  "RootOrder": [7001, 7002],
+  "Entities": [
+    {
+      "Entity": 7001,
+      "Tag": "Main Camera",
+      "Transform": {
+        "Translation": [0.0, 0.0, 10.0],
+        "Rotation": [0.0, 0.0, 0.0],
+        "Scale": [1.0, 1.0, 1.0]
+      },
+      "Camera": {
+        "ProjectionType": 1,
+        "PerspectiveFOV": 0.7854,
+        "PerspectiveNear": 0.1,
+        "PerspectiveFar": 1000,
+        "OrthographicSize": 5.0,
+        "OrthographicNear": -100,
+        "OrthographicFar": 100,
+        "Primary": true,
+        "FixedAspectRatio": false,
+        "ClearColor": [0.05, 0.06, 0.09, 1.0]
+      }
+    },
+    {
+      "Entity": 7002,
+      "Tag": "Board",
+      "Transform": {
+        "Translation": [0.0, 0.0, 0.0],
+        "Rotation": [0.0, 0.0, 0.0],
+        "Scale": [1.0, 1.0, 1.0]
+      },
+      "NativeScript": {
+        "Class": "Zamin.VisualGraph",
+        "Enabled": true,
+        "Fields": {
+          "Graph": {
+            "Type": "String",
+            "Value": "Scripts/Board.zgraph"
+          }
+        }
+      },
+      "ChildOrder": [7003, 7004, 7005, 7006, 7007, 7008, 7009, 7010, 7011, 7012, 7013, 7014, 7015, 7016, 7017, 7018, 7019]
+    },
+    {
+      "Entity": 7003,
+      "Tag": "Panel 00",
+      "Parent": 7002,
+      "Transform": {
+        "Translation": [-14.7, 2.3, 0.0],
+        "Rotation": [0.0, 0.0, 0.0],
+        "Scale": [4.0, 4.0, 1.0]
+      },
+      "SpriteRenderer": {
+        "Color": [1.0, 1.0, 1.0, 1.0],
+        "Texture": "Textures/Board/panel_00.png",
+        "Tiling": 1.0,
+        "SortingOrder": 1,
+        "PixelArt": false,
+        "FlipX": false,
+        "FlipY": false
+      }
+    },
+    {
+      "Entity": 7004,
+      "Tag": "Panel 01",
+      "Parent": 7002,
+      "Transform": {
+        "Translation": [-10.5, 2.3, 0.0],
+        "Rotation": [0.0, 0.0, 0.0],
+        "Scale": [4.0, 4.0, 1.0]
+      },
+      "SpriteRenderer": {
+        "Color": [1.0, 1.0, 1.0, 1.0],
+        "Texture": "Textures/Board/panel_01.png",
+        "Tiling": 1.0,
+        "SortingOrder": 1,
+        "PixelArt": false,
+        "FlipX": false,
+        "FlipY": false
+      }
+    },
+    {
+      "Entity": 7005,
+      "Tag": "Panel 02",
+      "Parent": 7002,
+      "Transform": {
+        "Translation": [-6.299999999999999, 2.3, 0.0],
+        "Rotation": [0.0, 0.0, 0.0],
+        "Scale": [4.0, 4.0, 1.0]
+      },
+      "SpriteRenderer": {
+        "Color": [1.0, 1.0, 1.0, 1.0],
+        "Texture": "Textures/Board/panel_02.png",
+        "Tiling": 1.0,
+        "SortingOrder": 1,
+        "PixelArt": false,
+        "FlipX": false,
+        "FlipY": false
+      }
+    },
+    {
+      "Entity": 7006,
+      "Tag": "Panel 03",
+      "Parent": 7002,
+      "Transform": {
+        "Translation": [-2.099999999999998, 2.3, 0.0],
+        "Rotation": [0.0, 0.0, 0.0],
+        "Scale": [4.0, 4.0, 1.0]
+      },
+      "SpriteRenderer": {
+        "Color": [1.0, 1.0, 1.0, 1.0],
+        "Texture": "Textures/Board/panel_03.png",
+        "Tiling": 1.0,
+        "SortingOrder": 1,
+        "PixelArt": false,
+        "FlipX": false,
+        "FlipY": false
+      }
+    },
+    {
+      "Entity": 7007,
+      "Tag": "Panel 04",
+      "Parent": 7002,
+      "Transform": {
+        "Translation": [2.1000000000000014, 2.3, 0.0],
+        "Rotation": [0.0, 0.0, 0.0],
+        "Scale": [4.0, 4.0, 1.0]
+      },
+      "SpriteRenderer": {
+        "Color": [1.0, 1.0, 1.0, 1.0],
+        "Texture": "Textures/Board/panel_04.png",
+        "Tiling": 1.0,
+        "SortingOrder": 1,
+        "PixelArt": false,
+        "FlipX": false,
+        "FlipY": false
+      }
+    },
+    {
+      "Entity": 7008,
+      "Tag": "Panel 05",
+      "Parent": 7002,
+      "Transform": {
+        "Translation": [6.300000000000001, 2.3, 0.0],
+        "Rotation": [0.0, 0.0, 0.0],
+        "Scale": [4.0, 4.0, 1.0]
+      },
+      "SpriteRenderer": {
+        "Color": [1.0, 1.0, 1.0, 1.0],
+        "Texture": "Textures/Board/panel_05.png",
+        "Tiling": 1.0,
+        "SortingOrder": 1,
+        "PixelArt": false,
+        "FlipX": false,
+        "FlipY": false
+      }
+    },
+    {
+      "Entity": 7009,
+      "Tag": "Panel 06",
+      "Parent": 7002,
+      "Transform": {
+        "Translation": [10.500000000000004, 2.3, 0.0],
+        "Rotation": [0.0, 0.0, 0.0],
+        "Scale": [4.0, 4.0, 1.0]
+      },
+      "SpriteRenderer": {
+        "Color": [1.0, 1.0, 1.0, 1.0],
+        "Texture": "Textures/Board/panel_06.png",
+        "Tiling": 1.0,
+        "SortingOrder": 1,
+        "PixelArt": false,
+        "FlipX": false,
+        "FlipY": false
+      }
+    },
+    {
+      "Entity": 7010,
+      "Tag": "Panel 07",
+      "Parent": 7002,
+      "Transform": {
+        "Translation": [14.700000000000003, 2.3, 0.0],
+        "Rotation": [0.0, 0.0, 0.0],
+        "Scale": [4.0, 4.0, 1.0]
+      },
+      "SpriteRenderer": {
+        "Color": [1.0, 1.0, 1.0, 1.0],
+        "Texture": "Textures/Board/panel_07.png",
+        "Tiling": 1.0,
+        "SortingOrder": 1,
+        "PixelArt": false,
+        "FlipX": false,
+        "FlipY": false
+      }
+    },
+    {
+      "Entity": 7011,
+      "Tag": "Panel 08",
+      "Parent": 7002,
+      "Transform": {
+        "Translation": [-14.7, -1.9000000000000004, 0.0],
+        "Rotation": [0.0, 0.0, 0.0],
+        "Scale": [4.0, 4.0, 1.0]
+      },
+      "SpriteRenderer": {
+        "Color": [1.0, 1.0, 1.0, 1.0],
+        "Texture": "Textures/Board/panel_08.png",
+        "Tiling": 1.0,
+        "SortingOrder": 1,
+        "PixelArt": false,
+        "FlipX": false,
+        "FlipY": false
+      }
+    },
+    {
+      "Entity": 7012,
+      "Tag": "Panel 09",
+      "Parent": 7002,
+      "Transform": {
+        "Translation": [-10.5, -1.9000000000000004, 0.0],
+        "Rotation": [0.0, 0.0, 0.0],
+        "Scale": [4.0, 4.0, 1.0]
+      },
+      "SpriteRenderer": {
+        "Color": [1.0, 1.0, 1.0, 1.0],
+        "Texture": "Textures/Board/panel_09.png",
+        "Tiling": 1.0,
+        "SortingOrder": 1,
+        "PixelArt": false,
+        "FlipX": false,
+        "FlipY": false
+      }
+    },
+    {
+      "Entity": 7013,
+      "Tag": "Panel 10",
+      "Parent": 7002,
+      "Transform": {
+        "Translation": [-6.299999999999999, -1.9000000000000004, 0.0],
+        "Rotation": [0.0, 0.0, 0.0],
+        "Scale": [4.0, 4.0, 1.0]
+      },
+      "SpriteRenderer": {
+        "Color": [1.0, 1.0, 1.0, 1.0],
+        "Texture": "Textures/Board/panel_10.png",
+        "Tiling": 1.0,
+        "SortingOrder": 1,
+        "PixelArt": false,
+        "FlipX": false,
+        "FlipY": false
+      }
+    },
+    {
+      "Entity": 7014,
+      "Tag": "Panel 11",
+      "Parent": 7002,
+      "Transform": {
+        "Translation": [-2.099999999999998, -1.9000000000000004, 0.0],
+        "Rotation": [0.0, 0.0, 0.0],
+        "Scale": [4.0, 4.0, 1.0]
+      },
+      "SpriteRenderer": {
+        "Color": [1.0, 1.0, 1.0, 1.0],
+        "Texture": "Textures/Board/panel_11.png",
+        "Tiling": 1.0,
+        "SortingOrder": 1,
+        "PixelArt": false,
+        "FlipX": false,
+        "FlipY": false
+      }
+    },
+    {
+      "Entity": 7015,
+      "Tag": "Panel 12",
+      "Parent": 7002,
+      "Transform": {
+        "Translation": [2.1000000000000014, -1.9000000000000004, 0.0],
+        "Rotation": [0.0, 0.0, 0.0],
+        "Scale": [4.0, 4.0, 1.0]
+      },
+      "SpriteRenderer": {
+        "Color": [1.0, 1.0, 1.0, 1.0],
+        "Texture": "Textures/Board/panel_12.png",
+        "Tiling": 1.0,
+        "SortingOrder": 1,
+        "PixelArt": false,
+        "FlipX": false,
+        "FlipY": false
+      }
+    },
+    {
+      "Entity": 7016,
+      "Tag": "Panel 13",
+      "Parent": 7002,
+      "Transform": {
+        "Translation": [6.300000000000001, -1.9000000000000004, 0.0],
+        "Rotation": [0.0, 0.0, 0.0],
+        "Scale": [4.0, 4.0, 1.0]
+      },
+      "SpriteRenderer": {
+        "Color": [1.0, 1.0, 1.0, 1.0],
+        "Texture": "Textures/Board/panel_13.png",
+        "Tiling": 1.0,
+        "SortingOrder": 1,
+        "PixelArt": false,
+        "FlipX": false,
+        "FlipY": false
+      }
+    },
+    {
+      "Entity": 7017,
+      "Tag": "Panel 14",
+      "Parent": 7002,
+      "Transform": {
+        "Translation": [10.500000000000004, -1.9000000000000004, 0.0],
+        "Rotation": [0.0, 0.0, 0.0],
+        "Scale": [4.0, 4.0, 1.0]
+      },
+      "SpriteRenderer": {
+        "Color": [1.0, 1.0, 1.0, 1.0],
+        "Texture": "Textures/Board/panel_14.png",
+        "Tiling": 1.0,
+        "SortingOrder": 1,
+        "PixelArt": false,
+        "FlipX": false,
+        "FlipY": false
+      }
+    },
+    {
+      "Entity": 7018,
+      "Tag": "Panel 15",
+      "Parent": 7002,
+      "Transform": {
+        "Translation": [14.700000000000003, -1.9000000000000004, 0.0],
+        "Rotation": [0.0, 0.0, 0.0],
+        "Scale": [4.0, 4.0, 1.0]
+      },
+      "SpriteRenderer": {
+        "Color": [1.0, 1.0, 1.0, 1.0],
+        "Texture": "Textures/Board/panel_15.png",
+        "Tiling": 1.0,
+        "SortingOrder": 1,
+        "PixelArt": false,
+        "FlipX": false,
+        "FlipY": false
+      }
+    },
+    {
+      "Entity": 7019,
+      "Tag": "Ground tiles",
+      "Parent": 7002,
+      "Transform": {
+        "Translation": [-16.0, -10.5, 0.0],
+        "Rotation": [0.0, 0.0, 0.0],
+        "Scale": [1.0, 1.0, 1.0]
+      },
+      "Tilemap": {
+        "Tileset": "Textures/tileset.png",
+        "PixelArt": false,
+        "TilesetColumns": 16,
+        "TilesetRows": 16,
+        "Width": 32,
+        "Height": 6,
+        "TileSize": 1.0,
+        "Layers": [
+          {
+            "Name": "Ground",
+            "Visible": true,
+            "Collision": false,
+            "SortingOrder": 0,
+            "Opacity": 1.0,
+            "Tiles": [0, 7, 14, 21, 28, 35, 42, 49, 56, 63, 70, 77, 84, 91, 98, 105, 112, 119, 126, 133, 140, 147, 154, 161, 168, 175, 182, 189, 196, 203, 210, 217, 13, 20, 27, 34, 41, 48, 55, 62, 69, 76, 83, 90, 97, 104, 111, 118, 125, 132, 139, 146, 153, 160, 167, 174, 181, 188, 195, 202, 209, 216, 223, 230, 26, 33, 40, 47, 54, 61, 68, 75, 82, 89, 96, 103, 110, 117, 124, 131, 138, 145, 152, 159, 166, 173, 180, 187, 194, 201, 208, 215, 222, 229, 236, 243, 39, 46, 53, 60, 67, 74, 81, 88, 95, 102, 109, 116, 123, 130, 137, 144, 151, 158, 165, 172, 179, 186, 193, 200, 207, 214, 221, 228, 235, 242, 249, 0, 52, 59, 66, 73, 80, 87, 94, 101, 108, 115, 122, 129, 136, 143, 150, 157, 164, 171, 178, 185, 192, 199, 206, 213, 220, 227, 234, 241, 248, 255, 6, 13, 65, 72, 79, 86, 93, 100, 107, 114, 121, 128, 135, 142, 149, 156, 163, 170, 177, 184, 191, 198, 205, 212, 219, 226, 233, 240, 247, 254, 5, 12, 19, 26]
+          }
+        ],
+        "Color": [1, 1, 1, 1],
+        "SortingOrder": -10,
+        "Collision": false,
+        "Friction": 0.0
+      }
+    }
+  ]
+}

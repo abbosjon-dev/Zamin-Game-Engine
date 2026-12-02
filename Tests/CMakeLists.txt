@@ -451,6 +451,14 @@ if(ZAMIN_TEXTURE_XVFB_RUN)
     set_tests_properties(TextureStreamingGPU PROPERTIES LABELS "gui;render" TIMEOUT 300)
 endif()
 
+# The texture residency samples (Projects/TextureResidency2D / 3D) in ZaminPlayer at two quality levels and exported
+# (BC1 chains): within the budget every logged frame, no hole, no stall (Tests/texture_residency_test.py).
+if(Python3_Interpreter_FOUND AND TARGET ZaminPlayer AND TARGET ZaminEditor)
+    add_test(NAME TextureResidency COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/Tests/texture_residency_test.py
+        --build ${CMAKE_BINARY_DIR} --out ${CMAKE_BINARY_DIR}/TextureResidency)
+    set_tests_properties(TextureResidency PROPERTIES LABELS "gui;render" TIMEOUT 1800 RUN_SERIAL TRUE)
+endif()
+
 if(Python3_Interpreter_FOUND)
     add_test(NAME WorldModuleLocations COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/Tests/world_module_locations_test.py)
 endif()

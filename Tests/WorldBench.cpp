@@ -21,8 +21,18 @@
 // frames that the 3D physics world has exactly one body per Rigidbody3D of the loaded cells. --check (exit code 3):
 // the path finished, persistence held, no frame over a budget, no hitch, the 99th percentile within --p99-ms (16.7),
 // physics consistent, no failed cell, and at least one cancellation.
+//
+// HLOD and the floating origin (docs/Terrain.md#hlod-proxies-for-unloaded-cells, #floating-origin): with the policy's
+// HLODDistance the missing / stale proxies are baked first (WorldHLOD::Cook, timed) and the flight measures the proxies
+// drawn, swapped (hidden once their cell was imported) and shown again, their budget and the gaps (a cell in reach drawn
+// by neither its real content nor its proxy in a frame: the gate is 0); with FloatingOriginDistance the camera is
+// placed in world coordinates minus the origin and the rebases are counted and timed - they run inside the streaming
+// update, so the CPU-time hitch gate covers the streaming, the HLOD swap and the rebase together. --check also gates:
+// no HLOD gap, proxies swapped, every rebase within --hitch-ms, and the camera never farther from the scene's origin
+// than FloatingOriginDistance plus a frame's flight.
 #include <Zamin/Zamin.h>
 #include <Zamin/Scene/WorldStreaming.h>
+#include <Zamin/Scene/WorldHLOD.h>
 #include <Zamin/Asset/AssetResidency.h>
 #include <Zamin/Asset/AsyncLoader.h>
 #include <Zamin/Core/MemoryStats.h>
@@ -156,8 +166,32 @@ int RunWorldBench(int argc, char** argv)
     }
     WorldStreaming& world = *manager.GetWorldStreaming();
     Scene& anchor = *manager.GetActiveScene();
-    const auto& manifest = world.GetManifest();
-    const auto& policy = world.GetPolicy();
+    // HLOD: the proxies the world will draw are baked first when missing or stale (the editor's Bake HLOD, headless).
+    WorldHLOD::CookReport cook;
+    if (world.GetPolicy().HLODDistance > 0)
+    {
+        HLODSettings settings;
+        settings.ClusterSize = float(world.GetPolicy().HLODClusterSize);
+        settings.MaxTriangles = world.GetPolicy().HLODMaxTriangles;
+        const auto worldFile = FileSystem::SafeJoin(Project::GetAssetDirectory(), project->GetConfig().StreamingWorld);
+        cook = WorldHLOD::Cook(Project::GetAssetDirectory(), worldFile, world.GetManifest(), settings, true);
+        std::printf("HLOD bake: %zu proxies baked (%zu triangles, %.1f MiB), %zu up to date, %zu failed in %.0f ms%s%s\n", cook.Baked, cook.Triangles,
+                    double(cook.Bytes) / 1048576.0, cook.UpToDate, cook.Failed, cook.Milliseconds, cook.FirstError.empty() ? "" : " - ", cook.FirstError.c_str());
+        if (cook.Baked)
+        {
+            // (the world started before they existed: start it again so it sees them)
+            manager.ClearStreamingWorld();
+            if (!manager.LoadStreamingWorld(project->GetConfig().StreamingWorld, error))
+            {
+                std::printf("The world did not start again: %s\n", error.c_str());
+                delete app;
+                return 1;
+            }
+        }
+    }
+    WorldStreaming& streamed = *manager.GetWorldStreaming();
+    const auto& manifest = streamed.GetManifest();
+    const auto& policy = streamed.GetPolicy();
     Entity camera = anchor.GetPrimaryCameraEntity();
     if (!camera)
     {
@@ -189,7 +223,8 @@ int RunWorldBench(int argc, char** argv)
         glm::dvec2 direction;
         const glm::dvec2 p = path.At(s, direction);
         auto& t = camera.GetTransform();
-        t.Translation = glm::vec3(p.x, terrainHeight(p), p.y);
+        // (world coordinates; the scene's are relative to the floating origin)
+        t.Translation = glm::vec3(glm::dvec3(p.x, terrainHeight(p), p.y) - streamed.GetOrigin());
         t.Rotation = { -0.3f, float(std::atan2(-direction.x, -direction.y)), 0 };
         if (sourceCount > 1)
         {
@@ -198,7 +233,7 @@ int RunWorldBench(int argc, char** argv)
             WorldStreaming::Source second;
             second.Position = { q.x, 50, q.y };
             second.Forward = { d2.x, 0, d2.y };
-            world.SetSources({ second });
+            streamed.SetSources({ second });
         }
     };
     std::printf("Zamin world streaming benchmark: %s - %zu cells (%zu in %s), %.0f x %.0f m, %d frames at %.1f m/frame, %d source(s), %ux%u, %s\nGL: %s / %s\n"
@@ -243,7 +278,7 @@ int RunWorldBench(int argc, char** argv)
         window.OnUpdate();
     };
     auto settled = [&] {
-        const auto s = world.GetStats();
+        const auto s = streamed.GetStats();
         return s.Desired == s.Active && s.Building == 0 && s.Loader.InFlight == 0;
     };
     // Warm up at the start until it is all there.
@@ -252,20 +287,20 @@ int RunWorldBench(int argc, char** argv)
     for (; warm < 3000 && !(warm > 5 && settled()); ++warm) frame();
     // The cancellation probe: a jump to the far end for three frames (its cells are admitted and start reading) and
     // straight back - they are cancelled before they become active. Then the start is loaded again.
-    const auto beforeJump = world.GetStats();
+    const auto beforeJump = streamed.GetStats();
     {
         auto& t = camera.GetTransform();
-        const glm::vec3 home = t.Translation;
-        t.Translation = glm::vec3(p2.x, 50, p2.y);
+        const glm::dvec3 home = streamed.ToWorld(glm::dvec3(t.Translation));
+        t.Translation = glm::vec3(glm::dvec3(p2.x, 50, p2.y) - streamed.GetOrigin());
         for (int i = 0; i < 3; ++i) frame();
-        t.Translation = home;
+        t.Translation = glm::vec3(home - streamed.GetOrigin());
         for (int i = 0; i < 3000 && !(i > 5 && settled()); ++i) frame();
     }
     // The persistence probe: a prop of the start cell moved, another removed.
-    const UUID startCell = world.CellAt({ p0.x, 0, p0.y });
+    const UUID startCell = streamed.CellAt({ p0.x, 0, p0.y });
     UUID moved{ 0 }, removed{ 0 };
     float movedY = 0;
-    for (auto id : world.GetCellEntities(startCell))
+    for (auto id : streamed.GetCellEntities(startCell))
     {
         Entity e = anchor.GetEntityByUUID(id);
         if (!e || !e.HasComponent<MeshRendererComponent>() || e.HasComponent<Rigidbody3DComponent>()) continue;
@@ -278,21 +313,30 @@ int RunWorldBench(int argc, char** argv)
         else if (!(uint64_t)removed)
         {
             removed = id;
-            if (!world.RemoveCellEntity(startCell, id, error)) removed = UUID(0);
+            if (!streamed.RemoveCellEntity(startCell, id, error)) removed = UUID(0);
         }
     }
-    const auto startStats = world.GetStats();
+    const auto startStats = streamed.GetStats();
     std::vector<double> stream, wall;
     size_t hitches = 0, physicsChecks = 0, physicsMismatch = 0, peakActive = 0;
     uint64_t peakGPU = 0, peakRSS = 0;
     double worstHitch = 0;
+    // HLOD and the floating origin along the flight.
+    uint64_t rebases = 0;
+    double worstRebase = 0, worstHLOD = 0, farthestLocal = 0;
+    size_t peakVisibleProxies = 0;
+    uint32_t peakProxyTriangles = 0;
+    const double rebaseLimit = streamed.GetPolicy().FloatingOriginDistance;
+    // How far the path goes from the scene's origin at the start (the rebases the flight must make, if any).
+    double pathReach = 0;
+    for (const auto& point : path.Points) pathReach = std::max(pathReach, glm::length(point - glm::dvec2(streamed.GetOrigin().x, streamed.GetOrigin().z)));
     for (int f = 0; f <= frames; ++f)
     {
         place(std::min(path.Length(), double(f) * speed));
         const auto start = std::chrono::steady_clock::now();
         frame();
         wall.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
-        const auto s = world.GetStats();
+        const auto s = streamed.GetStats();
         stream.push_back(s.LastCpuMilliseconds);
         if (s.LastCpuMilliseconds > hitchMs)
         {
@@ -303,6 +347,23 @@ int RunWorldBench(int argc, char** argv)
             worstHitch = std::max(worstHitch, s.LastCpuMilliseconds);
         }
         peakActive = std::max(peakActive, s.Active);
+        if (s.Rebases != (f ? rebases : startStats.Rebases))
+        {
+            worstRebase = std::max(worstRebase, s.LastRebaseMilliseconds);
+            if (s.LastRebaseMilliseconds > hitchMs) std::printf("Rebase at frame %d took %.2f ms\n", f, s.LastRebaseMilliseconds);
+        }
+        rebases = s.Rebases;
+        worstHLOD = std::max(worstHLOD, s.Proxies.LastMilliseconds);
+        peakVisibleProxies = std::max(peakVisibleProxies, s.Proxies.Visible);
+        peakProxyTriangles = std::max(peakProxyTriangles, s.Proxies.VisibleTriangles);
+        {
+            const glm::vec3 local = camera.GetTransform().Translation;
+            const uint32_t axes = streamed.GetPolicy().AxisMask;
+            double d2 = 0;
+            for (int a = 0; a < 3; ++a)
+                if (axes & (1u << a)) d2 += double(local[a]) * double(local[a]);
+            farthestLocal = std::max(farthestLocal, std::sqrt(d2));
+        }
         peakGPU = std::max(peakGPU, s.Residency.RequestedGPUBytes);
         peakRSS = std::max(peakRSS, s.Residency.Process.Resident);
         if (f % 30 == 0 && anchor.GetPhysicsWorld3D())
@@ -318,15 +379,24 @@ int RunWorldBench(int argc, char** argv)
             std::filesystem::create_directories(shots, ec);
             auto pixels = RenderCommand::ReadDefaultFramebuffer(w, h);
             Image::WritePNG((std::filesystem::path(shots) / std::format("world-bench-{}.png", f == frames / 4 ? "quarter" : "half")).string(), w, h, 4, pixels.data(), true);
+            if (f == frames / 2 && streamed.GetHLOD())
+            {
+                // The same view with the proxies alone in a flat colour (the foliage / proxy debug view)
+                Renderer3D::SetFoliageLODDebugView(true);
+                frame();
+                auto debug = RenderCommand::ReadDefaultFramebuffer(w, h);
+                Image::WritePNG((std::filesystem::path(shots) / "world-bench-hlod-debug.png").string(), w, h, 4, debug.data(), true);
+                Renderer3D::SetFoliageLODDebugView(false);
+            }
         }
     }
     // Back at the start: wait for it, then the probe.
     int settle = 0;
     for (; settle < 3000 && !(settle > 5 && settled()); ++settle) frame();
-    const auto stats = world.GetStats();
+    const auto stats = streamed.GetStats();
     bool persisted = (uint64_t)moved && (uint64_t)removed;
     uint64_t startUnloads = 0;
-    for (const auto& c : world.GetCells())
+    for (const auto& c : streamed.GetCells())
         if (c.ID == startCell) startUnloads = c.Unloads;
     persisted = persisted && startUnloads > 0;
     if (persisted)
@@ -347,6 +417,19 @@ int RunWorldBench(int argc, char** argv)
                 (unsigned long long)stats.BudgetOvershootFrames, MiB(peakGPU), MiB(peakRSS), MiB(stats.PeakHeapBytes));
     std::printf("Physics: %zu checks, %zu mismatches | persistence: %s (start cell unloaded %llu times) | sources %zu\n", physicsChecks, physicsMismatch,
                 persisted ? "kept" : "LOST", (unsigned long long)startUnloads, stats.Sources);
+    const auto& hlod = stats.Proxies;
+    const uint64_t gapFrames = hlod.GapFrames - startStats.Proxies.GapFrames, gapCells = hlod.GapCells - startStats.Proxies.GapCells;
+    const uint64_t swaps = hlod.Swaps - startStats.Proxies.Swaps, shows = hlod.Shows - startStats.Proxies.Shows;
+    const uint64_t flightRebases = stats.Rebases - startStats.Rebases;
+    if (stats.HLOD)
+        std::printf("HLOD: %zu proxies available, peak %zu drawn (%u triangles), %llu swapped after their cell's import, %llu shown at unload, %llu uploads, "
+                    "%llu evictions | resident peak %.1f / %.1f MiB | gaps: %llu frames (%llu cells) | stale %zu, failed %zu | tick max %.3f ms\n",
+                    hlod.Available, peakVisibleProxies, peakProxyTriangles, (unsigned long long)swaps, (unsigned long long)shows, (unsigned long long)hlod.Uploads,
+                    (unsigned long long)hlod.Evictions, MiB(hlod.PeakResidentBytes), MiB(streamed.GetPolicy().HLODMaxResidentBytes), (unsigned long long)gapFrames,
+                    (unsigned long long)gapCells, hlod.StaleProxies, hlod.FailedProxies, worstHLOD);
+    if (rebaseLimit > 0)
+        std::printf("Floating origin: %llu rebases in the flight (%llu in all), worst %.3f ms, origin now (%.0f, %.0f, %.0f) | camera at most %.1f m from the scene origin (limit %.0f)\n",
+                    (unsigned long long)flightRebases, (unsigned long long)stats.Rebases, worstRebase, stats.Origin.x, stats.Origin.y, stats.Origin.z, farthestLocal, rebaseLimit);
     int failures = 0;
     if (check)
     {
@@ -365,6 +448,19 @@ int RunWorldBench(int argc, char** argv)
         gate(stats.Failed == 0, "a cell failed");
         gate(cancellations > 0, "no cell was cancelled when the camera turned back");
         gate(loads > mainCells / 4, "too few cells loaded along the path");
+        if (stats.HLOD)
+        {
+            gate(cook.Failed == 0, "an HLOD proxy did not bake");
+            gate(gapFrames == 0, "a cell in reach was drawn by neither its content nor its HLOD proxy (a gap)");
+            gate(swaps > 0 && shows > 0 && peakVisibleProxies > 0, "no HLOD proxy was drawn / swapped");
+            gate(hlod.PeakResidentBytes <= streamed.GetPolicy().HLODMaxResidentBytes, "the HLOD proxies went over their budget");
+        }
+        if (rebaseLimit > 0)
+        {
+            gate(flightRebases > 0 || pathReach <= rebaseLimit, "the floating origin never moved");
+            gate(worstRebase <= hitchMs, "a rebase went over the hitch threshold");
+            gate(farthestLocal <= rebaseLimit + 2 * speed + std::max(manifest.CellSize.x, manifest.CellSize.z), "the camera got farther from the scene origin than the rebase distance");
+        }
         std::printf("%s\n", failures ? "CHECK FAILED" : "CHECK PASSED");
     }
     if (!json.empty())
@@ -386,8 +482,15 @@ int RunWorldBench(int argc, char** argv)
                            cancellations, evictions, peakActive, stats.Failed);
         out << std::format("  \"Hitches\": {}, \"HitchMs\": {}, \"WorstHitchMs\": {:.3f}, \"BudgetOvershootFrames\": {}, \"BudgetCPUBytes\": {}, \"BudgetGPUBytes\": {},\n",
                            hitches, hitchMs, worstHitch, stats.BudgetOvershootFrames, policy.DeclaredCPUBytes, policy.DeclaredGPUBytes);
-        out << std::format("  \"PeakHeapBytes\": {}, \"PhysicsChecks\": {}, \"PhysicsMismatches\": {}, \"Persisted\": {}, \"CheckFailures\": {}\n}}\n",
-                           stats.PeakHeapBytes, physicsChecks, physicsMismatch, persisted ? "true" : "false", failures);
+        out << std::format("  \"PeakHeapBytes\": {}, \"PhysicsChecks\": {}, \"PhysicsMismatches\": {}, \"Persisted\": {},\n",
+                           stats.PeakHeapBytes, physicsChecks, physicsMismatch, persisted ? "true" : "false");
+        out << std::format("  \"HLOD\": {{ \"Enabled\": {}, \"Available\": {}, \"Baked\": {}, \"BakeMs\": {:.1f}, \"PeakVisible\": {}, \"PeakTriangles\": {}, \"Swaps\": {}, \"Shows\": {}, "
+                           "\"Uploads\": {}, \"Evictions\": {}, \"PeakResidentMiB\": {:.2f}, \"BudgetMiB\": {:.2f}, \"GapFrames\": {}, \"GapCells\": {}, \"Stale\": {}, \"WorstTickMs\": {:.4f} }},\n",
+                           stats.HLOD ? "true" : "false", hlod.Available, cook.Baked, cook.Milliseconds, peakVisibleProxies, peakProxyTriangles, swaps, shows, hlod.Uploads,
+                           hlod.Evictions, MiB(hlod.PeakResidentBytes), MiB(streamed.GetPolicy().HLODMaxResidentBytes), gapFrames, gapCells, hlod.StaleProxies, worstHLOD);
+        out << std::format("  \"FloatingOrigin\": {{ \"Distance\": {}, \"Rebases\": {}, \"WorstRebaseMs\": {:.4f}, \"FarthestLocal\": {:.2f}, \"Origin\": [{}, {}, {}] }},\n",
+                           rebaseLimit, flightRebases, worstRebase, farthestLocal, stats.Origin.x, stats.Origin.y, stats.Origin.z);
+        out << std::format("  \"CheckFailures\": {}\n}}\n", failures);
         std::printf("\nResult: %s\n", json.c_str());
     }
     manager.Stop();

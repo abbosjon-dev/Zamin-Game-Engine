@@ -27,16 +27,14 @@ namespace Zamin {
         constexpr char Magic[4] = { 'Z', 'H', 'L', 'D' };
 
         // ---------------------------------------------------------------- colours
-        float ToLinear(float s) { return s <= 0.04045f ? s / 12.92f : std::pow((s + 0.055f) / 1.055f, 2.4f); }
-        float ToSRGB(float l)
-        {
-            l = std::clamp(l, 0.0f, 1.0f);
-            return l <= 0.0031308f ? l * 12.92f : 1.055f * std::pow(l, 1.0f / 2.4f) - 0.055f;
-        }
-        uint32_t Pack(const glm::vec4& linear)
+        // Material colours are the shaders' sRGB-like values (the mesh / terrain shaders take pow(c, 2.2)): the palette
+        // stores them as they are, in an sRGB texture, so a proxy's colour matches its source's.
+        float ToLinear(float s) { return std::pow(std::clamp(s, 0.0f, 1.0f), 2.2f); }
+        float ToGamma(float l) { return std::pow(std::clamp(l, 0.0f, 1.0f), 1.0f / 2.2f); }
+        uint32_t Pack(const glm::vec4& color)
         {
             auto byte = [](float v) { return uint32_t(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
-            return byte(ToSRGB(linear.r)) | byte(ToSRGB(linear.g)) << 8 | byte(ToSRGB(linear.b)) << 16 | 0xffu << 24;
+            return byte(color.r) | byte(color.g) << 8 | byte(color.b) << 16 | 0xffu << 24;
         }
         glm::vec3 Unpack(uint32_t c) { return { float(c & 255), float(c >> 8 & 255), float(c >> 16 & 255) }; }
 
@@ -343,7 +341,8 @@ namespace Zamin {
                     const size_t pixels = size_t(image.Width) * image.Height;
                     for (size_t p = 0; p < pixels; ++p)
                         for (int c = 0; c < 3; ++c) sum[c] += ToLinear(float(image.Pixels[p * 4 + size_t(c)]) / 255.0f);
-                    average = glm::vec3(sum / double(std::max<size_t>(1, pixels)));
+                    const glm::vec3 mean(sum / double(std::max<size_t>(1, pixels)));
+                    average = { ToGamma(mean.r), ToGamma(mean.g), ToGamma(mean.b) }; // the mean light, back to the shader's scale
                 }
                 textureAverages.emplace(path, average);
                 return average;

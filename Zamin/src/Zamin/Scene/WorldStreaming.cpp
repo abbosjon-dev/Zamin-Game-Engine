@@ -1641,6 +1641,9 @@ namespace Zamin {
     void WorldStreaming::Clear(SceneManager& manager)
     {
         auto& d = *m_Data;
+        // The proxies' GPU batch goes with the world (the anchor may outlive it - and the GL context).
+        if (d.HLOD && d.Anchor->GetWorldHLOD() == d.HLOD->GetBatch()) d.Anchor->SetWorldHLOD(nullptr);
+        d.HLOD.reset();
         if (auto root = d.Anchor->GetEntityByUUID(d.NavigationRoot)) d.Anchor->DestroyEntity(root);
         d.NavigationRoot = UUID(0);
         for (auto it = d.Order.rbegin(); it != d.Order.rend(); ++it)

@@ -1085,9 +1085,8 @@ void main()
         batch->Cull(Frustum::FromViewProjection(s_Data->Projection * s_Data->View));
         const AABB bounds = batch->GetBounds();
         if (!bounds.IsValid() || !batch->GetStats().Drawn) return;
-        static Ref<Mesh> placeholder;
-        if (!placeholder) placeholder = MeshLibrary::GetPrimitive(PrimitiveMesh::Cube);
-        DrawItem item{ placeholder, batch->GetModel(), batch->GetMaterial(), batch->EntityID, false, {}, bounds };
+        // (the queue needs a mesh: the cached cube stands in, never drawn; the library owns it, not a static here)
+        DrawItem item{ MeshLibrary::GetPrimitive(PrimitiveMesh::Cube), batch->GetModel(), batch->GetMaterial(), batch->EntityID, false, {}, bounds };
         if (s_FoliageLODDebug)
         {
             Material flat;

@@ -58,6 +58,13 @@ namespace {
         // children; the last one is the primary selection) and the one under the mouse.
         std::vector<std::string> Outline;
         std::string OutlineHover;
+        // Temporal AA: the frame is drawn Frames times through one view (its history), Animate moving the scene before
+        // each; the last picture is compared.
+        int Frames = 1;
+        bool TemporalAA = false;
+        std::function<void(Scene&, int)> Animate;
+        // A check of its own besides the reference (an error text, empty when it passed); it may draw variants.
+        std::function<std::string(const RenderCase&, const std::vector<uint8_t>&)> Check;
     };
 
     // ------------------------------------------------------------------ scene building helpers
@@ -225,6 +232,48 @@ namespace {
 
     // The lit scene through every effect: SSAO, bloom with a tint and lens dirt, chromatic
     // aberration, vignette, film grain (a still pattern: no view history), FXAA.
+    // Temporal AA: thin poles, a fence of slats and sharp boxes against a bright sky and ground - edges the jitter and
+    // the history resolve (or, without anti-aliasing, alias).
+    Ref<Scene> BuildTemporalScene(float renderScale)
+    {
+        auto scene = CreateRef<Scene>();
+        scene->SetName("Temporal");
+        scene->GetSettings().RenderScale = renderScale;
+        AddMesh(scene, "Ground", PrimitiveMesh::Plane, { 0, 0, 0 }, { 30, 1, 30 }, { 0.75f, 0.74f, 0.70f, 1 }, 0.0f, 0.85f);
+        for (int i = 0; i < 9; i++)
+            AddMesh(scene, "Pole " + std::to_string(i), PrimitiveMesh::Cylinder, { -4.0f + i * 1.0f, 1.5f, -1.5f - 0.15f * i }, { 0.06f, 3.0f, 0.06f },
+                    { 0.08f, 0.09f, 0.12f, 1 }, 0.0f, 0.6f, { 0.0f, 0.0f, 0.05f * (i - 4) });
+        for (int i = 0; i < 14; i++)
+            AddMesh(scene, "Slat " + std::to_string(i), PrimitiveMesh::Cube, { -3.2f + i * 0.5f, 0.6f, 1.2f }, { 0.12f, 1.2f, 0.06f },
+                    { 0.55f, 0.25f, 0.12f, 1 }, 0.0f, 0.5f, { 0.0f, 0.3f, 0.1f });
+        AddMesh(scene, "Box", PrimitiveMesh::Cube, { 2.4f, 0.8f, 0.0f }, { 1.6f, 1.6f, 1.6f }, { 0.2f, 0.35f, 0.8f, 1 }, 0.0f, 0.4f, { 0.2f, 0.7f, 0.1f });
+        AddSun(scene, "Sun", { glm::radians(-50.0f), glm::radians(30.0f), 0.0f }, { 1.0f, 0.96f, 0.9f }, 3.0f, true);
+        return scene;
+    }
+
+    // Temporal AA ghosting: a bright cube sweeping across a backdrop of black and white panels (a smeared history
+    // would leave its colour behind on them).
+    Ref<Scene> BuildGhostingScene()
+    {
+        auto scene = CreateRef<Scene>();
+        scene->SetName("Ghosting");
+        AddMesh(scene, "Ground", PrimitiveMesh::Plane, { 0, 0, 0 }, { 30, 1, 30 }, { 0.5f, 0.5f, 0.52f, 1 }, 0.0f, 0.9f);
+        for (int i = 0; i < 12; i++)
+            AddMesh(scene, "Panel " + std::to_string(i), PrimitiveMesh::Cube, { -5.5f + i * 1.0f, 1.5f, -2.0f }, { 1.0f, 3.0f, 0.2f },
+                    i % 2 ? glm::vec4(0.9f, 0.9f, 0.9f, 1) : glm::vec4(0.05f, 0.05f, 0.06f, 1), 0.0f, 0.8f);
+        AddMesh(scene, "Mover", PrimitiveMesh::Cube, { -4.0f, 1.0f, 0.0f }, { 1.0f, 1.0f, 1.0f }, { 1.0f, 0.45f, 0.05f, 1 }, 0.0f, 0.4f);
+        AddSun(scene, "Sun", { glm::radians(-45.0f), glm::radians(20.0f), 0.0f }, { 1.0f, 0.97f, 0.92f }, 3.0f, true);
+        return scene;
+    }
+
+    constexpr int s_GhostFrames = 24;
+    glm::vec3 GhostPosition(int frame) { return { -4.0f + 8.0f * float(frame) / float(s_GhostFrames - 1), 1.0f, 0.0f }; }
+    void MoveGhost(Scene& scene, int frame)
+    {
+        if (Entity e = scene.FindEntityByName("Mover"))
+            e.GetTransform().Translation = GhostPosition(frame);
+    }
+
     Ref<Scene> BuildPostScene()
     {
         Ref<Scene> scene = BuildLitScene();
@@ -411,6 +460,87 @@ namespace {
         };
     }
 
+    std::vector<uint8_t> Render(const RenderCase& c);
+
+    // The mean channel difference (R, G, B; 0..255) of two pictures inside `rect` (x0, y0, x1, y1; rows top first),
+    // leaving out `hole` (an empty hole leaves out nothing).
+    double MeanDifference(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b, glm::ivec4 rect = { 0, 0, int(s_Width), int(s_Height) },
+                          glm::ivec4 hole = glm::ivec4(0))
+    {
+        if (a.size() != b.size() || a.size() != (size_t)s_Width * s_Height * 4)
+            return 1e9;
+        rect = glm::clamp(rect, glm::ivec4(0), glm::ivec4(s_Width, s_Height, s_Width, s_Height));
+        double sum = 0.0;
+        uint64_t count = 0;
+        for (int y = rect.y; y < rect.w; y++)
+            for (int x = rect.x; x < rect.z; x++)
+            {
+                if (x >= hole.x && x < hole.z && y >= hole.y && y < hole.w)
+                    continue;
+                const size_t i = ((size_t)y * s_Width + x) * 4;
+                for (int ch = 0; ch < 3; ch++)
+                    sum += std::abs(int(a[i + ch]) - int(b[i + ch]));
+                count += 3;
+            }
+        return count ? sum / double(count) : 0.0;
+    }
+
+    // Anti-aliasing error: the mean channel difference from the supersampled picture over the pixels where the plain
+    // (aliased) frame differs from it noticeably - the edges (flat areas match either way and only dilute the number).
+    std::pair<double, double> EdgeErrors(const std::vector<uint8_t>& candidate, const std::vector<uint8_t>& plain, const std::vector<uint8_t>& reference)
+    {
+        if (candidate.size() != reference.size() || plain.size() != reference.size())
+            return { 1e9, 0.0 };
+        double candidateSum = 0.0, plainSum = 0.0;
+        uint64_t count = 0;
+        for (size_t i = 0; i < reference.size(); i += 4)
+        {
+            int edge = 0;
+            for (int ch = 0; ch < 3; ch++)
+                edge = std::max(edge, std::abs(int(plain[i + ch]) - int(reference[i + ch])));
+            if (edge <= 24)
+                continue;
+            for (int ch = 0; ch < 3; ch++)
+            {
+                candidateSum += std::abs(int(candidate[i + ch]) - int(reference[i + ch]));
+                plainSum += std::abs(int(plain[i + ch]) - int(reference[i + ch]));
+            }
+            count += 3;
+        }
+        return count ? std::pair{ candidateSum / double(count), plainSum / double(count) } : std::pair{ 0.0, 0.0 };
+    }
+
+    // The screen rectangle (pixels, rows top first) of a unit cube at `position`, seen by the case's camera.
+    glm::ivec4 ScreenRect(const RenderCase& c, const glm::vec3& position, float margin)
+    {
+        EditorCamera camera;
+        camera.SetViewportSize((float)s_Width, (float)s_Height);
+        camera.SetViewState(c.Camera);
+        const glm::mat4 vp = camera.GetViewProjection();
+        glm::vec2 lo(1e9f), hi(-1e9f);
+        for (int k = 0; k < 8; k++)
+        {
+            const glm::vec3 corner = position + glm::vec3(k & 1 ? 0.5f : -0.5f, k & 2 ? 0.5f : -0.5f, k & 4 ? 0.5f : -0.5f);
+            const glm::vec4 clip = vp * glm::vec4(corner, 1.0f);
+            const glm::vec2 pixel = { (clip.x / clip.w * 0.5f + 0.5f) * s_Width, (0.5f - clip.y / clip.w * 0.5f) * s_Height };
+            lo = glm::min(lo, pixel);
+            hi = glm::max(hi, pixel);
+        }
+        return { int(lo.x - margin), int(lo.y - margin), int(hi.x + margin), int(hi.y + margin) };
+    }
+
+    // A variant of a case: one frame (or `frames`), temporal AA on or off, another scene.
+    RenderCase Variant(const RenderCase& c, bool temporal, int frames, std::function<Ref<Scene>()> build = {})
+    {
+        RenderCase v = c;
+        v.TemporalAA = temporal;
+        v.Frames = frames;
+        v.Check = nullptr;
+        if (build)
+            v.Build = std::move(build);
+        return v;
+    }
+
     std::vector<RenderCase> MakeCases()
     {
         std::vector<RenderCase> cases;
@@ -470,6 +600,62 @@ namespace {
             c.OutlineHover = "Hero Sphere";
             cases.push_back(c);
         }
+        {
+            // The jittered frames accumulated: closer to a 2x2 supersampled picture than the plain frame is.
+            RenderCase c{ "TAAConvergence", "Temporal AA, 24 frames of a still view: thin poles, slats and edges converge towards a "
+                                            "supersampled picture",
+                          [] { return BuildTemporalScene(1.0f); }, LookAt({ 0, 1.2f, 0 }, 9.0f, 14.0f, 20.0f) };
+            c.Frames = 24;
+            c.TemporalAA = true;
+            c.Check = [](const RenderCase& c, const std::vector<uint8_t>& taa) -> std::string {
+                const std::vector<uint8_t> plain = Render(Variant(c, false, 1));
+                const std::vector<uint8_t> ssaa = Render(Variant(c, false, 1, [] { return BuildTemporalScene(2.0f); }));
+                const auto [taaError, plainError] = EdgeErrors(taa, plain, ssaa);
+                std::printf("       edges, difference from 2x2 supersampling: temporal AA %.3f, no anti-aliasing %.3f (whole picture %.3f / %.3f)\n",
+                            taaError, plainError, MeanDifference(taa, ssaa), MeanDifference(plain, ssaa));
+                return taaError < 0.7 * plainError ? "" : std::format("temporal AA {:.3f} is not below 0.7 x the plain frame's {:.3f}", taaError, plainError);
+            };
+            cases.push_back(c);
+        }
+        {
+            // Half the pixels, upscaled by temporal AA: closer to the supersampled picture than the linear upscale.
+            RenderCase c{ "TAAUpscale", "Temporal upscaling: render scale 0.5, 32 frames, TAA reconstructs the full resolution",
+                          [] { return BuildTemporalScene(0.5f); }, LookAt({ 0, 1.2f, 0 }, 9.0f, 14.0f, 20.0f) };
+            c.Frames = 32;
+            c.TemporalAA = true;
+            c.Check = [](const RenderCase& c, const std::vector<uint8_t>& taa) -> std::string {
+                const std::vector<uint8_t> linear = Render(Variant(c, false, 1));
+                const std::vector<uint8_t> ssaa = Render(Variant(c, false, 1, [] { return BuildTemporalScene(2.0f); }));
+                const auto [taaError, linearError] = EdgeErrors(taa, linear, ssaa);
+                std::printf("       edges, difference from 2x2 supersampling: temporal upscale %.3f, linear upscale %.3f (whole picture %.3f / %.3f)\n",
+                            taaError, linearError, MeanDifference(taa, ssaa), MeanDifference(linear, ssaa));
+                return taaError < 0.85 * linearError ? "" : std::format("temporal upscale {:.3f} is not below 0.85 x the linear upscale's {:.3f}", taaError, linearError);
+            };
+            cases.push_back(c);
+        }
+        {
+            // A cube sweeping over black and white panels, 0.35 m a frame: its motion vectors and the clamp leave no
+            // trail - where it was matches the plain frame of where it is now.
+            RenderCase c{ "TAAGhosting", "Temporal AA on a moving object: no trail behind a cube sweeping across high-contrast panels",
+                          BuildGhostingScene, LookAt({ 0, 1.2f, 0 }, 10.0f, 8.0f, 0.0f) };
+            c.Frames = s_GhostFrames;
+            c.TemporalAA = true;
+            c.Animate = MoveGhost;
+            c.Check = [](const RenderCase& c, const std::vector<uint8_t>& taa) -> std::string {
+                RenderCase still = Variant(c, false, 1);
+                still.Animate = [](Scene& scene, int) { MoveGhost(scene, s_GhostFrames - 1); };
+                const std::vector<uint8_t> plain = Render(still);
+                // Where the cube went over the last frames, without where it is now.
+                glm::ivec4 trail = ScreenRect(c, GhostPosition(s_GhostFrames - 9), 0.0f);
+                const glm::ivec4 last = ScreenRect(c, GhostPosition(s_GhostFrames - 2), 0.0f);
+                trail = { std::min(trail.x, last.x), std::min(trail.y, last.y), std::max(trail.z, last.z), std::max(trail.w, last.w) };
+                const glm::ivec4 now = ScreenRect(c, GhostPosition(s_GhostFrames - 1), 6.0f);
+                const double trailError = MeanDifference(taa, plain, trail, now), wholeError = MeanDifference(taa, plain);
+                std::printf("       difference from the plain frame: behind the cube %.3f, whole picture %.3f\n", trailError, wholeError);
+                return trailError < 6.0 ? "" : std::format("a trail behind the moving cube: {:.3f} > 6 behind it", trailError);
+            };
+            cases.push_back(c);
+        }
         return cases;
     }
 
@@ -522,45 +708,71 @@ namespace {
         Renderer3D::SetFrustumCulling(!c.NoCullingOrInstancing);
         Renderer3D::SetInstancing(!c.NoCullingOrInstancing);
         Renderer3D::SetFoliageLODDebugView(c.FoliageLODDebug);
-        Renderer::ResetStats();
-        hdr->Bind();
-        glm::vec4 clear = scene->GetClearColor();
-        RenderCommand::SetClearColor({ std::pow(clear.r, 2.2f), std::pow(clear.g, 2.2f), std::pow(clear.b, 2.2f), 1.0f });
-        RenderCommand::Clear();
-        hdr->ClearAttachment(1, -1);
-        scene->OnRenderEditor(camera, c.Options);
-        hdr->Unbind();
-        Renderer3D::EndCapture();
-
-        PostProcessInput input;
-        input.ColorTexture = hdr->GetColorAttachmentRendererID(0);
-        input.Width = size.x;
-        input.Height = size.y;
-        input.DepthTexture = hdr->GetDepthAttachmentRendererID();
-        input.Projection = camera.GetProjection();
-        input.OutputWidth = s_Width;
-        input.OutputHeight = s_Height;
-        const PostProcessSettings post = Renderer3D::DebugViewUsesPostProcessing(c.Options.DebugView) ? scene->GetSettings().Post
-                                                                                                       : PostProcessSettings::Neutral();
-        PostProcessor::Apply(input, post, output);
+        // The frame as the editor and the player draw it: one view's render graph (ViewFrame) - the scene's passes
+        // recorded while it draws, then temporal AA (when on), post-processing and the selection outline.
+        ViewFrame frame("Render test");
+        const glm::vec4 clear = scene->GetClearColor();
+        ViewFrame::Desc desc;
+        desc.SceneTarget = hdr;
+        desc.ClearColor = { std::pow(clear.r, 2.2f), std::pow(clear.g, 2.2f), std::pow(clear.b, 2.2f), 1.0f };
+        desc.ClearEntityIDs = true;
+        desc.TemporalAA = c.TemporalAA || scene->GetSettings().Post.TemporalAA;
+        desc.OutputSize = { s_Width, s_Height };
+        PostProcessSettings post = Renderer3D::DebugViewUsesPostProcessing(c.Options.DebugView) ? scene->GetSettings().Post : PostProcessSettings::Neutral();
+        post.TemporalAA = desc.TemporalAA;
+        for (int f = 0; f < std::max(1, c.Frames); f++)
+        {
+            if (c.Animate)
+                c.Animate(*scene, f);
+            Renderer::ResetStats();
+            frame.BeginRecording(desc);
+            scene->OnRenderEditor(camera, c.Options);
+            frame.EndRecording();
+            Renderer3D::EndCapture();
+            RenderGraph& graph = frame.GetGraph();
+            const RenderGraphResource out = graph.Import("Output", output);
+            ViewFrame::PostDesc postDesc;
+            postDesc.Projection = camera.GetProjection();
+            postDesc.OutputWidth = s_Width;
+            postDesc.OutputHeight = s_Height;
+            postDesc.DeltaTime = 1.0f / 60.0f;
+            frame.AddPostProcessing(postDesc, post, out);
+            if (!outline.empty())
+            {
+                struct OutlineData
+                {
+                    const std::vector<OutlineEntity>* Entities;
+                    glm::mat4 ViewProjection;
+                    glm::uvec2 IDSize;
+                    RenderGraphResource Scene, Output;
+                };
+                const OutlineData d{ &outline, scene->GetLastProjection() * scene->GetLastView(), size, frame.GetSceneTarget(), out };
+                graph.AddPass(
+                    "Selection outline",
+                    [&](RenderGraphBuilder& b) {
+                    b.Read(d.Scene);
+                    b.ReadWrite(d.Output);
+                },
+                    [d](RenderGraphContext& ctx) {
+                    SelectionOutlineInput selection;
+                    selection.EntityIDTexture = ctx.GetTexture(d.Scene, 1);
+                    selection.IDWidth = d.IDSize.x;
+                    selection.IDHeight = d.IDSize.y;
+                    selection.Width = s_Width;
+                    selection.Height = s_Height;
+                    selection.ViewProjection = d.ViewProjection;
+                    selection.Entities = *d.Entities;
+                    selection.Silhouettes = &Renderer3D::GetCapturedDraws();
+                    ctx.BindTarget(d.Output);
+                    SelectionOutline::Render(selection, SelectionOutlineSettings());
+                });
+            }
+            if (!frame.Execute())
+                return {};
+        }
         Renderer3D::SetFrustumCulling(true);
         Renderer3D::SetInstancing(true);
         Renderer3D::SetFoliageLODDebugView(false);
-        if (!outline.empty())
-        {
-            SelectionOutlineInput selection;
-            selection.EntityIDTexture = hdr->GetColorAttachmentRendererID(1);
-            selection.IDWidth = size.x;
-            selection.IDHeight = size.y;
-            selection.Width = s_Width;
-            selection.Height = s_Height;
-            selection.ViewProjection = scene->GetLastProjection() * scene->GetLastView();
-            selection.Entities = outline;
-            selection.Silhouettes = &Renderer3D::GetCapturedDraws();
-            output->Bind();
-            SelectionOutline::Render(selection, SelectionOutlineSettings());
-            output->Unbind();
-        }
 
         std::vector<uint8_t> pixels = output->ReadColorPixels(0); // bottom row first
         std::vector<uint8_t> flipped(pixels.size());
@@ -750,6 +962,16 @@ int main(int argc, char** argv)
             failed++;
             continue;
         }
+        if (c.Check)
+            if (const std::string problem = c.Check(c, pixels); !problem.empty())
+            {
+                std::printf("[FAIL] %-16s %s\n", c.Name.c_str(), problem.c_str());
+                write(c.Name + ".png", s_Width, pixels);
+                result.Status = "failed";
+                result.Error = problem;
+                failed++;
+                continue;
+            }
         const std::string referenceName = result.Reference;
         const fs::path reference = referenceDir / (referenceName + ".png");
         if (update && c.Reference.empty())

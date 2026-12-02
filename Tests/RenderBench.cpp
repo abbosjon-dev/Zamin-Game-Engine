@@ -407,7 +407,7 @@ int RunRenderBench(int argc, char** argv)
     targetSpec.Height = h;
     targetSpec.Attachments = { FramebufferTextureFormat::RGBA16F, FramebufferTextureFormat::Depth };
     Ref<Framebuffer> target = Framebuffer::Create(targetSpec);
-    PostProcessHistory history;
+    ViewFrame viewFrame("Render benchmark");
 
     std::vector<RenderBenchResult> results;
     if (only == "loading")
@@ -439,27 +439,26 @@ int RunRenderBench(int argc, char** argv)
             AllocCounter::SetEnabled(frame >= 0);
             const uint64_t allocationsBefore = AllocCounter::GetCount();
             const auto start = std::chrono::steady_clock::now();
-            target->Bind();
-            RenderCommand::SetDepthTest(true);
-            RenderCommand::SetDepthWrite(true);
-            RenderCommand::SetBlendMode(BlendMode::Alpha);
+            // The player's frame: one view's render graph (ViewFrame), recorded while the scene updates, then post-processed
+            // to the window.
             const glm::vec4 clear = scene->GetClearColor();
-            RenderCommand::SetClearColor({ std::pow(clear.r, 2.2f), std::pow(clear.g, 2.2f), std::pow(clear.b, 2.2f), 1.0f });
-            RenderCommand::Clear();
+            ViewFrame::Desc desc;
+            desc.SceneTarget = target;
+            desc.ClearColor = { std::pow(clear.r, 2.2f), std::pow(clear.g, 2.2f), std::pow(clear.b, 2.2f), 1.0f };
+            desc.TemporalAA = scene->GetSettings().Post.TemporalAA;
+            desc.OutputSize = { w, h };
+            viewFrame.BeginRecording(desc);
             scene->OnUpdateRuntime(dt);
+            viewFrame.EndRecording();
             target->Unbind();
             RenderCommand::SetViewport(0, 0, w, h);
-            PostProcessInput input;
-            input.ColorTexture = target->GetColorAttachmentRendererID(0);
-            input.Width = w;
-            input.Height = h;
-            input.DepthTexture = target->GetDepthAttachmentRendererID();
-            input.Projection = scene->GetLastProjection();
-            input.OutputWidth = w;
-            input.OutputHeight = h;
-            input.DeltaTime = dt;
-            input.History = &history;
-            PostProcessor::Apply(input, scene->GetSettings().Post, nullptr);
+            ViewFrame::PostDesc post;
+            post.Projection = scene->GetLastProjection();
+            post.OutputWidth = w;
+            post.OutputHeight = h;
+            post.DeltaTime = dt;
+            viewFrame.AddPostProcessing(post, scene->GetSettings().Post, viewFrame.GetGraph().ImportBoundTarget("Window", w, h));
+            viewFrame.Execute();
             const auto submitted = std::chrono::steady_clock::now();
             AllocCounter::SetEnabled(false);
             allocations += AllocCounter::GetCount() - allocationsBefore;

@@ -2002,8 +2002,16 @@ namespace Zamin {
                                                 const AssetRegistry* registry);
         /// @}
     private:
-        void RenderScene(const glm::mat4& view, const glm::mat4& projection, const glm::vec3& cameraPosition,
+        void RenderScene(const glm::mat4& view, const glm::mat4& cameraProjection, const glm::vec3& cameraPosition,
                          const SceneRenderOptions& options);
+        /// The 2D part of RenderScene (sprites, circles, text, tilemaps, particles, then the screen UI): at once, or as
+        /// the "2D and UI" pass of a view's frame graph while one is recording.
+        void RenderScene2D(const glm::mat4& view, const glm::mat4& projection, const glm::vec3& cameraPosition,
+                           const SceneRenderOptions& options);
+        /// A world transform as the frame draws it (parallax layers moved by the camera, bones of attachments posed);
+        /// memoized for `memoFrame` (BeginRenderWorld).
+        const glm::mat4& GetRenderWorld(entt::entity e, bool parallax, const glm::vec3& cameraPosition, uint64_t memoFrame);
+        uint64_t BeginRenderWorld(bool parallax);
 
     private:
         entt::registry m_Registry;

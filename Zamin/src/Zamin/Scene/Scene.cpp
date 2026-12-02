@@ -32,6 +32,7 @@
 #include "Zamin/Renderer/RenderCommand.h"
 #include "Zamin/Renderer/Renderer.h"
 #include "Zamin/Renderer/Frustum.h"
+#include "Zamin/Renderer/ViewFrame.h"
 #include "Zamin/Project/AssetFiles.h"
 #include "Zamin/Project/Project.h"
 #include "Zamin/Audio/Audio.h"
@@ -7911,64 +7912,79 @@ namespace Zamin {
         return moved;
     }
 
-    void Scene::RenderScene(const glm::mat4& view, const glm::mat4& projection, const glm::vec3& cameraPosition,
+    uint64_t Scene::BeginRenderWorld(bool parallax)
+    {
+        // World transforms: the scene's cache (made again only for what moved); room for every entity first, so the
+        // references it hands out stay valid while the frame is drawn. With parallax layers the camera moves them
+        // (and their children): memoized for this frame.
+        ReserveWorldCache();
+        const uint64_t memoFrame = ++m_ParallaxWorldMemoSerial;
+        if (parallax && m_ParallaxWorldMemo.size() < m_WorldCache.size())
+        {
+            m_ParallaxWorldMemo.resize(m_WorldCache.size());
+            m_ParallaxWorldMemoFrame.resize(m_WorldCache.size(), 0);
+        }
+        return memoFrame;
+    }
+
+    const glm::mat4& Scene::GetRenderWorld(entt::entity e, bool parallax, const glm::vec3& cameraPosition, uint64_t memoFrame)
+    {
+        std::vector<glm::mat4>& worldMemo = m_ParallaxWorldMemo;
+        std::vector<uint64_t>& worldMemoFrame = m_ParallaxWorldMemoFrame;
+        if (!parallax)
+        {
+            uint64_t version = 0;
+            return CachedWorldTransform(e, version);
+        }
+        const uint32_t slot = (uint32_t)entt::to_entity(e);
+        if (slot < worldMemo.size() && worldMemoFrame[slot] == memoFrame)
+            return worldMemo[slot];
+        glm::mat4 local = m_Hot->Transform->get(e).GetTransform();
+        UUID parent = m_Hot->Relationship->get(e).Parent;
+        Entity boneTarget;
+        glm::mat4 bone;
+        if (m_Hot->BoneAttachment->contains(e) && s_AttachmentDepth < s_MaxAttachmentDepth &&
+            GetBoneAttachmentLocal({ e, this }, boneTarget, bone))
+        {
+            // On a bone: the bone (as its model is posed this frame) in place of the parent.
+            s_AttachmentDepth++;
+            local = GetRenderWorld((entt::entity)boneTarget, parallax, cameraPosition, memoFrame) * bone * local;
+            s_AttachmentDepth--;
+        }
+        else if ((uint64_t)parent)
+        {
+            auto pit = m_EntityMap.find(parent);
+            if (pit != m_EntityMap.end() && m_Registry.valid(pit->second))
+                local = GetRenderWorld(pit->second, parallax, cameraPosition, memoFrame) * local;
+        }
+        if (const auto* p = m_Hot->Parallax->contains(e) ? &m_Hot->Parallax->get(e) : nullptr)
+        {
+            glm::vec2 offset = ParallaxMath::GetOffset(glm::vec2(cameraPosition), glm::vec2(local[3]), p->Factor);
+            local = glm::translate(glm::mat4(1.0f), glm::vec3(offset, 0.0f)) * local;
+        }
+        if (slot >= worldMemo.size())
+        {
+            worldMemo.resize((size_t)slot + 1);
+            worldMemoFrame.resize((size_t)slot + 1, 0);
+        }
+        worldMemoFrame[slot] = memoFrame;
+        worldMemo[slot] = local;
+        return worldMemo[slot];
+    }
+
+    void Scene::RenderScene(const glm::mat4& view, const glm::mat4& cameraProjection, const glm::vec3& cameraPosition,
                             const SceneRenderOptions& options)
     {
+        // A view's frame graph with temporal AA moves the projection by this frame's sub-pixel jitter (the first main
+        // camera of the frame starts it); what the scene remembers of the camera stays unjittered.
+        FrameRecording* recording = FrameRecording::GetActive();
+        const glm::mat4 projection = recording ? recording->JitterCamera(view, cameraProjection, !options.Overlay) : cameraProjection;
         DropFailedTextures(); // (a texture loaded in the background that could not be read)
         // Parallax layers move with the camera that draws (their children with them).
         const bool parallax = options.Parallax && !m_Registry.view<ParallaxComponent>().empty();
-        // World transforms: the scene's cache (made again only for what moved); room for every
-        // entity first, so the references it hands out stay valid while the frame is drawn. With
-        // parallax layers the camera moves them (and their children): memoized for this frame.
-        ReserveWorldCache();
-        std::vector<glm::mat4>& worldMemo = m_ParallaxWorldMemo;
-        std::vector<uint64_t>& worldMemoFrame = m_ParallaxWorldMemoFrame;
-        const uint64_t memoFrame = ++m_ParallaxWorldMemoSerial;
-        if (parallax && worldMemo.size() < m_WorldCache.size())
-        {
-            worldMemo.resize(m_WorldCache.size());
-            worldMemoFrame.resize(m_WorldCache.size(), 0);
-        }
+        const uint64_t memoFrame = BeginRenderWorld(parallax);
         std::function<const glm::mat4&(entt::entity)> world = [&](entt::entity e) -> const glm::mat4& {
-            if (!parallax)
-            {
-                uint64_t version = 0;
-                return CachedWorldTransform(e, version);
-            }
-            const uint32_t slot = (uint32_t)entt::to_entity(e);
-            if (slot < worldMemo.size() && worldMemoFrame[slot] == memoFrame)
-                return worldMemo[slot];
-            glm::mat4 local = m_Hot->Transform->get(e).GetTransform();
-            UUID parent = m_Hot->Relationship->get(e).Parent;
-            Entity boneTarget;
-            glm::mat4 bone;
-            if (m_Hot->BoneAttachment->contains(e) && s_AttachmentDepth < s_MaxAttachmentDepth &&
-                GetBoneAttachmentLocal({ e, this }, boneTarget, bone))
-            {
-                // On a bone: the bone (as its model is posed this frame) in place of the parent.
-                s_AttachmentDepth++;
-                local = world((entt::entity)boneTarget) * bone * local;
-                s_AttachmentDepth--;
-            }
-            else if ((uint64_t)parent)
-            {
-                auto pit = m_EntityMap.find(parent);
-                if (pit != m_EntityMap.end() && m_Registry.valid(pit->second))
-                    local = world(pit->second) * local;
-            }
-            if (const auto* p = m_Hot->Parallax->contains(e) ? &m_Hot->Parallax->get(e) : nullptr)
-            {
-                glm::vec2 offset = ParallaxMath::GetOffset(glm::vec2(cameraPosition), glm::vec2(local[3]), p->Factor);
-                local = glm::translate(glm::mat4(1.0f), glm::vec3(offset, 0.0f)) * local;
-            }
-            if (slot >= worldMemo.size())
-            {
-                worldMemo.resize((size_t)slot + 1);
-                worldMemoFrame.resize((size_t)slot + 1, 0);
-            }
-            worldMemoFrame[slot] = memoFrame;
-            worldMemo[slot] = local;
-            return worldMemo[slot];
+            return GetRenderWorld(e, parallax, cameraPosition, memoFrame);
         };
 
         // Inactive entities (and everything below them) are never drawn and their lights do not
@@ -8052,7 +8068,7 @@ namespace Zamin {
         ZM_PROFILE_SCOPE("Render");
         if (!options.KeepLastView)
         {
-            m_LastProjection = projection;
+            m_LastProjection = cameraProjection;
             m_LastView = view;
         }
         // What this view sees of the animated models: the others may skip posing (Animator culling).
@@ -8172,6 +8188,63 @@ namespace Zamin {
             ZM_PROFILE_SCOPE("3D");
             Renderer3D::EndScene();
         }
+
+        // ---------------- 2D and the screen UI: at once, or (a view's frame graph recording) as its pass
+        if (FrameRecording* recording = FrameRecording::GetActive(); recording && recording->Graph && recording->SceneTarget.IsValid())
+        {
+            struct Data2D
+            {
+                Scene* Owner;
+                glm::mat4 View, Projection;
+                glm::vec3 Camera;
+                float PixelSnap;
+                entt::entity TilePreviewEntity;
+                int TilePreviewLayer;
+                const std::vector<int>* TilePreviewTiles;
+                bool DeferUI, SkipEditorHidden, SkipEditorLocked, Parallax;
+            };
+            Data2D& d = recording->Graph->AllocateData<Data2D>();
+            d = { this, view, projection, cameraPosition, options.PixelSnap, options.TilePreviewEntity, options.TilePreviewLayer, options.TilePreviewTiles,
+                  options.DeferUI, options.SkipEditorHidden, options.SkipEditorLocked, options.Parallax };
+            const RenderGraphResource target = recording->SceneTarget;
+            recording->Graph->AddPass(
+                recording->Scenes > 1 ? "2D and UI (more scenes)" : "2D and UI", [&](RenderGraphBuilder& b) { b.ReadWrite(target); },
+                [p = &d, target](RenderGraphContext& ctx) {
+                ctx.BindTarget(target);
+                SceneRenderOptions o;
+                o.PixelSnap = p->PixelSnap;
+                o.TilePreviewEntity = p->TilePreviewEntity;
+                o.TilePreviewLayer = p->TilePreviewLayer;
+                o.TilePreviewTiles = p->TilePreviewTiles;
+                o.DeferUI = p->DeferUI;
+                o.SkipEditorHidden = p->SkipEditorHidden;
+                o.SkipEditorLocked = p->SkipEditorLocked;
+                o.Parallax = p->Parallax;
+                p->Owner->RenderScene2D(p->View, p->Projection, p->Camera, o);
+            });
+        }
+        else
+            RenderScene2D(view, projection, cameraPosition, options);
+    }
+
+    void Scene::RenderScene2D(const glm::mat4& view, const glm::mat4& projection, const glm::vec3& cameraPosition, const SceneRenderOptions& options)
+    {
+        const bool parallax = options.Parallax && !m_Registry.view<ParallaxComponent>().empty();
+        const uint64_t memoFrame = BeginRenderWorld(parallax);
+        std::function<const glm::mat4&(entt::entity)> world = [&](entt::entity e) -> const glm::mat4& {
+            return GetRenderWorld(e, parallax, cameraPosition, memoFrame);
+        };
+        // Inactive entities (and everything below them) are never drawn and their lights do not
+        // count. Editor scene view: entities hidden with the hierarchy's eye (and their subtrees)
+        // are skipped as well; the picking pass skips the locked ones, too.
+        // Without editor flags the active cache is used as it is (no copy of a big pool of
+        // switched-off entities every frame); nothing below rebuilds it.
+        EnsureActiveCache();
+        std::unordered_set<entt::entity> withEditorFlags;
+        if ((options.SkipEditorHidden || options.SkipEditorLocked) && !m_Registry.view<EditorMetadataComponent>().empty())
+            withEditorFlags = CollectRenderSkipped(options);
+        const std::unordered_set<entt::entity>& hidden = withEditorFlags.empty() ? m_InactiveInHierarchy : withEditorFlags;
+        auto skip = [&](entt::entity e) { return !hidden.empty() && hidden.contains(e); };
 
         // ---------------- 2D (sorted back-to-front for correct blending)
         ZM_PROFILE_SCOPE("2D and UI");

@@ -1050,18 +1050,21 @@ namespace Zamin {
             }
             else if (m_Target->GetSpecification().Width != renderSize.x || m_Target->GetSpecification().Height != renderSize.y)
                 m_Target->Resize(renderSize.x, renderSize.y);
-            m_Target->Bind();
-            // The scene's passes start from the renderers' default state, whatever the overlays of the last
-            // frame (splash cover, banner, fade, the display pass, the pause screen) left behind.
-            RenderCommand::SetDepthTest(true);
-            RenderCommand::SetDepthWrite(true);
-            RenderCommand::SetBlendMode(BlendMode::Alpha);
 
-            glm::vec4 clear = view->GetClearColor();
-            RenderCommand::SetClearColor({ std::pow(clear.r, 2.2f), std::pow(clear.g, 2.2f), std::pow(clear.b, 2.2f), clear.a });
-            RenderCommand::Clear();
+            // The frame is a render graph (ViewFrame): while the scenes update they record their passes (shadows,
+            // opaque, sky, transparent, 2D and UI - cleared first from the renderers' default state, whatever the
+            // overlays of the last frame left behind); temporal AA, post-processing and the overlays follow.
+            const glm::vec4 clear = view->GetClearColor();
+            ViewFrame::Desc frameDesc;
+            frameDesc.SceneTarget = m_Target;
+            frameDesc.ClearColor = { std::pow(clear.r, 2.2f), std::pow(clear.g, 2.2f), std::pow(clear.b, 2.2f), clear.a };
+            PixelPerfectView pixelView;
+            frameDesc.TemporalAA = post.TemporalAA && !(view->GetPixelPerfectView(pixelView) && pixelView.Upscale);
+            frameDesc.OutputSize = { area.Width, area.Height };
+            m_ViewFrame.BeginRecording(frameDesc);
             UpdateNetwork(ts);
             m_Scenes->OnUpdate(ts);
+            m_ViewFrame.EndRecording();
             RunUIAudit(area.Width, area.Height);
             RunSoakStats();
             RunMarkerScreenshot();
@@ -1074,6 +1077,7 @@ namespace Zamin {
             const bool viaDisplay = !adjustment.IsIdentity() || !Application::Get().GetRunInBackground();
             {
                 m_Target->Unbind();
+                RenderGraph& graph = m_ViewFrame.GetGraph();
                 if (viaDisplay)
                 {
                     if (!m_Display)
@@ -1102,42 +1106,54 @@ namespace Zamin {
                     RenderCommand::Clear();
                 }
                 RenderCommand::SetViewport(area.X, area.Y, area.Width, area.Height);
-                PostProcessInput input;
-                input.ColorTexture = m_Target->GetColorAttachmentRendererID(0);
-                input.Width = m_Target->GetSpecification().Width;
-                input.Height = m_Target->GetSpecification().Height;
-                input.DepthTexture = m_Target->GetDepthAttachmentRendererID();
-                input.Projection = view->GetLastProjection();
-                input.OutputWidth = area.Width;
-                input.OutputHeight = area.Height;
-                input.OutputOrigin = { (int)area.X, (int)area.Y };
-                input.DeltaTime = ts;
-                input.History = &m_PostHistory;
-                if (PixelPerfectView pixel; view->GetPixelPerfectView(pixel) && pixel.Upscale &&
-                                            pixel.RenderSize == glm::uvec2(input.Width, input.Height))
+                // The picture's part of the window (or of the player's own picture): what the graph writes last.
+                const RenderGraphResource screen = graph.ImportBoundTarget("Screen", area.Width, area.Height);
+                ViewFrame::PostDesc postDesc;
+                postDesc.Projection = view->GetLastProjection();
+                postDesc.OutputWidth = area.Width;
+                postDesc.OutputHeight = area.Height;
+                postDesc.OutputOrigin = { (int)area.X, (int)area.Y };
+                postDesc.DeltaTime = ts;
+                if (PixelPerfectView pixel; view->GetPixelPerfectView(pixel) && pixel.Upscale && pixel.RenderSize == renderSize)
                 {
-                    input.PixelZoom = pixel.Zoom;
-                    input.PixelOffset = PixelPerfect::GetUpscaleOffset(pixel);
+                    postDesc.PixelZoom = pixel.Zoom;
+                    postDesc.PixelOffset = PixelPerfect::GetUpscaleOffset(pixel);
                 }
-                PostProcessor::Apply(input, post, nullptr);
-                // A pixel-perfect game's UI: over the finished picture, at the screen's resolution.
-                m_Scenes->RenderDeferredUI();
-
-                // Debug drawing over the finished picture, depth tested against the scene.
-                if (view->GetPrimaryCameraEntity())
+                m_ViewFrame.AddPostProcessing(postDesc, post, screen);
+                // Over the finished picture: a pixel-perfect game's UI (at the screen's resolution), debug drawing
+                // depth tested against the scene, a fade between scenes.
+                struct OverlayData
                 {
-                    DebugDrawView debugView;
-                    debugView.View = view->GetLastView();
-                    debugView.Projection = view->GetLastProjection();
-                    debugView.Width = area.Width;
-                    debugView.Height = area.Height;
-                    debugView.DepthTexture = m_Target->GetDepthAttachmentRendererID();
-                    debugView.DepthWidth = m_Target->GetSpecification().Width;
-                    debugView.DepthHeight = m_Target->GetSpecification().Height;
-                    DebugDraw::Render(debugView);
-                }
-                // A fade between scenes covers the game's picture.
-                m_Scenes->RenderTransition(area.Width, area.Height);
+                    RuntimeLayer* Player;
+                    Scene* View;
+                    PlayerSettings::ViewportRect Area;
+                    RenderGraphResource SceneTarget, Screen;
+                };
+                const OverlayData overlay{ this, view, area, m_ViewFrame.GetSceneTarget(), screen };
+                graph.AddPass(
+                    "Overlays",
+                    [&](RenderGraphBuilder& b) {
+                    b.Read(overlay.SceneTarget);
+                    b.ReadWrite(overlay.Screen);
+                },
+                    [overlay](RenderGraphContext& ctx) {
+                    ctx.BindTarget(overlay.Screen);
+                    overlay.Player->m_Scenes->RenderDeferredUI();
+                    if (overlay.View->GetPrimaryCameraEntity())
+                    {
+                        DebugDrawView debugView;
+                        debugView.View = overlay.View->GetLastView();
+                        debugView.Projection = overlay.View->GetLastProjection();
+                        debugView.Width = overlay.Area.Width;
+                        debugView.Height = overlay.Area.Height;
+                        debugView.DepthTexture = ctx.GetDepthTexture(overlay.SceneTarget);
+                        debugView.DepthWidth = ctx.GetWidth(overlay.SceneTarget);
+                        debugView.DepthHeight = ctx.GetHeight(overlay.SceneTarget);
+                        DebugDraw::Render(debugView);
+                    }
+                    overlay.Player->m_Scenes->RenderTransition(overlay.Area.Width, overlay.Area.Height);
+                });
+                m_ViewFrame.Execute();
                 // The strips below are the player's own: over the whole window.
                 RenderCommand::SetViewport(0, 0, w, h);
                 RenderLoadBanner(w, h);
@@ -1180,7 +1196,7 @@ namespace Zamin {
             if (m_Scenes->GetActiveSceneSerial() != m_ActiveSerial)
             {
                 m_ActiveSerial = m_Scenes->GetActiveSceneSerial();
-                m_PostHistory.Reset(); // the new level adapts at once (not from the last one's brightness)
+                m_ViewFrame.ResetHistory(); // the new level adapts at once (not from the last one's brightness or picture)
             }
         }
 
@@ -1405,7 +1421,7 @@ namespace Zamin {
         // The finished frame before the last pass (gamma, brightness; the paused picture): RGBA8, the window's size.
         Ref<Framebuffer> m_Display;
         bool m_HasDisplayFrame = false;
-        PostProcessHistory m_PostHistory; // auto exposure: the screen's adapted brightness
+        ViewFrame m_ViewFrame{ "Player" }; // the frame's render graph; auto exposure's and temporal AA's history
         // ZAMIN_PLAYER_INPUT
         std::vector<std::pair<int, std::string>> m_ScriptedInput;
         std::vector<Key> m_ReleaseKeys;

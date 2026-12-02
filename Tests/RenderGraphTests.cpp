@@ -3,7 +3,10 @@
 // the jitter sequence, the jittered projection and the history rules of temporal anti-aliasing.
 #include "TestAssertions.h"
 #include <Zamin/Renderer/RenderGraph.h>
+#include <Zamin/Renderer/Quality.h>
 #include <Zamin/Renderer/TemporalAA.h>
+#include <Zamin/Scene/Scene.h>
+#include <Zamin/Scene/SceneSerializer.h>
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -396,4 +399,50 @@ TEST(TemporalAAMotionHistoryFindsMovedObjects)
     motion.EndFrame();
     CHECK(motion.FindPrevious(10, &meshA, 0) != nullptr);
     CHECK(motion.FindPrevious(7, &meshA, 0)->Model == moved);
+}
+
+TEST(TemporalAASceneSettingAndQualityLevels)
+{
+    // Off by default and not written into scene files that do not use it (old files stay byte for byte the same).
+    auto scene = CreateRef<Scene>();
+    CHECK(!scene->GetSettings().Post.TemporalAA);
+    std::string text = SceneSerializer(scene).SerializeToString();
+    CHECK(text.find("TemporalAA") == std::string::npos);
+    // Saved with the scene, the feedback clamped into its range when read.
+    scene->GetSettings().Post.TemporalAA = true;
+    scene->GetSettings().Post.TemporalAAFeedback = 0.95f;
+    text = SceneSerializer(scene).SerializeToString();
+    CHECK(text.find("\"TemporalAA\": true") != std::string::npos);
+    auto loaded = CreateRef<Scene>();
+    CHECK(SceneSerializer(loaded).DeserializeFromString(text));
+    CHECK(loaded->GetSettings().Post.TemporalAA);
+    CHECK_NEAR(loaded->GetSettings().Post.TemporalAAFeedback, 0.95f, 1e-6f);
+    const std::string key = "\"TemporalAAFeedback\": ";
+    const size_t at = text.find(key);
+    CHECK(at != std::string::npos);
+    std::string wild = text;
+    const size_t end = wild.find_first_of(",}\n", at + key.size());
+    wild.replace(at, end - at, key + "7");
+    auto clamped = CreateRef<Scene>();
+    CHECK(SceneSerializer(clamped).DeserializeFromString(wild));
+    CHECK(clamped->GetSettings().Post.TemporalAAFeedback == TemporalAA::MaxFeedback);
+    // Debug views that show values never blend frames.
+    CHECK(!PostProcessSettings::Neutral().TemporalAA);
+
+    // Quality levels: Low does not allow it, the others do; a level that forbids it turns the scene's off and says so.
+    const auto levels = QualitySettings::DefaultLevels();
+    CHECK(!levels[0].TemporalAA && levels[1].TemporalAA && levels[3].TemporalAA);
+    PostProcessSettings post;
+    post.TemporalAA = true;
+    CHECK(!levels[0].ApplyTo(post).TemporalAA && levels[3].ApplyTo(post).TemporalAA);
+    const auto limits = levels[0].DescribeLimits(ShadowSettings{}, post, 1.0f, 40.0f);
+    CHECK(std::find(limits.begin(), limits.end(), std::string("Temporal AA off")) != limits.end());
+    // Written only where it differs from the built-in level of that name; read back.
+    QualitySettings settings;
+    CHECK(settings.ToJson().find("TemporalAA") == std::string::npos);
+    settings.Levels[2].TemporalAA = false; // High
+    settings.Levels[0].TemporalAA = true;  // Low
+    QualitySettings back;
+    CHECK(QualitySettings::FromJson(settings.ToJson(), back));
+    CHECK(!back.Levels[2].TemporalAA && back.Levels[0].TemporalAA && back.Levels[3].TemporalAA);
 }

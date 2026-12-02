@@ -60,6 +60,7 @@ uniform mat4 u_PrevViewProj;
 uniform mat4 u_View;
 uniform mat4 u_PrevView;
 uniform float u_Feedback;
+uniform float u_ClipGamma; // how far (in standard deviations) the history may be from the neighbourhood's mean
 
 float Luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 vec3 Compress(vec3 c) { return c / (1.0 + Luma(c)); }
@@ -141,7 +142,7 @@ void main()
             vec3 history = Compress(max(texture(u_History, historyUV).rgb, vec3(0.0)));
             vec3 mean = m1 / 9.0;
             vec3 sigma = sqrt(max(m2 / 9.0 - mean * mean, vec3(0.0)));
-            history = FromYCoCg(ClipToBox(ToYCoCg(history), mean - 1.25 * sigma, mean + 1.25 * sigma));
+            history = FromYCoCg(ClipToBox(ToYCoCg(history), mean - u_ClipGamma * sigma, mean + u_ClipGamma * sigma));
             // The current sample counts less where none of this frame's texels is near the pixel (upscaling).
             float alpha = (1.0 - u_Feedback) * nearest;
             result = mix(history, current, clamp(alpha, 0.0, 1.0));
@@ -383,6 +384,9 @@ void main()
             s_Resolve->SetMat4("u_View", s.GetView());
             s_Resolve->SetMat4("u_PrevView", s.GetPreviousView());
             s_Resolve->SetFloat("u_Feedback", std::clamp(data.Input.Feedback, TemporalAA::MinFeedback, TemporalAA::MaxFeedback));
+            // Upscaling: the 3x3 render texels around a pixel cover more than its neighbourhood (and miss thin features
+            // the jitter only hits now and then): the history may stray further before it is clipped.
+            s_Resolve->SetFloat("u_ClipGamma", 1.25f * std::max(1.0f, float(s.GetOutputSize().x) / float(std::max(1u, s.GetRenderSize().x))));
             RenderCommand::DrawArrays(3);
             Renderer::GetStats().DrawCalls++;
             for (uint32_t unit = 0; unit < 5; unit++)

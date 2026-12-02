@@ -36,6 +36,7 @@ namespace Zamin {
         bool Bloom = true;
         bool FXAA = true;
         bool AutoExposure = true;
+        bool TemporalAA = true;  // temporal anti-aliasing / upscaling (PostProcessSettings::TemporalAA)
 
         // x the scene's render scale (the result stays within the renderer's limits).
         float RenderScale = 1.0f;

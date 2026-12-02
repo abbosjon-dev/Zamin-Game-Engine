@@ -135,6 +135,7 @@ namespace Zamin {
         out.Bloom = out.Bloom && Bloom;
         out.FXAA = out.FXAA && FXAA;
         out.AutoExposure = out.AutoExposure && AutoExposure;
+        out.TemporalAA = out.TemporalAA && TemporalAA;
         return out;
     }
 
@@ -172,6 +173,7 @@ namespace Zamin {
         if (post.Bloom && !Bloom) lines.push_back("Bloom off");
         if (post.FXAA && !FXAA) lines.push_back("FXAA off");
         if (post.AutoExposure && !AutoExposure) lines.push_back("Auto exposure off");
+        if (post.TemporalAA && !TemporalAA) lines.push_back("Temporal AA off");
         if (RenderScale != 1.0f)
             lines.push_back(std::format("Render scale x{:.2f} -> x{:.2f}", renderScale, ApplyRenderScale(renderScale)));
         return lines;
@@ -197,6 +199,7 @@ namespace Zamin {
         low.Bloom = false;
         low.FXAA = false;
         low.AutoExposure = false;
+        low.TemporalAA = false;
         low.RenderScale = 0.75f;
         low.Anisotropy = 1;
         low.TextureQuality = 1;
@@ -271,6 +274,7 @@ namespace Zamin {
 
     std::string QualitySettings::ToJson() const
     {
+        const std::vector<QualityLevel> builtIn = DefaultLevels();
         json levels = json::array();
         for (const QualityLevel& l : Levels)
         {
@@ -291,6 +295,14 @@ namespace Zamin {
             });
             if (l.TextureBudgetMiB > 0)
                 levels.back()["TextureBudgetMiB"] = l.TextureBudgetMiB;
+            // Temporal AA only when it differs from the built-in level of the same name (allowed for others): the
+            // files written before it existed stay as they were.
+            bool builtInTemporal = true;
+            for (const QualityLevel& b : builtIn)
+                if (StringUtils::ToLower(b.Name) == StringUtils::ToLower(l.Name))
+                    builtInTemporal = b.TemporalAA;
+            if (l.TemporalAA != builtInTemporal)
+                levels.back()["TemporalAA"] = l.TemporalAA;
         }
         const bool valid = DefaultLevel >= 0 && DefaultLevel < (int)Levels.size();
         return json{ { "Default", valid ? Levels[(size_t)DefaultLevel].Name : std::string() }, { "Levels", levels } }.dump(4);
@@ -336,6 +348,7 @@ namespace Zamin {
                 readBool("Bloom", level.Bloom);
                 readBool("FXAA", level.FXAA);
                 readBool("AutoExposure", level.AutoExposure);
+                readBool("TemporalAA", level.TemporalAA);
                 readFloat("RenderScale", level.RenderScale);
                 readInt("Anisotropy", level.Anisotropy);
                 readInt("TextureQuality", level.TextureQuality);

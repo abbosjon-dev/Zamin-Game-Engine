@@ -17,6 +17,7 @@ namespace Zamin {
 
     namespace {
         uint64_t s_FrameCounter = 0;
+        bool s_RendererShutDown = false; // graphs kept past the renderer (and its GL context) delete no GL objects
         const std::string s_Empty;
 
         bool IsDepth(FramebufferTextureFormat format)
@@ -150,6 +151,8 @@ namespace Zamin {
 
         ~TimerState()
         {
+            if (s_RendererShutDown)
+                return;
             for (Frame& f : InFlight)
                 if (!f.Queries.empty())
                     GL::DeleteQueries((GLsizei)f.Queries.size(), f.Queries.data());
@@ -607,6 +610,7 @@ namespace Zamin {
             return false;
         }
         ZM_PROFILE_SCOPE("Render graph");
+        s_RendererShutDown = false; // (running a graph: the renderer is up)
         GLint framebuffer = 0;
         glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &framebuffer);
         m_BoundFramebuffer = uint32_t(framebuffer);
@@ -1167,6 +1171,7 @@ void main()
 
     void RenderGraphDebug::Shutdown()
     {
+        s_RendererShutDown = true;
         DebugState& d = Debug();
         d.Picture.reset();
         d.FloatView.reset();

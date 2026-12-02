@@ -9,6 +9,7 @@
 #include "Zamin/Renderer/FoliageBatch.h"
 #include "Zamin/Renderer/WorldHLODBatch.h"
 #include "Zamin/Renderer/Buffer.h"
+#include "Zamin/Renderer/ViewFrame.h"
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -573,6 +574,52 @@ void main()
 }
 )";
 
+        // Motion vectors of a mesh that moved (temporal AA): where each fragment is this frame and was last frame, in
+        // screen UV (unjittered); drawn with the jittered camera so its depth matches the opaque pass.
+        const char* s_VelocityVS = R"(#version 410 core
+layout(location = 0) in vec3 a_Position;
+#ifdef SKINNED
+layout(location = 3) in ivec4 a_Joints;
+layout(location = 4) in vec4 a_Weights;
+uniform mat4 u_Joints[MAX_JOINTS];
+uniform mat4 u_PrevJoints[MAX_JOINTS];
+#endif
+uniform mat4 u_Model;
+uniform mat4 u_PrevModel;
+uniform mat4 u_ViewProjection;
+uniform mat4 u_CurrentViewProjection;
+uniform mat4 u_PrevViewProjection;
+out vec4 v_Current;
+out vec4 v_Previous;
+void main()
+{
+    vec4 p = vec4(a_Position, 1.0), q = p;
+#ifdef SKINNED
+    mat4 skin = a_Weights.x * u_Joints[a_Joints.x] + a_Weights.y * u_Joints[a_Joints.y]
+              + a_Weights.z * u_Joints[a_Joints.z] + a_Weights.w * u_Joints[a_Joints.w];
+    mat4 prevSkin = a_Weights.x * u_PrevJoints[a_Joints.x] + a_Weights.y * u_PrevJoints[a_Joints.y]
+                  + a_Weights.z * u_PrevJoints[a_Joints.z] + a_Weights.w * u_PrevJoints[a_Joints.w];
+    p = skin * p;
+    q = prevSkin * q;
+#endif
+    vec4 world = u_Model * p;
+    v_Current = u_CurrentViewProjection * world;
+    v_Previous = u_PrevViewProjection * (u_PrevModel * q);
+    gl_Position = u_ViewProjection * world;
+}
+)";
+        const char* s_VelocityFS = R"(#version 410 core
+layout(location = 0) out vec4 o_Velocity;
+in vec4 v_Current;
+in vec4 v_Previous;
+void main()
+{
+    vec2 current = v_Current.xy / v_Current.w * 0.5 + 0.5;
+    vec2 previous = v_Previous.xy / v_Previous.w * 0.5 + 0.5;
+    o_Velocity = vec4(current - previous, 0.0, 1.0);
+}
+)";
+
         // Shader source with the variant's defines after the #version line.
         std::string Variant(const char* src, bool skinned, bool alphaTest = false, bool instanced = false, bool terrain = false)
         {
@@ -893,6 +940,7 @@ void main()
             Ref<Shader> CutoutShadowShader, SkinnedCutoutShadowShader, InstancedCutoutShadowShader; // alpha tested casters
             Ref<Shader> SkyShader;
             Ref<Shader> GridShader;
+            Ref<Shader> VelocityShader, SkinnedVelocityShader; // temporal AA's motion vectors
             Ref<Texture2D> WhiteTexture;
             Ref<Framebuffer> ShadowMap;
             uint32_t ShadowMapSize = 4096; // ShadowSettings::AtlasSize of the last frame with shadows
@@ -941,6 +989,8 @@ void main()
                                                              Variant(s_ShadowFS, false, true));
         s_Data->SkyShader = Shader::Create("Renderer3D_Sky", s_SkyVS, s_SkyFS);
         s_Data->GridShader = Shader::Create("Editor_Grid", s_GridVS, s_GridFS);
+        s_Data->VelocityShader = Shader::Create("Renderer3D_Velocity", Variant(s_VelocityVS, false), s_VelocityFS);
+        s_Data->SkinnedVelocityShader = Shader::Create("Renderer3D_Velocity_Skinned", Variant(s_VelocityVS, true), s_VelocityFS);
 
         // The mesh shaders read the frame's values from one uniform buffer; their texture units never change.
         s_Data->FrameUniformBuffer = UniformBuffer::Create((uint32_t)sizeof(FrameUniforms), FrameBlockBinding);
@@ -978,8 +1028,11 @@ void main()
         s_Data->InstanceScratch.reserve(MaxInstancesPerDraw);
     }
 
+    static void ReleaseScenePackets();
+
     void Renderer3D::Shutdown()
     {
+        ReleaseScenePackets(); // (they hold textures and meshes of the last frame: freed while the context lives)
         WorldHLODBatch::OnRendererShutdown(); // a batch that outlives the renderer frees nothing of the GL context
         delete s_Data;
         s_Data = nullptr;
@@ -1372,6 +1425,67 @@ void main()
         float TexelWorld[ShadowSettings::MaxCascades]{ 0.05f, 0.05f, 0.05f, 0.05f };
         float Depth[ShadowSettings::MaxCascades]{ 0.0f, 0.0f, 0.0f, 0.0f }; // the light-space box's depth (how far a shadow can reach)
     };
+
+    namespace {
+    // What the passes of one 3D scene share (Renderer3D::EndScene's stages): worked out once by PrepareStages.
+        struct StageState
+        {
+            glm::mat4 ViewProj{ 1.0f };
+            ShadowSettings Shadow;
+            SkySettings Sky;
+            bool Shadows = false, WireOnly = false, Culling = true, FoliageCulled = false;
+            CascadeData Cascades;
+            std::vector<SurfaceState> States;  // per queued mesh
+            std::vector<uint8_t> Visible;      // per queued mesh: inside the camera's frustum
+            std::vector<size_t> Transparent;   // the transparent meshes in drawing order
+        };
+        StageState s_Stage;
+
+    // A 3D scene recorded into a view's frame graph: its camera, environment, queue and stage state, waiting for its
+    // passes. Each pass swaps it into the renderer, runs its stage and swaps it back out (the lists move, nothing is
+    // copied); packets are reused frame after frame.
+        struct ScenePacket
+        {
+            glm::mat4 View{ 1.0f }, Projection{ 1.0f };
+            glm::vec3 CameraPosition{ 0.0f };
+            SceneEnvironment Environment;
+            std::vector<DrawItem> Queue;
+            bool GridSubmitted = false;
+            int GridPlane = 0;
+            GridSettings Grid;
+            StageState Stage;
+        // Temporal AA: the meshes that moved since the last frame (queue index, last frame's transform and joints).
+            struct Moved
+            {
+                size_t Item;
+                glm::mat4 PrevModel;
+                uint32_t JointOffset, JointCount;
+            };
+            std::vector<Moved> Velocity;
+            std::vector<glm::mat4> VelocityJoints;
+            bool InUse = false;
+        };
+        std::vector<std::unique_ptr<ScenePacket>> s_Packets;
+
+        void SwapPacket(ScenePacket& packet)
+        {
+            std::swap(s_Data->View, packet.View);
+            std::swap(s_Data->Projection, packet.Projection);
+            std::swap(s_Data->CameraPosition, packet.CameraPosition);
+            std::swap(s_Data->Environment, packet.Environment);
+            std::swap(s_Data->Queue, packet.Queue);
+            std::swap(s_Data->GridSubmitted, packet.GridSubmitted);
+            std::swap(s_Data->GridPlane, packet.GridPlane);
+            std::swap(s_Data->Grid, packet.Grid);
+            std::swap(s_Stage, packet.Stage);
+        }
+    }
+
+    static void ReleaseScenePackets()
+    {
+        s_Packets.clear();
+        s_Stage = StageState{};
+    }
 
     static glm::mat4 FitLightToSphere(const glm::vec3& dir, const glm::vec3& center, float radius, float cascadeSize, float& texelWorld)
     {
@@ -1805,32 +1919,70 @@ void main()
         }
     }
 
-    void Renderer3D::EndScene()
+    // Packed foliage culling (each batch once per scene): CPU or GPU compute, per LOD, minus the HLOD cells.
+    static void CullFoliage(StageState& st, std::span<const Frustum> shadowVolumes)
     {
+        auto& stats = Renderer::GetStats();
+        const glm::mat4& viewProj = st.ViewProj;
+        const bool culling = st.Culling;
+        st.FoliageCulled = true;
+        ZM_PROFILE_SCOPE("Foliage culling");
+        const Frustum cameraFrustum = Frustum::FromViewProjection(viewProj);
+        static std::unordered_set<FoliageBatch*> prepared;
+        prepared.clear();
+        for (const auto& item : s_Data->Queue)
+        {
+            if (!item.Foliage || !prepared.insert(item.Foliage.get()).second) continue;
+            item.Foliage->Cull(cameraFrustum, s_Data->CameraPosition, culling, shadowVolumes);
+            const auto& f = item.Foliage->GetStats();
+            stats.FoliageBatches++;
+            stats.FoliageGPUBatches += f.GPU ? 1 : 0;
+            stats.FoliageInstances += f.Instances;
+            if (f.CountsAvailable)
+            {
+                stats.FoliageNear += f.Near;
+                stats.FoliageFar += f.Far;
+                stats.FoliageShadowInstances += f.ShadowNear + f.ShadowFar;
+            }
+            stats.FoliageHLODInstances += f.HLODInstances;
+            stats.FoliageHLODCells += f.HLODCellsDrawn;
+            stats.FoliageHLODFadingCells += f.HLODCellsFading;
+            stats.FoliageCullCPUMilliseconds += float(f.CullCPUMilliseconds);
+            if (f.GPU && f.GPUTimeAvailable) stats.FoliageCullGPUMilliseconds += float(f.CullGPUMilliseconds);
+        }
+    }
+
+    // What every pass of a 3D scene needs, worked out before any of them draws: the surface states, frustum culling,
+    // the textures' wanted mips, the transparent order (and the editor's records of it), the selection's silhouettes.
+    static void PrepareStages()
+    {
+        StageState& st = s_Stage;
         auto& env = s_Data->Environment;
         auto& stats = Renderer::GetStats();
-        const glm::mat4 viewProj = s_Data->Projection * s_Data->View;
-        ShadowSettings shadowSettings = env.Shadows;
-        shadowSettings.Sanitize();
-        SkySettings skySettings = env.Sky;
-        skySettings.Sanitize();
-
-        bool shadows = env.HasSun && env.Sun.CastShadows && !s_Data->Queue.empty();
-        CascadeData cascades;
+        st.ViewProj = s_Data->Projection * s_Data->View;
+        const glm::mat4& viewProj = st.ViewProj;
+        st.Shadow = env.Shadows;
+        st.Shadow.Sanitize();
+        st.Sky = env.Sky;
+        st.Sky.Sanitize();
+        st.Shadows = env.HasSun && env.Sun.CastShadows && !s_Data->Queue.empty();
+        st.Cascades = CascadeData{};
+        st.FoliageCulled = false;
 
         // Editor view: meshes drawn as their triangle edges only (see the ID pass below).
-        const bool wireOnly = env.Wireframe == WireframeMode::Wire && !s_Data->Queue.empty();
+        st.WireOnly = env.Wireframe == WireframeMode::Wire && !s_Data->Queue.empty();
         // How each queued mesh is drawn (pass, culling, shadow), once for every pass below.
         // (These lists are kept between frames: a frame allocates nothing once they have grown.)
-        static std::vector<SurfaceState> states;
+        std::vector<SurfaceState>& states = st.States;
         states.clear();
         states.reserve(s_Data->Queue.size());
         for (const DrawItem& item : s_Data->Queue)
-            states.push_back(GetSurfaceState(item.Mat, item.Transform, item.CastShadows));
+            states.push_back(Renderer3D::GetSurfaceState(item.Mat, item.Transform, item.CastShadows));
 
         // Frustum culling: what the camera sees (the shadow casters are culled per cascade below).
-        const bool culling = s_Data->FrustumCulling;
-        static std::vector<uint8_t> visible;
+        st.Culling = s_Data->FrustumCulling;
+        const bool culling = st.Culling;
+        std::vector<uint8_t>& visible = st.Visible;
         visible.assign(s_Data->Queue.size(), 1);
         if (culling)
         {
@@ -1846,36 +1998,74 @@ void main()
         // Texture residency: the mip level the visible surfaces' textures need (TextureStreaming).
         NoteStreamedTextures(visible);
 
-        // Packed foliage culling (each batch once per scene): CPU or GPU compute, per LOD, minus the HLOD cells.
-        bool foliageCulled = false;
-        auto CullFoliage = [&](std::span<const Frustum> shadowVolumes) {
-            foliageCulled = true;
-            ZM_PROFILE_SCOPE("Foliage culling");
-            const Frustum cameraFrustum = Frustum::FromViewProjection(viewProj);
-            static std::unordered_set<FoliageBatch*> prepared;
-            prepared.clear();
-            for (const auto& item : s_Data->Queue)
+        // Transparent surfaces: the order they are drawn in (by priority, back to front), known before anything is drawn.
+        std::vector<Renderer3D::TransparentSortItem> sortItems;
+        static std::vector<size_t> transparent;
+        transparent.clear();
+        st.Transparent.clear();
+        s_Data->LastTransparent.clear();
+        s_Data->LastTransparentViewProjection = viewProj;
+        for (size_t i = 0; i < s_Data->Queue.size(); i++)
+        {
+            const DrawItem& item = s_Data->Queue[i];
+            if (item.Mat.BlendMode != MaterialBlendMode::Transparent || !visible[i]) continue;
+            const AABB& bounds = item.MeshRef->GetBounds();
+            transparent.push_back(i);
+            sortItems.push_back({ glm::vec3(item.Transform * glm::vec4((bounds.Min + bounds.Max) * 0.5f, 1.0f)), item.Mat.SortPriority });
+        }
+        if (!transparent.empty())
+        {
+            const bool perspective = s_Data->Projection[3][3] == 0.0f;
+            const glm::vec3 eye = glm::vec3(glm::inverse(s_Data->View)[3]);
+            for (size_t order : Renderer3D::SortTransparent(s_Data->View, perspective, sortItems))
             {
-                if (!item.Foliage || !prepared.insert(item.Foliage.get()).second) continue;
-                item.Foliage->Cull(cameraFrustum, s_Data->CameraPosition, culling, shadowVolumes);
-                const auto& f = item.Foliage->GetStats();
-                stats.FoliageBatches++;
-                stats.FoliageGPUBatches += f.GPU ? 1 : 0;
-                stats.FoliageInstances += f.Instances;
-                if (f.CountsAvailable)
-                {
-                    stats.FoliageNear += f.Near;
-                    stats.FoliageFar += f.Far;
-                    stats.FoliageShadowInstances += f.ShadowNear + f.ShadowFar;
-                }
-                stats.FoliageHLODInstances += f.HLODInstances;
-                stats.FoliageHLODCells += f.HLODCellsDrawn;
-                stats.FoliageHLODFadingCells += f.HLODCellsFading;
-                stats.FoliageCullCPUMilliseconds += float(f.CullCPUMilliseconds);
-                if (f.GPU && f.GPUTimeAvailable) stats.FoliageCullGPUMilliseconds += float(f.CullGPUMilliseconds);
+                const DrawItem& item = s_Data->Queue[transparent[order]];
+                const Renderer3D::TransparentSortItem& key = sortItems[order];
+                const float distance = perspective ? glm::length(key.Center - eye) : -(s_Data->View * glm::vec4(key.Center, 1.0f)).z;
+                s_Data->LastTransparent.push_back({ item.EntityID, key.Center, key.Priority, distance });
+                st.Transparent.push_back(transparent[order]);
             }
-        };
+        }
+        if (s_Data->Capturing && !s_Data->CaptureIDs.empty())
+            for (const DrawItem& item : s_Data->Queue)
+            {
+                if (!s_Data->CaptureIDs.contains(item.EntityID))
+                    continue;
+                // Visible packed selection comes from the exact entity-ID attachment. Avoid
+                // thousands of CPU-expanded silhouette draws; occluded packed outlines are omitted.
+                if (item.Foliage || item.WorldHLOD) continue;
+                Renderer3D::CapturedDraw draw;
+                draw.MeshRef = item.MeshRef;
+                draw.Transform = item.Transform;
+                draw.EntityID = item.EntityID;
+                draw.Joints = item.Joints;
+                if (item.Mat.BlendMode == MaterialBlendMode::Cutout)
+                {
+                    draw.AlphaMap = item.Mat.AlbedoMap;
+                    draw.AlbedoAlpha = item.Mat.Albedo.a;
+                    draw.AlphaCutoff = item.Mat.AlphaCutoff;
+                    draw.Tiling = item.Mat.Tiling;
+                    draw.Offset = item.Mat.Offset;
+                }
+                s_Data->Captured.push_back(std::move(draw));
+            }
+        s_Data->EndSceneCount++;
+    }
 
+    static void StageShadows()
+    {
+        StageState& st = s_Stage;
+        [[maybe_unused]] auto& env = s_Data->Environment;
+        [[maybe_unused]] auto& stats = Renderer::GetStats();
+        [[maybe_unused]] const glm::mat4& viewProj = st.ViewProj;
+        [[maybe_unused]] const ShadowSettings& shadowSettings = st.Shadow;
+        [[maybe_unused]] const SkySettings& skySettings = st.Sky;
+        [[maybe_unused]] const bool shadows = st.Shadows;
+        [[maybe_unused]] CascadeData& cascades = st.Cascades;
+        [[maybe_unused]] const bool wireOnly = st.WireOnly;
+        [[maybe_unused]] const bool culling = st.Culling;
+        [[maybe_unused]] std::vector<SurfaceState>& states = st.States;
+        [[maybe_unused]] std::vector<uint8_t>& visible = st.Visible;
         // ---------------- shadow pass (cascades rendered into tiles of the atlas)
         if (shadows)
         {
@@ -1893,7 +2083,7 @@ void main()
                 Frustum volumes[ShadowSettings::MaxCascades];
                 for (int c = 0; c < cascades.Count; c++)
                     volumes[c] = Frustum::FromViewProjection(cascades.LightSpace[c]);
-                CullFoliage(std::span<const Frustum>(volumes, size_t(cascades.Count)));
+                CullFoliage(st, std::span<const Frustum>(volumes, size_t(cascades.Count)));
             }
             s_Data->ShadowMap->Bind();
             RenderCommand::SetDepthWrite(true);
@@ -1917,8 +2107,8 @@ void main()
                 // cannot get there draws nothing anyone sees.
                 const bool byView = culling && s_ShadowReceiverCulling;
                 const float margin = cascades.TexelWorld[c] * (shadowSettings.NormalBias * 3.5f + 4.0f);
-                const Frustum receivers = byView ? GetShadowReceiverVolume(s_Data->View, viewProj, c == 0 ? 0.0f : cascades.Splits[c - 1],
-                                                                           cascades.Splits[c], margin)
+                const Frustum receivers = byView ? Renderer3D::GetShadowReceiverVolume(s_Data->View, viewProj, c == 0 ? 0.0f : cascades.Splits[c - 1],
+                                                                                       cascades.Splits[c], margin)
                                                  : Frustum{};
                 const glm::vec3 lightDir = glm::normalize(env.Sun.Direction);
                 const uint32_t culledBefore = stats.CulledShadowCasterCount;
@@ -1933,7 +2123,7 @@ void main()
                         stats.CulledShadowCasterCount++;
                         continue;
                     }
-                    if (byView && !ShadowReachesVolume(s_Data->Queue[i].WorldBounds, lightDir, cascades.Depth[c], receivers))
+                    if (byView && !Renderer3D::ShadowReachesVolume(s_Data->Queue[i].WorldBounds, lightDir, cascades.Depth[c], receivers))
                     {
                         stats.CulledShadowCasterCount++;
                         stats.CulledShadowByViewCount++;
@@ -1949,7 +2139,7 @@ void main()
                 const bool instancing = s_Data->Instancing;
                 static FlatBatches batches; // (kept between frames: no allocations)
                 GroupInstances(
-                    casters.size(), MaxInstancesPerDraw,
+                    casters.size(), Renderer3D::MaxInstancesPerDraw,
                     [&](size_t k) { return instancing && !s_Data->Queue[casters[k]].MeshRef->IsSkinned() && !s_Data->Queue[casters[k]].Foliage; },
                     [&](size_t k) {
                     const DrawItem& item = s_Data->Queue[casters[k]];
@@ -1957,10 +2147,10 @@ void main()
                     return HashCombine(h, states[casters[k]].AlphaTestedShadow ? std::hash<const void*>()(item.Mat.AlbedoMap.get()) : 0);
                 },
                     [&](size_t x, size_t y) {
-                        bool alpha = states[casters[x]].AlphaTestedShadow;
-                        return alpha == states[casters[y]].AlphaTestedShadow &&
-                               SameShadowCaster(s_Data->Queue[casters[x]], s_Data->Queue[casters[y]], alpha);
-                    },
+                    bool alpha = states[casters[x]].AlphaTestedShadow;
+                    return alpha == states[casters[y]].AlphaTestedShadow &&
+                           SameShadowCaster(s_Data->Queue[casters[x]], s_Data->Queue[casters[y]], alpha);
+                },
                     batches);
                 for (size_t b = 0; b < batches.Count(); b++)
                 {
@@ -2009,8 +2199,24 @@ void main()
             }
             RenderCommand::RestoreRenderTarget();
         }
+    }
 
-        if(!foliageCulled)CullFoliage({});
+    static void StageOpaque()
+    {
+        StageState& st = s_Stage;
+        [[maybe_unused]] auto& env = s_Data->Environment;
+        [[maybe_unused]] auto& stats = Renderer::GetStats();
+        [[maybe_unused]] const glm::mat4& viewProj = st.ViewProj;
+        [[maybe_unused]] const ShadowSettings& shadowSettings = st.Shadow;
+        [[maybe_unused]] const SkySettings& skySettings = st.Sky;
+        [[maybe_unused]] const bool shadows = st.Shadows;
+        [[maybe_unused]] CascadeData& cascades = st.Cascades;
+        [[maybe_unused]] const bool wireOnly = st.WireOnly;
+        [[maybe_unused]] const bool culling = st.Culling;
+        [[maybe_unused]] std::vector<SurfaceState>& states = st.States;
+        [[maybe_unused]] std::vector<uint8_t>& visible = st.Visible;
+        if (!st.FoliageCulled)
+            CullFoliage(st, {});
 
         // ---------------- main pass
         if (!s_Data->Queue.empty())
@@ -2064,7 +2270,7 @@ void main()
             // Meshes that share the mesh, the material and the facing are drawn as instances of one
             // call (in the order of the first of them; alone they are drawn as before).
             static std::vector<size_t> passItems;
-            static std::vector<InstanceCandidate> candidates;
+            static std::vector<Renderer3D::InstanceCandidate> candidates;
             for (SurfaceState::Pass pass : { SurfaceState::Pass::Opaque, SurfaceState::Pass::Cutout })
             {
                 passItems.clear();
@@ -2077,7 +2283,7 @@ void main()
                     candidates.push_back({ item.MeshRef.get(), &item.Mat, item.MeshRef->IsSkinned() || bool(item.Surface) || bool(item.Foliage) || bool(item.WorldHLOD), states[i].Mirrored });
                 }
                 static FlatBatches batches;
-                BuildInstanceBatchesFlat(candidates, MaxInstancesPerDraw, batches);
+                BuildInstanceBatchesFlat(candidates, Renderer3D::MaxInstancesPerDraw, batches);
                 for (size_t b = 0; b < batches.Count(); b++)
                 {
                     const std::span<const size_t> batch = batches.Batch(b);
@@ -2092,7 +2298,22 @@ void main()
             RenderCommand::SetWireframe(false);
             RenderCommand::SetCullMode(CullMode::None);
         }
+    }
 
+    static void StageSky()
+    {
+        StageState& st = s_Stage;
+        [[maybe_unused]] auto& env = s_Data->Environment;
+        [[maybe_unused]] auto& stats = Renderer::GetStats();
+        [[maybe_unused]] const glm::mat4& viewProj = st.ViewProj;
+        [[maybe_unused]] const ShadowSettings& shadowSettings = st.Shadow;
+        [[maybe_unused]] const SkySettings& skySettings = st.Sky;
+        [[maybe_unused]] const bool shadows = st.Shadows;
+        [[maybe_unused]] CascadeData& cascades = st.Cascades;
+        [[maybe_unused]] const bool wireOnly = st.WireOnly;
+        [[maybe_unused]] const bool culling = st.Culling;
+        [[maybe_unused]] std::vector<SurfaceState>& states = st.States;
+        [[maybe_unused]] std::vector<uint8_t>& visible = st.Visible;
         // ---------------- sky (drawn behind everything, depth = far plane)
         if (env.DrawSky)
         {
@@ -2129,7 +2350,22 @@ void main()
             RenderCommand::SetDepthWrite(true);
             stats.DrawCalls++;
         }
+    }
 
+    static void StageGrid()
+    {
+        StageState& st = s_Stage;
+        [[maybe_unused]] auto& env = s_Data->Environment;
+        [[maybe_unused]] auto& stats = Renderer::GetStats();
+        [[maybe_unused]] const glm::mat4& viewProj = st.ViewProj;
+        [[maybe_unused]] const ShadowSettings& shadowSettings = st.Shadow;
+        [[maybe_unused]] const SkySettings& skySettings = st.Sky;
+        [[maybe_unused]] const bool shadows = st.Shadows;
+        [[maybe_unused]] CascadeData& cascades = st.Cascades;
+        [[maybe_unused]] const bool wireOnly = st.WireOnly;
+        [[maybe_unused]] const bool culling = st.Culling;
+        [[maybe_unused]] std::vector<SurfaceState>& states = st.States;
+        [[maybe_unused]] std::vector<uint8_t>& visible = st.Visible;
         // ---------------- editor grid (blended over the opaque scene, under the transparent one)
         RenderCommand::SetBlendMode(BlendMode::Alpha);
         if (s_Data->GridSubmitted)
@@ -2137,43 +2373,38 @@ void main()
             // Only a guide: the grid keeps the entity IDs as they are (a click on a line over the
             // ground still picks the ground).
             RenderCommand::SetColorWrite(1, false);
-            DrawGrid(s_Data->View, s_Data->Projection, s_Data->CameraPosition, s_Data->GridPlane, s_Data->Grid);
+            Renderer3D::DrawGrid(s_Data->View, s_Data->Projection, s_Data->CameraPosition, s_Data->GridPlane, s_Data->Grid);
             if (!wireOnly)
                 RenderCommand::SetColorWrite(1, true);
         }
+    }
 
-        // ---------------- transparent surfaces: over the opaque scene and the sky, by priority and
-        // back to front (by the center of their bounds), depth tested but not written (what is
-        // behind them stays visible). Output is premultiplied by alpha.
+    static void StageTransparent()
+    {
+        StageState& st = s_Stage;
+        [[maybe_unused]] auto& env = s_Data->Environment;
+        [[maybe_unused]] auto& stats = Renderer::GetStats();
+        [[maybe_unused]] const glm::mat4& viewProj = st.ViewProj;
+        [[maybe_unused]] const ShadowSettings& shadowSettings = st.Shadow;
+        [[maybe_unused]] const SkySettings& skySettings = st.Sky;
+        [[maybe_unused]] const bool shadows = st.Shadows;
+        [[maybe_unused]] CascadeData& cascades = st.Cascades;
+        [[maybe_unused]] const bool wireOnly = st.WireOnly;
+        [[maybe_unused]] const bool culling = st.Culling;
+        [[maybe_unused]] std::vector<SurfaceState>& states = st.States;
+        [[maybe_unused]] std::vector<uint8_t>& visible = st.Visible;
         ZM_PROFILE_SCOPE("Transparent surfaces");
-        std::vector<TransparentSortItem> sortItems;
-        static std::vector<size_t> transparent;
-        transparent.clear();
-        s_Data->LastTransparent.clear();
-        s_Data->LastTransparentViewProjection = viewProj;
-        for (size_t i = 0; i < s_Data->Queue.size(); i++)
-        {
-            const DrawItem& item = s_Data->Queue[i];
-            if (item.Mat.BlendMode != MaterialBlendMode::Transparent || !visible[i]) continue;
-            const AABB& bounds = item.MeshRef->GetBounds();
-            transparent.push_back(i);
-            sortItems.push_back({ glm::vec3(item.Transform * glm::vec4((bounds.Min + bounds.Max) * 0.5f, 1.0f)), item.Mat.SortPriority });
-        }
+        const std::vector<size_t>& transparent = st.Transparent;
         if (!transparent.empty())
         {
             RenderCommand::SetBlendMode(BlendMode::Premultiplied);
             RenderCommand::SetDepthWrite(false);
             RenderCommand::SetWireframe(wireOnly);
-            bool perspective = s_Data->Projection[3][3] == 0.0f;
-            glm::vec3 eye = glm::vec3(glm::inverse(s_Data->View)[3]);
-            for (size_t order : SortTransparent(s_Data->View, perspective, sortItems))
+            for (size_t index : transparent)
             {
-                const DrawItem& item = s_Data->Queue[transparent[order]];
-                const SurfaceState& state = states[transparent[order]];
+                const DrawItem& item = s_Data->Queue[index];
+                const SurfaceState& state = states[index];
                 stats.TransparentCount++;
-                const TransparentSortItem& key = sortItems[order];
-                float distance = perspective ? glm::length(key.Center - eye) : -(s_Data->View * glm::vec4(key.Center, 1.0f)).z;
-                s_Data->LastTransparent.push_back({ item.EntityID, key.Center, key.Priority, distance });
                 if (state.TwoSidedBlend)
                 {
                     // the far (inner) side first, then the near one over it
@@ -2192,6 +2423,7 @@ void main()
             RenderCommand::SetCullMode(CullMode::None);
             RenderCommand::SetDepthWrite(true);
         }
+
 
         // ---------------- editor: the triangle edges over the shaded picture (pulled a little
         // towards the camera so they win the depth test against their own surfaces)
@@ -2215,39 +2447,262 @@ void main()
             RenderCommand::SetWireframe(false);
             RenderCommand::SetDepthWrite(true);
         }
+    }
 
-        // the defaults everything else (2D, overlays, ImGui) expects
+    // The defaults everything else (2D, overlays, ImGui) expects; the queue is done.
+    static void FinishStages()
+    {
+        const bool wireOnly = s_Stage.WireOnly;
         if (wireOnly)
             RenderCommand::SetColorWrite(1, true);
         RenderCommand::SetBlendMode(BlendMode::Alpha);
         RenderCommand::SetCullMode(CullMode::None);
         RenderCommand::SetDepthWrite(true);
-        if (s_Data->Capturing && !s_Data->CaptureIDs.empty())
-            for (const DrawItem& item : s_Data->Queue)
-            {
-                if (!s_Data->CaptureIDs.contains(item.EntityID))
-                    continue;
-                // Visible packed selection comes from the exact entity-ID attachment. Avoid
-                // thousands of CPU-expanded silhouette draws; occluded packed outlines are omitted.
-                if(item.Foliage||item.WorldHLOD)continue;
-                CapturedDraw draw;
-                draw.MeshRef = item.MeshRef;
-                draw.Transform = item.Transform;
-                draw.EntityID = item.EntityID;
-                draw.Joints = item.Joints;
-                if (item.Mat.BlendMode == MaterialBlendMode::Cutout)
-                {
-                    draw.AlphaMap = item.Mat.AlbedoMap;
-                    draw.AlbedoAlpha = item.Mat.Albedo.a;
-                    draw.AlphaCutoff = item.Mat.AlphaCutoff;
-                    draw.Tiling = item.Mat.Tiling;
-                    draw.Offset = item.Mat.Offset;
-                }
-                s_Data->Captured.push_back(std::move(draw));
-            }
         s_Data->Queue.clear();
         s_Data->GridSubmitted = false;
-        s_Data->EndSceneCount++;
+    }
+
+    // Temporal AA: this frame's mesh transforms into the view's motion history, and the meshes that moved since the
+    // last frame (with where they were) into the packet. A mesh is known by its entity (and the scene's number in the
+    // frame), its mesh and its n-th draw of that pair.
+    static void RecordMotion(ScenePacket& packet, MotionHistory& motion, uint32_t sceneIndex)
+    {
+        static std::vector<std::pair<uint64_t, size_t>> order; // (key, queue index), kept between frames
+        order.clear();
+        const auto& queue = s_Data->Queue;
+        const StageState& st = s_Stage;
+        auto keyOf = [&](const DrawItem& item) {
+            return (uint64_t(uint32_t(item.EntityID ^ int(sceneIndex << 24))) << 32) ^ uint64_t(uint32_t(reinterpret_cast<uintptr_t>(item.MeshRef.get()) >> 4));
+        };
+        for (size_t i = 0; i < queue.size(); i++)
+        {
+            const DrawItem& item = queue[i];
+            if (item.Foliage || item.Surface || item.WorldHLOD || st.States[i].Queue == SurfaceState::Pass::Transparent)
+                continue;
+            order.push_back({ keyOf(item), i });
+        }
+        std::stable_sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+        packet.Velocity.clear();
+        packet.VelocityJoints.clear();
+        for (size_t k = 0; k < order.size(); k++)
+        {
+            const DrawItem& item = queue[order[k].second];
+            uint32_t ordinal = 0;
+            while (ordinal < k && order[k - ordinal - 1].first == order[k].first && queue[order[k - ordinal - 1].second].MeshRef == item.MeshRef &&
+                   queue[order[k - ordinal - 1].second].EntityID == item.EntityID)
+                ordinal++;
+            const int entity = item.EntityID ^ int(sceneIndex << 24);
+            const std::vector<glm::mat4>* joints = item.MeshRef->IsSkinned() ? &item.Joints : nullptr;
+            if (st.Visible[order[k].second] && motion.HasMoved(entity, item.MeshRef.get(), ordinal, item.Transform, joints))
+            {
+                const MotionHistory::Entry* previous = motion.FindPrevious(entity, item.MeshRef.get(), ordinal);
+                ScenePacket::Moved moved{ order[k].second, previous->Model, uint32_t(packet.VelocityJoints.size()), 0 };
+                if (joints)
+                    if (const glm::mat4* data = motion.GetPreviousJointData(*previous))
+                    {
+                        moved.JointCount = std::min<uint32_t>(previous->JointCount, uint32_t(MaxJoints));
+                        packet.VelocityJoints.insert(packet.VelocityJoints.end(), data, data + moved.JointCount);
+                    }
+                packet.Velocity.push_back(moved);
+            }
+            motion.Record(entity, item.MeshRef.get(), item.Transform, joints);
+        }
+    }
+
+    // The velocity pass of one scene: the moved meshes' motion vectors, depth tested against the opaque pass's depth.
+    static void DrawVelocity(ScenePacket& packet, RenderGraphContext& ctx, RenderGraphResource scene, RenderGraphResource velocity, bool first,
+                             const TemporalAAState& temporal)
+    {
+        Framebuffer* target = ctx.GetFramebuffer(velocity);
+        Framebuffer* source = ctx.GetFramebuffer(scene);
+        if (!target || !source)
+            return;
+        const auto& spec = target->GetSpecification();
+        // The opaque depth (the scene's so far), so hidden parts of a moved mesh write nothing.
+        RenderCommand::CopyDepth(source->GetRendererID(), target->GetRendererID(), spec.Width, spec.Height);
+        ctx.BindTarget(velocity);
+        if (first)
+        {
+            RenderCommand::SetColorWrite(0, true);
+            RenderCommand::SetDepthWrite(false);
+            RenderCommand::SetClearColor({ 0.0f, 0.0f, 0.0f, 0.0f });
+            target->ClearAttachment(0, 0);
+        }
+        if (packet.Velocity.empty())
+            return;
+        auto& stats = Renderer::GetStats();
+        RenderCommand::SetBlendMode(BlendMode::None);
+        RenderCommand::SetDepthTest(true);
+        RenderCommand::SetDepthWrite(false);
+        RenderCommand::SetDepthBias(-1.0f, -1.0f);
+        const glm::mat4 jittered = packet.Projection * packet.View;
+        const glm::mat4 current = temporal.GetProjection() * temporal.GetView();
+        for (const ScenePacket::Moved& moved : packet.Velocity)
+        {
+            const DrawItem& item = packet.Queue[moved.Item];
+            const bool skinned = item.MeshRef->IsSkinned() && moved.JointCount > 0;
+            const Ref<Shader>& sh = skinned ? s_Data->SkinnedVelocityShader : s_Data->VelocityShader;
+            if (!sh || !sh->IsValid())
+                continue;
+            sh->Bind();
+            sh->SetMat4("u_Model", item.Transform);
+            sh->SetMat4("u_PrevModel", moved.PrevModel);
+            sh->SetMat4("u_ViewProjection", jittered);
+            sh->SetMat4("u_CurrentViewProjection", current);
+            sh->SetMat4("u_PrevViewProjection", temporal.GetPreviousViewProjection());
+            if (skinned)
+            {
+                sh->SetMat4Array("u_Joints", item.Joints.data(), (uint32_t)std::min<size_t>(item.Joints.size(), MaxJoints));
+                sh->SetMat4Array("u_PrevJoints", packet.VelocityJoints.data() + moved.JointOffset, moved.JointCount);
+            }
+            RenderCommand::SetCullMode(packet.Stage.States[moved.Item].Cull);
+            RenderCommand::DrawIndexed(item.MeshRef->GetVertexArray(), item.MeshRef->GetIndexCount());
+            stats.DrawCalls++;
+        }
+        RenderCommand::SetDepthBias(0.0f, 0.0f);
+        RenderCommand::SetCullMode(CullMode::None);
+        RenderCommand::SetBlendMode(BlendMode::Alpha);
+        RenderCommand::SetDepthWrite(true);
+    }
+
+    // A view's frame graph is recording (ViewFrame): the scene's passes go into it - its shadows, opaque surfaces, motion
+    // vectors, sky, the editor grid and its transparent surfaces - and draw when the graph runs. False: draw now.
+    static bool RecordScenePasses()
+    {
+        FrameRecording* rec = FrameRecording::GetActive();
+        if (!rec || !rec->Graph || !rec->SceneTarget.IsValid())
+            return false;
+        RenderGraph& graph = *rec->Graph;
+        ScenePacket* packet = nullptr;
+        for (auto& p : s_Packets)
+            if (!p->InUse)
+            {
+                packet = p.get();
+                break;
+            }
+        if (!packet)
+            packet = s_Packets.emplace_back(std::make_unique<ScenePacket>()).get();
+        packet->InUse = true;
+        const uint32_t sceneIndex = rec->Scenes++;
+        const StageState& st = s_Stage;
+        const bool hasQueue = !s_Data->Queue.empty();
+        const bool sky = s_Data->Environment.DrawSky, grid = s_Data->GridSubmitted, shadows = st.Shadows;
+        const bool velocity = rec->Velocity.IsValid() && rec->Temporal && hasQueue;
+        if (velocity)
+            RecordMotion(*packet, rec->Temporal->GetMotion(), sceneIndex);
+        else
+        {
+            packet->Velocity.clear();
+            packet->VelocityJoints.clear();
+        }
+        RenderGraphResource atlas;
+        if (shadows)
+        {
+            // (The atlas is resized now, so the graph sees its real size; nothing draws while recording.)
+            if (s_Data->ShadowMapSize != st.Shadow.AtlasSize)
+            {
+                RenderCommand::SaveRenderTarget();
+                s_Data->ShadowMapSize = st.Shadow.AtlasSize;
+                s_Data->ShadowMap->Resize(s_Data->ShadowMapSize, s_Data->ShadowMapSize);
+                RenderCommand::RestoreRenderTarget();
+            }
+            atlas = graph.Import(sceneIndex == 0 ? std::string_view("Shadow atlas") : std::string_view("Shadow atlas (more scenes)"), s_Data->ShadowMap);
+        }
+        SwapPacket(*packet); // the scene moves into the packet; the renderer is free for the next one
+        const RenderGraphResource scene = rec->SceneTarget;
+        const bool more = sceneIndex > 0;
+        struct Stage
+        {
+            ScenePacket* Packet;
+            void (*Run)();
+        };
+        auto stagePass = [&](const char* name, const char* moreName, void (*run)(), bool readsAtlas) {
+            const Stage d{ packet, run };
+            graph.AddPass(
+                more ? moreName : name,
+                [&](RenderGraphBuilder& b) {
+                if (readsAtlas && atlas.IsValid())
+                    b.Read(atlas);
+                b.ReadWrite(scene);
+            },
+                [d, scene](RenderGraphContext& ctx) {
+                ctx.BindTarget(scene);
+                SwapPacket(*d.Packet);
+                d.Run();
+                SwapPacket(*d.Packet);
+            });
+        };
+        if (shadows)
+        {
+            const Stage d{ packet, &StageShadows };
+            graph.AddPass(
+                more ? "Shadows (more scenes)" : "Shadows", [&](RenderGraphBuilder& b) { b.Write(atlas); },
+                [d](RenderGraphContext&) {
+                    // (The cascades bind the atlas themselves and come back to whatever was bound.)
+                SwapPacket(*d.Packet);
+                d.Run();
+                SwapPacket(*d.Packet);
+            });
+        }
+        if (hasQueue)
+            stagePass("Opaque", "Opaque (more scenes)", &StageOpaque, true);
+        if (velocity)
+        {
+            struct VelocityData
+            {
+                ScenePacket* Packet;
+                RenderGraphResource Scene, Target;
+                bool First;
+                const TemporalAAState* Temporal;
+            };
+            const VelocityData d{ packet, scene, rec->Velocity, !rec->VelocityWritten, rec->Temporal };
+            graph.AddPass(
+                more ? "Velocity (more scenes)" : "Velocity",
+                [&](RenderGraphBuilder& b) {
+                b.Read(scene);
+                if (d.First)
+                    b.Write(d.Target);
+                else
+                    b.ReadWrite(d.Target);
+            },
+                [d](RenderGraphContext& ctx) { DrawVelocity(*d.Packet, ctx, d.Scene, d.Target, d.First, *d.Temporal); });
+            rec->VelocityWritten = true;
+        }
+        if (sky)
+            stagePass("Sky", "Sky (more scenes)", &StageSky, false);
+        if (grid)
+            stagePass("Editor grid", "Editor grid (more scenes)", &StageGrid, false);
+        // The last pass of the scene also hands the packet back.
+        const Stage last{ packet, &StageTransparent };
+        graph.AddPass(
+            more ? "Transparent (more scenes)" : "Transparent",
+            [&](RenderGraphBuilder& b) {
+            if (atlas.IsValid())
+                b.Read(atlas);
+            b.ReadWrite(scene);
+        },
+            [last, scene](RenderGraphContext& ctx) {
+            ctx.BindTarget(scene);
+            SwapPacket(*last.Packet);
+            last.Run();
+            FinishStages();
+            SwapPacket(*last.Packet);
+            last.Packet->InUse = false;
+        });
+        return true;
+    }
+
+    void Renderer3D::EndScene()
+    {
+        PrepareStages();
+        if (RecordScenePasses())
+            return; // a view's frame graph draws it (ViewFrame)
+        StageShadows();
+        StageOpaque();
+        StageSky();
+        StageGrid();
+        StageTransparent();
+        FinishStages();
     }
 
     void Renderer3D::BeginCapture(std::vector<int> entityIDs)

@@ -21,7 +21,7 @@ namespace Zamin {
             Temporal->BeginFrame(view, projection, RenderSize, OutputSize);
             CameraSet = true;
         }
-        return CameraSet ? TemporalAA::JitterProjection(projection, Temporal->GetJitter(), glm::vec2(RenderSize)) : projection;
+        return CameraSet && Jitter ? TemporalAA::JitterProjection(projection, Temporal->GetJitter(), glm::vec2(RenderSize)) : projection;
     }
 
     ViewFrame::ViewFrame(std::string name) : m_Graph(std::move(name)) {}
@@ -43,14 +43,18 @@ namespace Zamin {
                                                        : glm::uvec2(0);
         m_OutputSize = desc.OutputSize.x && desc.OutputSize.y ? desc.OutputSize : renderSize;
         m_TemporalRequested = desc.TemporalAA && Quality::GetActive().TemporalAA && renderSize.x > 0 && renderSize.y > 0;
-        m_Velocity = m_TemporalRequested ? m_Graph.CreateTarget("Velocity", RenderGraphTargetDesc::ColorDepth(renderSize.x, renderSize.y,
-                                                                                                              FramebufferTextureFormat::RGBA16F))
-                                         : RenderGraphResource{};
+        // The motion vectors are always declared: only temporal AA's resolve (or the target viewer) reads them, so
+        // without it the graph culls their passes and never makes the target.
+        m_Velocity = renderSize.x > 0 && renderSize.y > 0
+                         ? m_Graph.CreateTarget("Velocity", RenderGraphTargetDesc::ColorDepth(renderSize.x, renderSize.y, FramebufferTextureFormat::RGBA16F))
+                         : RenderGraphResource{};
+        m_Resolved = false;
         m_Record = {};
         m_Record.Graph = &m_Graph;
         m_Record.SceneTarget = m_SceneTarget;
         m_Record.Velocity = m_Velocity;
-        m_Record.Temporal = m_TemporalRequested ? &m_Temporal : nullptr;
+        m_Record.Temporal = m_Velocity.IsValid() ? &m_Temporal : nullptr;
+        m_Record.Jitter = m_TemporalRequested;
         m_Record.RenderSize = renderSize;
         m_Record.OutputSize = m_OutputSize;
 
@@ -103,6 +107,9 @@ namespace Zamin {
             taa.Depth = m_SceneTarget;
             taa.Velocity = m_Velocity;
             taa.Feedback = settings.TemporalAAFeedback;
+            if (!m_ResolvedLastFrame)
+                m_Temporal.InvalidateHistory(); // (the last frame wrote no resolved picture)
+            m_Resolved = true;
             in.Color = AddTemporalAAResolve(m_Graph, m_Temporal, taa);
             in.Width = m_OutputSize.x;
             in.Height = m_OutputSize.y;
@@ -132,7 +139,8 @@ namespace Zamin {
         if (m_Recording)
             EndRecording();
         const bool ran = m_Graph.Execute();
-        if (IsTemporalAAActive() && ran)
+        m_ResolvedLastFrame = m_Resolved && ran;
+        if (m_Record.CameraSet && ran)
             m_Temporal.EndFrame();
         else
             m_Temporal.Reset();

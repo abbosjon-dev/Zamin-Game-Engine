@@ -82,6 +82,8 @@ namespace Zamin {
         void EndFrame();
         /// The next frame starts without history.
         void Reset();
+        /// This frame has no usable history picture (the last frame did not resolve one); the camera stays known.
+        void InvalidateHistory() { m_HistoryValid = false; }
 
         bool HasHistory() const { return m_HistoryValid; }
         uint32_t GetFrameIndex() const { return m_FrameIndex; }

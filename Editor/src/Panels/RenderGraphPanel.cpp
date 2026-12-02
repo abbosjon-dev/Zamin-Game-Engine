@@ -264,7 +264,7 @@ namespace Zamin {
                                           .c_str());
             const ImVec2 avail = ImGui::GetContentRegionAvail();
             const float w = float(RenderGraphDebug::GetViewWidth()), h = float(RenderGraphDebug::GetViewHeight());
-            const float scale = std::max(0.05f, std::min(avail.x / std::max(1.0f, w), std::max(80.0f, avail.y - 4.0f) / std::max(1.0f, h)));
+            const float scale = std::max(0.05f, std::min(avail.x / std::max(1.0f, w), std::max(160.0f, avail.y - 4.0f) / std::max(1.0f, h)));
             ImGui::Image((ImTextureID)(uintptr_t)texture, ImVec2(w * scale, h * scale), ImVec2(0, 1), ImVec2(1, 0));
             GraphLayout::RecordKey("viewer");
         }
@@ -283,7 +283,7 @@ namespace Zamin {
             return;
         }
         ViewFromEnvironment(s);
-        ImGui::SetNextWindowSize(ImVec2(760, 720), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize(ImVec2(760, 900), ImGuiCond_FirstUseEver);
         if (!ImGui::Begin(Tr(ICON_FA_DIAGRAM_PROJECT "  Render grafi###RenderGraph"), &s.Open))
         {
             ImGui::End();

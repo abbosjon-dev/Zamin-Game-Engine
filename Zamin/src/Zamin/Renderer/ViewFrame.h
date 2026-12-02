@@ -23,13 +23,14 @@ namespace Zamin {
         RenderGraph* Graph = nullptr;
         RenderGraphResource SceneTarget;      ///< colour (0, linear HDR), entity IDs (1, when the view has them), depth
         RenderGraphResource Velocity;         ///< motion vectors of moved meshes (invalid without temporal AA)
-        TemporalAAState* Temporal = nullptr;  ///< temporal AA's jitter and motion history (null: off this frame)
+        TemporalAAState* Temporal = nullptr;  ///< the view's camera and motion history (motion vectors; null: none)
+        bool Jitter = false;                  ///< temporal AA this frame: the projection is jittered
         glm::uvec2 RenderSize{ 0 }, OutputSize{ 0 };
         uint32_t Scenes = 0;                  ///< 3D scenes recorded (additive scenes, previews)
         bool CameraSet = false;               ///< a scene's main camera started the temporal frame
         bool VelocityWritten = false;         ///< a velocity pass cleared the motion vectors already
 
-        /// The projection a scene draws with: unchanged without temporal AA; jittered with it. The first main camera
+        /// The projection a scene draws with: unchanged without temporal AA (Jitter), jittered with it. The first main camera
         /// (`mainCamera`: not an overlay of another scene) starts the temporal frame (TemporalAAState::BeginFrame).
         glm::mat4 JitterCamera(const glm::mat4& view, const glm::mat4& projection, bool mainCamera);
         /// The recording in progress, or null (then everything draws at once, as without a graph).
@@ -100,6 +101,7 @@ namespace Zamin {
         PostProcessHistory m_PostHistory;
         glm::uvec2 m_OutputSize{ 0 };
         bool m_Recording = false, m_TemporalRequested = false;
+        bool m_Resolved = false, m_ResolvedLastFrame = false; // temporal AA's resolve ran this / the last frame
     };
 
 }

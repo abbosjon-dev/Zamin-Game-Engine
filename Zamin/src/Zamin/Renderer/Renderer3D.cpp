@@ -2517,19 +2517,18 @@ void main()
         Framebuffer* source = ctx.GetFramebuffer(scene);
         if (!target || !source)
             return;
-        const auto& spec = target->GetSpecification();
-        // The opaque depth (the scene's so far), so hidden parts of a moved mesh write nothing.
-        RenderCommand::CopyDepth(source->GetRendererID(), target->GetRendererID(), spec.Width, spec.Height);
         ctx.BindTarget(velocity);
         if (first)
         {
             RenderCommand::SetColorWrite(0, true);
-            RenderCommand::SetDepthWrite(false);
-            RenderCommand::SetClearColor({ 0.0f, 0.0f, 0.0f, 0.0f });
             target->ClearAttachment(0, 0);
         }
         if (packet.Velocity.empty())
-            return;
+            return; // nothing moved: the camera's motion comes from the depth (and the depth copy, a sync on some drivers, is skipped)
+        // The opaque depth (the scene's so far), so hidden parts of a moved mesh write nothing.
+        const auto& spec = target->GetSpecification();
+        RenderCommand::CopyDepth(source->GetRendererID(), target->GetRendererID(), spec.Width, spec.Height);
+        ctx.BindTarget(velocity);
         auto& stats = Renderer::GetStats();
         RenderCommand::SetBlendMode(BlendMode::None);
         RenderCommand::SetDepthTest(true);

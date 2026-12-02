@@ -5,7 +5,7 @@ fixed coordinates.
 
 Phase 1 - graph RPCs: in the Visual Script window the node library's "Network RPC" entry for the graph's Horn RPC adds
 a Call Server RPC node; the Network RPCs section creates an RPC (Wave), gives it a parameter and the graph is saved:
-the file has the RPC, its handler (Event.Rpc) and the call node, and it validates in the engine's format 9.
+the file has the RPC, its handler (Event.Rpc) and the call node, and it validates in the engine's format 10.
 Phase 2 - Play with clients: the Network panel turns on "Play: the editor hosts" with 3 players (2 client processes,
 without windows here), the 100 ms / 5% loss link preset and a password; Play (the project's Lobby): the panel lists both
 clients connected (RTT measured; they pinned the host's key and gave the password); the lobby starts the Arena on every
@@ -182,7 +182,7 @@ try:
     assert any(n["Kind"] == "Event.Rpc" and n["Inputs"].get("Name") == "Wave" for n in g["Nodes"])
     assert any(n["Kind"] == "Net.CallServerRpc" and n["Inputs"].get("Name") == "Wave" for n in g["Nodes"])
     assert g["Variables"]["Joins"]["Replicated"] is True
-    passed.append("Network RPCs: Wave created with a Number parameter, its handler and a call node; format 9 saved")
+    passed.append("Network RPCs: Wave created with a Number parameter, its handler and a call node; format 10 saved")
     shot("network-graph-rpc.png")
 except BaseException:
     shot("network-graph-failure.png")

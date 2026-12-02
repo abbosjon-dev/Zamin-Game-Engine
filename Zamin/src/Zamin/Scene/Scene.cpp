@@ -7983,8 +7983,10 @@ namespace Zamin {
         // Parallax layers move with the camera that draws (their children with them).
         const bool parallax = options.Parallax && !m_Registry.view<ParallaxComponent>().empty();
         const uint64_t memoFrame = BeginRenderWorld(parallax);
-        std::function<const glm::mat4&(entt::entity)> world = [&](entt::entity e) -> const glm::mat4& {
-            return GetRenderWorld(e, parallax, cameraPosition, memoFrame);
+        // (One pointer captured: the std::function keeps it without a heap allocation.)
+        const RenderWorldArgs worldArgs{ this, parallax, cameraPosition, memoFrame };
+        std::function<const glm::mat4&(entt::entity)> world = [args = &worldArgs](entt::entity e) -> const glm::mat4& {
+            return args->Owner->GetRenderWorld(e, args->Parallax, args->Camera, args->MemoFrame);
         };
 
         // Inactive entities (and everything below them) are never drawn and their lights do not
@@ -8231,8 +8233,10 @@ namespace Zamin {
     {
         const bool parallax = options.Parallax && !m_Registry.view<ParallaxComponent>().empty();
         const uint64_t memoFrame = BeginRenderWorld(parallax);
-        std::function<const glm::mat4&(entt::entity)> world = [&](entt::entity e) -> const glm::mat4& {
-            return GetRenderWorld(e, parallax, cameraPosition, memoFrame);
+        // (One pointer captured: the std::function keeps it without a heap allocation.)
+        const RenderWorldArgs worldArgs{ this, parallax, cameraPosition, memoFrame };
+        std::function<const glm::mat4&(entt::entity)> world = [args = &worldArgs](entt::entity e) -> const glm::mat4& {
+            return args->Owner->GetRenderWorld(e, args->Parallax, args->Camera, args->MemoFrame);
         };
         // Inactive entities (and everything below them) are never drawn and their lights do not
         // count. Editor scene view: entities hidden with the hierarchy's eye (and their subtrees)

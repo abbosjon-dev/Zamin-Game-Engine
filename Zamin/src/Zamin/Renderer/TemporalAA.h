@@ -52,6 +52,7 @@ namespace Zamin {
             const void* Mesh = nullptr;
             glm::mat4 Model{ 1.0f };
             uint32_t JointOffset = 0, JointCount = 0;
+            uint32_t Order = 0; ///< recorded n-th this frame (keeps the draws of one entity and mesh in order)
         };
         /// Records a draw of this frame (its ordinal: how many draws of the same entity and mesh were recorded before).
         void Record(int entityID, const void* mesh, const glm::mat4& model, const std::vector<glm::mat4>* joints);

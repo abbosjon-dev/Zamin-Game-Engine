@@ -199,6 +199,7 @@ void main()
         Entry& e = m_Current.emplace_back();
         e.EntityID = entityID;
         e.Mesh = mesh;
+        e.Order = uint32_t(m_Current.size() - 1);
         e.Model = model;
         e.JointOffset = uint32_t(m_CurrentJoints.size());
         e.JointCount = joints ? uint32_t(joints->size()) : 0u;
@@ -209,7 +210,9 @@ void main()
     void MotionHistory::EndFrame()
     {
         // Sorted by key (stable: the draws of one entity and mesh keep their order, which is their ordinal).
-        std::stable_sort(m_Current.begin(), m_Current.end(), [](const Entry& a, const Entry& b) { return KeyLess(a, b.EntityID, b.Mesh); });
+        std::sort(m_Current.begin(), m_Current.end(), [](const Entry& a, const Entry& b) {
+            return KeyLess(a, b.EntityID, b.Mesh) || (!KeyLess(b, a.EntityID, a.Mesh) && a.Order < b.Order);
+        });
         std::swap(m_Current, m_Previous);
         std::swap(m_CurrentJoints, m_PreviousJoints);
         m_Current.clear();

@@ -203,6 +203,17 @@ namespace {
         };
         cases.push_back({ "meshes", "meshes (a sun with shadows, a point light, instancing)", meshes });
         cases.push_back({ "meshes-noinst", "the same meshes without instancing", meshes, false });
+        cases.push_back({ "meshes-taa", "the same meshes with temporal AA (jitter, motion vectors, the resolve)", [meshes](int sprites, int count) {
+            Ref<Scene> scene = meshes(sprites, count);
+            scene->GetSettings().Post.TemporalAA = true;
+            return scene;
+        } });
+        cases.push_back({ "meshes-taa50", "temporal upscaling: the meshes at render scale 0.5, TAA to the window's size", [meshes](int sprites, int count) {
+            Ref<Scene> scene = meshes(sprites, count);
+            scene->GetSettings().Post.TemporalAA = true;
+            scene->GetSettings().RenderScale = 0.5f;
+            return scene;
+        } });
         cases.push_back({ "meshes-allshadow", "the same meshes with shadow casters culled by the cascade volume only", meshes, true, true, false });
         cases.push_back({ "combined", "sprites (on the back wall) and meshes in one scene", [](int sprites, int count) {
                               auto scene = CreateRef<Scene>();
@@ -427,6 +438,9 @@ int RunRenderBench(int argc, char** argv)
         Renderer3D::SetInstancing(c.Instancing);
         BatchOrder::SetEnabled(c.Reorder);
         Renderer3D::SetShadowReceiverCulling(c.ShadowReceiverCulling);
+        // (A render scale draws the scene at that multiple of the window; post-processing scales it back.)
+        const glm::uvec2 renderSize = Renderer::GetRenderResolution(w, h, scene->GetSettings().RenderScale);
+        target->Resize(renderSize.x, renderSize.y);
         RenderBenchResult result;
         result.Name = c.Name;
         result.Entities = (int)scene->GetEntitiesInOrder().size();

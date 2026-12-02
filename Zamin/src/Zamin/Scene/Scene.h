@@ -2012,6 +2012,13 @@ namespace Zamin {
         /// memoized for `memoFrame` (BeginRenderWorld).
         const glm::mat4& GetRenderWorld(entt::entity e, bool parallax, const glm::vec3& cameraPosition, uint64_t memoFrame);
         uint64_t BeginRenderWorld(bool parallax);
+        struct RenderWorldArgs
+        {
+            Scene* Owner;
+            bool Parallax;
+            glm::vec3 Camera;
+            uint64_t MemoFrame;
+        };
 
     private:
         entt::registry m_Registry;

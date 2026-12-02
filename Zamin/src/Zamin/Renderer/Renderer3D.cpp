@@ -2481,7 +2481,7 @@ void main()
                 continue;
             order.push_back({ keyOf(item), i });
         }
-        std::stable_sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+        std::sort(order.begin(), order.end()); // by key, then queue order (a stable order without stable_sort's buffer)
         packet.Velocity.clear();
         packet.VelocityJoints.clear();
         for (size_t k = 0; k < order.size(); k++)

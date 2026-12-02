@@ -5,7 +5,8 @@
         "StartScene": "Scenes/Main.zscene",
         "AssetDirectory": "Assets",
         "EngineVersion": "0.1.0",
-        "Description": "Texture residency in 2D: 16 sprites and a tileset of 2048 px (285 MB with mips) streamed within a 48 MiB budget."
+        "Description": "Texture residency in 2D: 16 sprites and a tileset of 2048 px (285 MB with mips) streamed within a 48 MiB budget.",
+        "Thumbnail": "Thumbnail.jpg"
     },
     "Player": {
         "Product": "Zamin TextureResidency2D",

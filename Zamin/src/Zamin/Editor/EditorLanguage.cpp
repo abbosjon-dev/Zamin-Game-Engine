@@ -1804,6 +1804,11 @@ namespace Zamin {
             { "Normal bias", "Normal bias" },
             { "Normal bo'ylab", "Along the normal" },
             { "Normal map", "Normal map" },
+            // ---- texture residency (English only)
+            { "Max size", "Max size" },
+            { "Compression", "Compression" },
+            { "Resident", "Resident" },
+            { "Texture budget (MiB)", "Texture budget (MiB)" },
             { "Noshaffoflik", "Opacity" },
             { "Nuqta oralig'i", "Point spacing" },
             { "Nuqtali + spot", "Point + spot" },

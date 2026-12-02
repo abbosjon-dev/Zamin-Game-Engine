@@ -14,7 +14,8 @@ TextureResidency3D - a gallery hall: 12 picture panels and the floor with their 
 
 Every texture is a picture with a large two-digit number (readable at any mip), a checkerboard, and a fine grid and
 dots that only the finest mips show - a texture drawn at a coarser level than its screen size asks for looks soft, never
-empty. Game logic is Visual Script only. Requirements: Python 3.9+ and numpy.
+empty. Game logic is Visual Script only. Thumbnail.jpg (not generated) is a screenshot of the Player. Requirements:
+Python 3.9+ and numpy.
 """
 import colorsys
 import json
@@ -188,7 +189,7 @@ def project_file(path, name, description, budgets):
     kit.write_json(path, {
         "Version": 2,
         "Project": {"Name": name, "StartScene": "Scenes/Main.zscene", "AssetDirectory": "Assets", "EngineVersion": "0.1.0",
-                    "Description": description},
+                    "Description": description, "Thumbnail": "Thumbnail.jpg"},
         "Player": {"Product": "Zamin " + name, "Width": 1280, "Height": 720, "VSync": True},
         "Quality": quality(budgets),
         "BuildScenes": [{"Path": "Scenes/Main.zscene", "Enabled": True}],

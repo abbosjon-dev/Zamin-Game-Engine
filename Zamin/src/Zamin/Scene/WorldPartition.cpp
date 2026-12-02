@@ -67,6 +67,17 @@ namespace Zamin {
         return WorldStreaming::SaveDefinition(worldFile, manifest, policy, error);
     }
 
+    bool WorldPartition::SetPolicy(const WorldStreaming::Policy& policy, std::string& error)
+    {
+        if (!m_Open)
+        {
+            error = "No world is open";
+            return false;
+        }
+        if (!WorldStreaming::SaveDefinition(m_File, m_Manifest, policy, error)) return false;
+        m_Policy = policy;
+        return true;
+    }
     bool WorldPartition::Open(const std::filesystem::path& assets, const std::filesystem::path& worldFile, std::string& error)
     {
         WorldManifest manifest;

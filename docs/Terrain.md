@@ -615,5 +615,140 @@ V2 limits: the measured CPU cost is what the cell's entities free on the main th
 and worker allocations are outside it, and a cell is only measured after its first unload; requested GPU bytes are
 tracked allocations, not physical VRAM; persistence is in RAM until a checkpoint is saved, and an entity that walks
 into another cell stays its first cell's; edit mode loads the cells' files synchronously (the whole 32 × 32 world takes
-seconds), and loading / unloading resets the Undo history; there is no HLOD for unloaded cells (the always-loaded layer
-is the stand-in) and no floating origin beyond ±1 000 000 units.
+seconds), and loading / unloading resets the Undo history. HLOD for the cells that are not loaded and the floating
+origin came after v2: the next two sections.
+
+## HLOD proxies for unloaded cells
+
+A partitioned world draws its far cells as **HLOD proxies**: every cell of the streamed layers gets one proxy - its
+terrain, meshes and packed foliage merged into a single simplified mesh in cell-local coordinates with a baked palette
+(`Scene/WorldHLOD.h`). The runtime draws the proxy of every cell within `HLODDistance` of a source that is not active,
+and hides it only once the real cell has been imported.
+
+**The bake** (`WorldHLOD::Bake`, deterministic: the same inputs give the same bytes) reads the cell's `.zscene`:
+
+- **Terrain**: the heightfield subsampled on the largest power-of-two stride that keeps the spacing within
+  `HLODClusterSize` (8 m by default). The border samples are always kept, so a proxy's edge matches its neighbour's edge
+  and the real tile's edge with no crack. Each quad gets the colour of the strongest layer at its corner (the layer
+  colour times the mean of its texture).
+- **Meshes** (primitives, `.obj` models read on the CPU, glTF / glb models as one box per part, read in the editor):
+  each mesh is simplified on its own by vertex clustering. The cluster size is its largest extent x
+  `RelativeDetail` (0.5: about two clusters per side), at most `ClusterSize`. Degenerate and repeated triangles go.
+  Meshes smaller than `MinObjectSize` (1 m) are left out (they are sub-pixel at HLOD distances). The colour is the
+  albedo times the mean of the albedo map (a `.zmat` material asset counts), plus a quarter of the emission.
+- **Packed foliage**: one clump pyramid per 16 m square (`FoliageHLOD::Bake`) in the foliage tint.
+- **Budget**: when the proxy has more than `HLODMaxTriangles` (4096 by default, WorldScale 1536), the meshes are
+  clustered coarser (x1.5, up to five times). After that the smallest meshes are dropped. The terrain and the foliage
+  are never dropped. `SourceTriangles`, `SourceObjects` and `SkippedObjects` record what the bake did.
+- **Palette**: one RGBA8 entry per distinct colour, at most 64 (more merge into the nearest). It becomes an 8 x 8 tile
+  of the runtime's atlas. A vertex's UV points at its entry's texel, and clustering never merges two colours.
+
+**Proxy files.** One file per cell: `Worlds/Main.hlod/<16 hex digits of the cell id>.zhlod`, next to the `.zworld`,
+written atomically. It is binary, with format version `WorldHLOD::FormatVersion` (1), a payload hash and two hashes
+of what it was baked from:
+
+- `SourceHash`: the cell's scene text, the content of every file it references (textures, models, materials), the
+  bake settings and the format version.
+- `SceneHash`: the scene text alone.
+
+`WorldHLOD::Inspect` compares a proxy with its cell now: **current**, **stale** (other inputs or another format
+version), **missing** or **invalid** (unreadable). The runtime only checks `SceneHash` (on its reader thread). It
+counts a stale proxy (`Proxies.StaleProxies`) and still draws it. Another format version, a corrupt payload, an
+index out of range or a truncated file are refused.
+
+**In the editor** (Window → World (cells), section *HLOD and floating origin*):
+
+- **Bake HLOD: all / dirty / selected**: *dirty* means missing, stale or unreadable proxies; *selected* means the cells
+  of the selected entities. Changed loaded cells are saved first, because the bake reads the files. The bake runs
+  about 20 ms per frame with a progress bar.
+- **Stats**: proxies current / stale / missing, their triangles against the sources', and the bytes on disk.
+- **HLOD distance** and **Rebase distance**, saved into the world definition with *Apply*.
+- **Show proxies of unloaded cells**: the edit scene draws the baked proxies of the cells that are not loaded, so the
+  whole world is visible while only a few cells are loaded.
+- The **HLOD overlay** (*Overlay: HLOD*) colours the cell grid in the viewport and the minimap. In edit mode: blue
+  current, orange stale, red missing, purple unreadable, green loaded. In Play: green drawn for real, blue drawn as a
+  proxy (light blue while it fades out), grey neither.
+- **In Play**: proxies drawn / fading / resident against their budget, swaps, shows and gaps, the floating origin and
+  its rebases.
+
+**The export cooks the proxies**: `EditorBuild` bakes the missing and stale ones (`WorldHLOD::Cook`; a failure is a
+warning) and `<world>.hlod/` is always included in the package. `ZaminBench --world` cooks them headless.
+
+**At runtime** (`WorldHLODRuntime`, owned by `WorldStreaming` when `HLODDistance > 0`):
+
+- **Reads**: proxies within `HLODDistance` of a source are read on a background thread, the nearest first, at most 16
+  in flight, and dropped beyond 110 % of the distance.
+- **Uploads**: at most `HLODMaxUploadsPerFrame` (4) per tick go into one `WorldHLODBatch`: one vertex / index buffer,
+  one 1024 x 1024 palette atlas (an 8 x 8 tile per proxy). The CPU copy is dropped after the upload.
+- **Budget**: `HLODMaxResidentBytes` (64 MiB) of GPU data, or CPU data while a proxy waits for its upload. The
+  farthest proxies go first. The proxies are not charged to the cells' CPU / GPU budgets.
+- **Swap**: a resident proxy is drawn whole while its cell is not active (also in the tick the cell unloads). It fades
+  out with a 16-step screen-door dither over `HLODFadeSeconds` once the cell is active, then hides. `Proxies.Swaps`
+  and `Proxies.Shows` count these.
+- **Gaps**: `Proxies.GapFrames` / `GapCells` count the ticks where a cell in reach that was drawn in the last tick
+  (for real or as a proxy) is drawn by neither. This happens when a proxy is missing or the budget evicted it. The
+  flythrough gates it at 0.
+- **Drawing**: `Renderer3D::SubmitWorldHLOD` draws the batch, set on the anchor scene. Each visible proxy is tested
+  against the camera frustum, then each crossfade step is one `glMultiDrawElements` with the lit mesh shader, with no
+  shadow. `RenderStatistics::WorldHLODProxies`, `WorldHLODTriangles` and `WorldHLODDraws` count them. The foliage LOD
+  debug view draws the proxies flat blue.
+- **Without a GL context** (tests, a dedicated server) everything but the batch runs.
+
+![WorldScale in Play: the cells around the camera loaded, the far ones drawn as HLOD proxies](images/world-hlod-far.png)
+
+*The 8 x 8 WorldScale seed: the near cells are loaded (their props, foliage and terrain), and everything beyond the
+unload radius (208 m) is drawn as proxies out to 640 m.*
+
+## Floating origin
+
+A world tens of kilometres across loses float precision: at 50 km a `float` steps in 3.9 mm, so a body integrated at
+60 Hz or a camera moved a millimetre a frame jitters or stops. With `FloatingOriginDistance` (`.zworld` version 3,
+0 = off), the world rebases when the first streaming source is farther than that from the scene's (0, 0, 0) on the
+world's axes. `WorldStreaming::Rebase` moves the origin to the source, snapped to whole cells, so cell corners stay
+exact. Everything is then moved back at once (`Scene::ShiftOrigin`), in every loaded scene and in the cells staged but
+not yet imported:
+
+- the root entities' transforms (children follow; screen-space UI stays);
+- the Jolt bodies and characters (`PhysicsWorld3D::ShiftOrigin`: velocities and sleep kept, nothing woken);
+- the Box2D bodies (`b2World::ShiftOrigin`);
+- world-space particles and their trails;
+- the audio sources' and listeners' last positions (no Doppler jump);
+- the runtime navigation grids (`NavGrid::Translate`, revision bumped);
+- the agents' destinations, paths and traversal points, and the obstacles' carved shapes;
+- patrol targets and points, and a 2D camera follow's last target and bounds;
+- the HLOD batch (its model matrix).
+
+The world navigation mosaic is then rebuilt.
+
+- **Coordinates**: positions `WorldStreaming` takes and returns are world positions (the sources from
+  `SetSources`, the viewer override, `CellAt`, the manifest). The scenes' positions are local:
+  `world = local + GetOrigin()` (`ToWorld` / `ToLocal`). A cell is placed at its corner minus the origin, and its
+  capture at unload stores cell-local positions, so persistence survives any number of rebases.
+- **Scripts**: `WorldOriginShifted` on the bus (C++: `Subscribe`, payload `WorldStreaming::OriginEvent { Delta, Origin }`,
+  double precision); the graph nodes **Event.WorldOriginShifted** (Delta, Origin) and **World.GetOrigin**
+  (`.zgraph` format 10, [Visual Scripting](VisualScripting.md#world-streaming)). A script that keeps world positions in
+  variables subtracts Delta, or computes scene positions as world minus World.GetOrigin, as WorldScale's
+  `Flythrough.zgraph` does. `World.IsCellLoaded` takes a scene position.
+- **Stats**: `Stats::Origin`, `Rebases`, `LastRebaseMilliseconds` and `PeakRebaseMilliseconds`. A rebase runs inside
+  the streaming update, so its time is in the update's CPU time and the flythrough's hitch gate.
+- **Precision** (`FloatingOriginPrecisionAt50KilometresWithAndWithoutRebasing`): a body drifting at 0.37 m/s for 2 s
+  at 50 km ends centimetres off without rebasing and less than 0.1 mm off with it. A transform moved 1 mm a frame for
+  1000 frames moves 0 m at 50 km and 1 m near the origin.
+
+`gen_world_scale.py --origin 50000` writes the WorldScale world 50 km out. `WorldScaleFlythrough` flies it with
+rebasing every 1024 m.
+
+**Limits:**
+
+- HLOD has one level: no 2 x 2 / 4 x 4 cluster proxies, so far cells cost one proxy each; the multi-draw keeps the
+  draw calls at one per fade step.
+- The crossfade dithers only the proxy: the real cell appears whole and the proxy dithers out over it.
+- glTF / glb models become boxes, and only in the editor's and the export's bake.
+- Material colours are averaged: no baked texture atlas or normal maps.
+- The runtime's staleness check is the scene text only, so a stale proxy is still drawn.
+- Cell state changed at runtime (persistence) is not in the proxy.
+- The batch is placed again from the files when the origin travels 8 km from its anchor.
+- Floating origin: world-space values inside other components are not moved, except the ones listed above.
+- A joint held to a world point keeps that point.
+- Network snapshots carry each process's local positions: a networked game keeps `FloatingOriginDistance` at 0.
+- The editor's edit mode does not rebase.

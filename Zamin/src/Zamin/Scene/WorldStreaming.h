@@ -94,7 +94,7 @@ namespace Zamin {
             // HLOD (Scene/WorldHLOD.h): the baked proxy of every cell of the streamed layers within HLODDistance of a
             // source that is not active is drawn instead of it (0: no HLOD; at least LoadRadius). A proxy is hidden only
             // after its cell was imported, dithered out over HLODFadeSeconds (0: at once). The proxies have their own
-            // budget (CPU copies + GPU buffers, the farthest go first) and upload limit; they are not charged to the
+            // budget (their GPU buffers, or CPU data while waiting for an upload; the farthest go first) and upload limit; they are not charged to the
             // cells' CPU / GPU budgets. HLODClusterSize / HLODMaxTriangles are the bake's settings (HLODSettings).
             double HLODDistance = 0, HLODFadeSeconds = 0.25;
             uint64_t HLODMaxResidentBytes = 64ull * 1024 * 1024;

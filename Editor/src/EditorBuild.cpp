@@ -1,6 +1,8 @@
 #include <Zamin/Plugin/PluginManager.h>
 #include <Zamin/Project/ExportCook.h>
 #include <Zamin/Scene/WorldStreaming.h>
+#include <Zamin/Scene/WorldHLOD.h>
+#include <Zamin/Renderer/Model.h>
 #include "EditorLayer.h"
 #include "UI.h"
 #include <Zamin/Core/Process.h>
@@ -280,11 +282,30 @@ namespace Zamin {
             if (file.empty() || !FileSystem::IsSubPathOnDisk(file, Project::GetAssetDirectory(), false) || !WorldStreaming::LoadDefinition(file, world, policy, error))
                 fail("World manifest: " + (error.empty() ? std::string("unsafe path") : error));
             else
+            {
                 for (const auto& cell : world.Cells)
                 {
                     auto scene = WorldManifest::ResolveScene(Project::GetAssetDirectory(), cell);
                     if (scene.empty() || !fs::is_regular_file(scene)) fail("World cell missing/unsafe: " + cell.ScenePath);
                 }
+                // HLOD: the export cooks the missing / stale proxies (the game draws them for the cells not loaded).
+                if (policy.HLODDistance > 0)
+                {
+                    HLODSettings settings;
+                    settings.ClusterSize = float(policy.HLODClusterSize);
+                    settings.MaxTriangles = policy.HLODMaxTriangles;
+                    auto modelParts = [](const fs::path& model, std::vector<std::pair<AABB, glm::vec4>>& parts) {
+                        auto loaded = Model::Load(model);
+                        if (!loaded) return false;
+                        for (const auto& sub : loaded->GetSubMeshes())
+                            if (sub.MeshRef) parts.push_back({ sub.MeshRef->GetBounds(), sub.Mat.Albedo });
+                        return !parts.empty();
+                    };
+                    const auto cooked = WorldHLOD::Cook(Project::GetAssetDirectory(), file, world, settings, true, {}, modelParts);
+                    ZM_INFO("Export: HLOD proxies - {} baked, {} up to date, {} failed ({:.0f} ms)", cooked.Baked, cooked.UpToDate, cooked.Failed, cooked.Milliseconds);
+                    if (cooked.Failed) warn(std::format("HLOD: {} proxies did not bake ({}) - those cells have no proxy in the game", cooked.Failed, cooked.FirstError));
+                }
+            }
         }
         const fs::path iconFile = Project::GetIconPath();
         if (!iconFile.empty())

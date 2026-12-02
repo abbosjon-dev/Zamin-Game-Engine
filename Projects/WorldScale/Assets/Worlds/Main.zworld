@@ -883,11 +883,11 @@
   "PersistCellState": true,
   "MeasuredBudgets": true,
   "MaxSources": 16,
-  "HLODDistance": 768,
+  "HLODDistance": 640,
   "HLODFadeSeconds": 0.3,
   "HLODMaxResidentBytes": 67108864,
   "HLODMaxUploadsPerFrame": 4,
-  "HLODMaxTriangles": 2048,
+  "HLODMaxTriangles": 1536,
   "HLODClusterSize": 8,
   "FloatingOriginDistance": 1024
  }

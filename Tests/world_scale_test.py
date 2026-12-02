@@ -10,7 +10,12 @@ server's second player). --check gates (exit code 3 otherwise): a prop moved and
 there as left after the cell was unloaded and loaded again; no frame ended over the CPU / GPU budget; the streaming
 update never took more than --hitch-ms (30) of main-thread CPU time and its 99th percentile stayed within --p99-ms
 (16.7) (ThreadClock - not wall time, which a preempted VM inflates); the 3D physics world held exactly one body per
-Rigidbody3D of the loaded cells; no cell failed; cells were cancelled when the camera jumped away and back. A real GL context: run under xvfb (Mesa llvmpipe).
+Rigidbody3D of the loaded cells; no cell failed; cells were cancelled when the camera jumped away and back. HLOD and the
+floating origin (docs/Terrain.md): the proxies are baked first (missing / stale ones), no frame had a gap (a cell in reach
+drawn by neither its content nor its proxy), proxies were swapped; a third flight on the same world generated 50 km out
+(--origin 50000) rebases every 1024 m: rebases happened, none over --hitch-ms, the camera never farther than the rebase
+distance from the scene's origin, and the same streaming / persistence / physics gates. A real GL context: run under
+xvfb (Mesa llvmpipe).
 
     python3 Tests/world_scale_test.py --build build --out build/WorldScale [--hitch-ms 30] [--p99-ms 16.7]
 """
@@ -39,24 +44,32 @@ if out.exists():
     shutil.rmtree(out)
 out.mkdir(parents=True)
 subprocess.run([sys.executable, str(repo / "Tools/samples/gen_world_scale.py"), "--size", str(args.size), "--out", str(out)], check=True)
+far = out / "far"
+subprocess.run([sys.executable, str(repo / "Tools/samples/gen_world_scale.py"), "--size", str(args.size), "--origin", "50000", "--out", str(far)], check=True)
 env = dict(os.environ, LIBGL_ALWAYS_SOFTWARE="1", GALLIUM_DRIVER="llvmpipe", HOME=str(out / "home"))
 (out / "home").mkdir()
 failures = 0
-for sources in (1, 2):
-    report = out / f"flythrough-{sources}.json"
+for sources, project, name in ((1, out / "WorldScale", "1"), (2, out / "WorldScale", "2"), (1, far / "WorldScale", "far")):
+    report = out / f"flythrough-{name}.json"
     command = ["xvfb-run", "-a", "-s", "-screen 0 1600x900x24 -nolisten tcp", str(build / "bin/ZaminBench"), "--world", "--project",
-               str(out / "WorldScale"), "--size", "320x180", "--check", "--sources", str(sources), "--hitch-ms", args.hitch_ms, "--p99-ms", args.p99_ms, "--json", str(report)]
+               str(project), "--size", "320x180", "--check", "--sources", str(sources), "--hitch-ms", args.hitch_ms, "--p99-ms", args.p99_ms, "--json", str(report)]
     run = subprocess.run(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    (out / f"flythrough-{sources}.log").write_text(run.stdout)
+    (out / f"flythrough-{name}.log").write_text(run.stdout)
     for line in run.stdout.splitlines():
         if not line.startswith("\x1b") and not line.startswith("["):
             print(line)
     if run.returncode != 0 or not report.exists():
-        print(f"FAILED: the flythrough with {sources} source(s) (exit {run.returncode})")
+        print(f"FAILED: the flythrough {name} (exit {run.returncode})")
         failures += 1
         continue
     r = json.loads(report.read_text())
     assert r["Cells"] >= 1024 and r["Persisted"] and r["BudgetOvershootFrames"] == 0 and r["Hitches"] == 0, r
+    h, o = r["HLOD"], r["FloatingOrigin"]
+    assert h["Enabled"] and h["GapFrames"] == 0 and h["Swaps"] > 0 and h["PeakVisible"] > 0, h
+    if name == "far":
+        assert o["Rebases"] > 0 and o["FarthestLocal"] <= o["Distance"] + 72 and o["Origin"][0] > 49000, o
+    print(f"PASS {name}: HLOD {h['PeakVisible']} proxies drawn at peak ({h['PeakTriangles']} triangles), {h['Swaps']} swaps, 0 gaps, "
+          f"tick max {h['WorstTickMs']:.2f} ms; {o['Rebases']} rebases (worst {o['WorstRebaseMs']:.2f} ms, camera within {o['FarthestLocal']:.0f} m)")
     print(f"PASS {sources} source(s): {r['Loads']} loads, {r['Unloads']} unloads, {r['Cancellations']} cancelled, "
           f"{r['PriorityEvictions']} evicted by priority; streaming CPU p99 {r['Results']['world.StreamCpuP99']['Ms']:.2f} ms, "
           f"max {r['Results']['world.StreamCpuMax']['Ms']:.2f} ms; CPU budget peak {r['Results']['world.PeakAccountedCPUMiB']['Value']:.1f} MiB")

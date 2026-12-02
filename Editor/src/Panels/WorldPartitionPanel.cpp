@@ -2,6 +2,9 @@
 #include "VisualGraphLayout.h"
 #include <Zamin/Scene/WorldPartition.h>
 #include <Zamin/Scene/WorldStreaming.h>
+#include <Zamin/Scene/WorldHLOD.h>
+#include <Zamin/Renderer/WorldHLODBatch.h>
+#include <Zamin/Renderer/Model.h>
 #include <Zamin/Scene/SceneManager.h>
 #include <Zamin/Scene/Scene.h>
 #include <Zamin/Scene/Entity.h>
@@ -13,7 +16,9 @@
 #include <imgui.h>
 #include <imgui_stdlib.h>
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
+#include <deque>
 #include <format>
 #include <unordered_map>
 
@@ -29,7 +34,29 @@ namespace Zamin {
             float CellSize = 64;
             int Axes = 1; // 0: XY (2D), 1: XZ (3D)
             int Frame = 0;
+            // ---- HLOD (docs/Terrain.md#hlod-proxies-for-unloaded-cells)
+            bool HLODPreview = true;  // the baked proxies of the cells not loaded, drawn in the edit scene
+            int OverlayMode = 0;      // 0 the cells' load state, 1 their HLOD proxies
+            struct Proxy
+            {
+                bool Known = false;
+                WorldHLOD::ProxyState State = WorldHLOD::ProxyState::Missing;
+                uint32_t Triangles = 0, SourceTriangles = 0;
+                uint64_t Bytes = 0;
+                std::filesystem::file_time_type SceneTime{}, ProxyTime{};
+                int Slot = -1; // in the preview batch
+            };
+            std::vector<Proxy> Proxies;
+            size_t RefreshCursor = 0;
+            std::deque<size_t> BakeQueue;
+            size_t BakeTotal = 0, BakeDone = 0, BakeFailed = 0, Baked = 0;
+            double BakeMilliseconds = 0;
+            std::string BakeError;
+            Ref<WorldHLODBatch> Preview;
+            std::filesystem::path PreviewWorld;
+            float HLODDistance = 768, FloatingOrigin = 0;
         } s;
+        void ResetHLOD();
         WorldPartition& Partition()
         {
             static WorldPartition partition;
@@ -44,6 +71,7 @@ namespace Zamin {
         {
             s.Error.clear();
             const auto file = WorldFile();
+            ResetHLOD();
             if (file.empty() || !Partition().Open(Project::GetAssetDirectory(), file, s.Error))
             {
                 if (s.Error.empty()) s.Error = Tr("Asset papkasi ichidagi .zworld yolini kiriting");
@@ -107,6 +135,182 @@ namespace Zamin {
             ImGui::Dummy({ cell * float(span.x), cell * float(span.y) });
             GraphLayout::RecordKey("minimap");
         }
+        // ---- HLOD: the proxies' state per cell, the bake queue, the edit scene's preview
+        HLODSettings BakeSettings(const WorldStreaming::Policy& policy)
+        {
+            HLODSettings settings;
+            settings.ClusterSize = float(policy.HLODClusterSize);
+            settings.MaxTriangles = policy.HLODMaxTriangles;
+            return settings;
+        }
+        // glTF / glb models as boxes per part (their bounds and albedo): the editor has the GL context to load them.
+        bool ModelParts(const std::filesystem::path& file, std::vector<std::pair<AABB, glm::vec4>>& parts)
+        {
+            auto model = Model::Load(file);
+            if (!model) return false;
+            for (const auto& sub : model->GetSubMeshes())
+                if (sub.MeshRef) parts.push_back({ sub.MeshRef->GetBounds(), sub.Mat.Albedo });
+            return !parts.empty();
+        }
+        void ResetHLOD()
+        {
+            if (s.Preview) s.Preview->Clear();
+            s.Proxies.clear();
+            s.BakeQueue.clear();
+            s.RefreshCursor = 0;
+        }
+        // A few cells a frame: the scene file's and the proxy's times decide whether the hash is computed again.
+        void RefreshProxies(WorldPartition& partition, size_t budget)
+        {
+            const auto& manifest = partition.GetManifest();
+            if (s.Proxies.size() != manifest.Cells.size() || s.PreviewWorld != partition.GetFile())
+            {
+                ResetHLOD();
+                s.Proxies.resize(manifest.Cells.size());
+                s.PreviewWorld = partition.GetFile();
+            }
+            const auto settings = BakeSettings(partition.GetPolicy());
+            for (size_t n = 0; n < budget && !manifest.Cells.empty(); ++n)
+            {
+                const size_t i = s.RefreshCursor++ % manifest.Cells.size();
+                auto& p = s.Proxies[i];
+                std::error_code ec;
+                const auto scene = WorldManifest::ResolveScene(Project::GetAssetDirectory(), manifest.Cells[i]);
+                const auto file = WorldHLOD::FileOf(partition.GetFile(), manifest.Cells[i].ID);
+                const auto sceneTime = std::filesystem::last_write_time(scene, ec);
+                const auto proxyTime = std::filesystem::exists(file, ec) ? std::filesystem::last_write_time(file, ec) : std::filesystem::file_time_type{};
+                if (p.Known && sceneTime == p.SceneTime && proxyTime == p.ProxyTime) continue;
+                HLODProxy header;
+                p.State = WorldHLOD::Inspect(partition.GetFile(), manifest.Cells[i].ID,
+                                             WorldHLOD::SourceHash(FileSystem::ReadTextFile(scene), Project::GetAssetDirectory(), settings), &header);
+                std::error_code size;
+                p.Bytes = p.State == WorldHLOD::ProxyState::Missing ? 0 : std::filesystem::file_size(file, size);
+                if (size) p.Bytes = 0;
+                p.SourceTriangles = header.SourceTriangles;
+                // (the triangle count: indices in the header's counts are not kept; the file size tells the data)
+                p.Triangles = 0;
+                if (p.State == WorldHLOD::ProxyState::Current || p.State == WorldHLOD::ProxyState::Stale)
+                {
+                    HLODProxy full;
+                    std::string error;
+                    if (WorldHLOD::Read(file, full, error)) p.Triangles = full.GetTriangleCount();
+                }
+                p.Known = true;
+                p.SceneTime = sceneTime;
+                p.ProxyTime = proxyTime;
+                // The preview shows the new file.
+                if (s.Preview && p.Slot >= 0)
+                {
+                    s.Preview->Remove(p.Slot);
+                    p.Slot = -1;
+                }
+            }
+        }
+        void QueueBake(WorldPartition& partition, Scene& scene, const std::vector<size_t>& cells)
+        {
+            // The bake reads the cell files: changed loaded cells are written first.
+            if (partition.HasChanges(scene))
+            {
+                size_t written = 0;
+                if (!partition.Save(scene, s.Error, &written)) return;
+            }
+            s.BakeQueue.assign(cells.begin(), cells.end());
+            s.BakeTotal = cells.size();
+            s.BakeDone = s.BakeFailed = s.Baked = 0;
+            s.BakeMilliseconds = 0;
+            s.BakeError.clear();
+        }
+        // The queue, ~20 ms a frame (the editor stays responsive; a large world bakes over a few seconds).
+        void PumpBake(WorldPartition& partition)
+        {
+            if (s.BakeQueue.empty()) return;
+            const auto start = std::chrono::steady_clock::now();
+            const auto& manifest = partition.GetManifest();
+            const auto settings = BakeSettings(partition.GetPolicy());
+            while (!s.BakeQueue.empty() && std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() < 20)
+            {
+                const size_t i = s.BakeQueue.front();
+                s.BakeQueue.pop_front();
+                ++s.BakeDone;
+                if (i >= manifest.Cells.size()) continue;
+                const auto& cell = manifest.Cells[i];
+                WorldHLOD::BakeInput input;
+                const auto scene = WorldManifest::ResolveScene(Project::GetAssetDirectory(), cell);
+                input.SceneText = scene.empty() ? std::string() : FileSystem::ReadTextFile(scene);
+                input.Assets = Project::GetAssetDirectory();
+                input.Settings = settings;
+                input.ModelParts = ModelParts;
+                input.Cell = cell.ID;
+                input.Coordinate = cell.Coordinate;
+                HLODProxy proxy;
+                std::string error;
+                if (!WorldHLOD::Bake(input, proxy, error) || !WorldHLOD::Write(WorldHLOD::FileOf(partition.GetFile(), cell.ID), proxy, error))
+                {
+                    ++s.BakeFailed;
+                    if (s.BakeError.empty()) s.BakeError = cell.ScenePath + ": " + error;
+                    ZM_ERROR("HLOD bake of {} failed: {}", cell.ScenePath, error);
+                }
+                else ++s.Baked;
+                if (i < s.Proxies.size()) s.Proxies[i].Known = false;
+            }
+            s.BakeMilliseconds += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+            if (s.BakeQueue.empty())
+            {
+                s.Message = std::format("HLOD: {} proxies baked, {} failed in {:.0f} ms", s.Baked, s.BakeFailed, s.BakeMilliseconds);
+                ZM_INFO("{}", s.Message);
+                for (size_t i = 0; i < s.Proxies.size(); ++i) s.Proxies[i].Known = false;
+                s.RefreshCursor = 0;
+            }
+        }
+        // The edit scene's preview: the proxies of the cells not loaded (a few files read a frame).
+        void UpdatePreview(WorldPartition& partition, Scene& scene)
+        {
+            const bool wanted = s.HLODPreview && partition.IsOpen();
+            if (!wanted)
+            {
+                if (scene.GetWorldHLOD() && scene.GetWorldHLOD() == s.Preview) scene.SetWorldHLOD(nullptr);
+                if (s.Preview)
+                {
+                    s.Preview.reset();
+                    for (auto& p : s.Proxies) p.Slot = -1;
+                }
+                return;
+            }
+            if (!s.Preview) s.Preview = CreateRef<WorldHLODBatch>();
+            if (scene.GetWorldHLOD() != s.Preview) scene.SetWorldHLOD(s.Preview);
+            const auto& manifest = partition.GetManifest();
+            const auto cells = partition.GetCells();
+            int reads = 0;
+            for (size_t i = 0; i < cells.size() && i < s.Proxies.size(); ++i)
+            {
+                auto& p = s.Proxies[i];
+                const bool show = !cells[i].Loaded && p.Known && (p.State == WorldHLOD::ProxyState::Current || p.State == WorldHLOD::ProxyState::Stale);
+                if (!show && p.Slot >= 0)
+                {
+                    s.Preview->Remove(p.Slot);
+                    p.Slot = -1;
+                }
+                if (show && p.Slot < 0 && reads < 8)
+                {
+                    HLODProxy proxy;
+                    std::string error;
+                    ++reads;
+                    if (WorldHLOD::Read(WorldHLOD::FileOf(partition.GetFile(), manifest.Cells[i].ID), proxy, error))
+                        p.Slot = s.Preview->Add(proxy, manifest.Bounds(manifest.Cells[i]).first);
+                }
+                if (p.Slot >= 0) s.Preview->SetFade(p.Slot, WorldHLODBatch::FadeLevels);
+            }
+        }
+        glm::vec4 ProxyColor(WorldHLOD::ProxyState state, float alpha)
+        {
+            switch (state)
+            {
+                case WorldHLOD::ProxyState::Current: return { .3f, .62f, 1.0f, alpha };
+                case WorldHLOD::ProxyState::Stale:   return { .98f, .66f, .2f, alpha };
+                case WorldHLOD::ProxyState::Invalid: return { .8f, .3f, .9f, alpha };
+                default:                             return { .9f, .3f, .3f, alpha };
+            }
+        }
     }
 
     bool* WorldPartitionPanelOpen() { return &s.Open; }
@@ -131,6 +335,15 @@ namespace Zamin {
             s.EditScene = context.EditScene;
             if (partition.IsOpen()) OpenWorld();
         }
+        // HLOD: the proxies' state (a few cells a frame), the bake queue and the edit scene's preview.
+        if (partition.IsOpen() && context.EditMode && context.EditScene)
+        {
+            RefreshProxies(partition, s.BakeQueue.empty() ? 24 : 0);
+            PumpBake(partition);
+            UpdatePreview(partition, *context.EditScene);
+        }
+        else if (context.EditScene && !partition.IsOpen() && context.EditScene->GetWorldHLOD() == s.Preview && s.Preview)
+            context.EditScene->SetWorldHLOD(nullptr);
         if (!s.Open) return result;
         ImGui::SetNextWindowSize(ImVec2(520, 820), ImGuiCond_FirstUseEver);
         ImGui::SetNextWindowPos(ImVec2(ImGui::GetMainViewport()->WorkPos.x + ImGui::GetMainViewport()->WorkSize.x - 540, ImGui::GetMainViewport()->WorkPos.y + 60), ImGuiCond_FirstUseEver);
@@ -274,6 +487,103 @@ namespace Zamin {
                 }
             }
             ImGui::EndChild();
+            // ---- HLOD proxies and the floating origin
+            ImGui::SeparatorText("HLOD and floating origin");
+            if (policy.HLODDistance <= 0 || policy.FloatingOriginDistance <= 0)
+                ImGui::TextDisabled("%s", policy.HLODDistance <= 0 ? "HLOD is off for this world: set a distance (at least the load radius) to draw proxies"
+                                                                   : "The floating origin is off for this world (0)");
+            if (s.Frame % 30 == 1 || s.HLODDistance <= 0)
+            {
+                s.HLODDistance = float(policy.HLODDistance > 0 ? policy.HLODDistance : std::max(policy.UnloadRadius * 3, policy.LoadRadius));
+                s.FloatingOrigin = float(policy.FloatingOriginDistance);
+            }
+            ImGui::SetNextItemWidth(110);
+            ImGui::InputFloat("HLOD distance###HLOD distance", &s.HLODDistance, 0, 0, "%.0f m");
+            GraphLayout::Record("HLOD distance###HLOD distance");
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(110);
+            ImGui::InputFloat("Rebase distance###Rebase distance", &s.FloatingOrigin, 0, 0, "%.0f m");
+            GraphLayout::Record("Rebase distance###Rebase distance");
+            ImGui::SameLine();
+            if (GraphLayout::Button("Apply###Apply HLOD settings"))
+            {
+                auto next = policy;
+                next.HLODDistance = std::max(0.0, double(s.HLODDistance));
+                next.FloatingOriginDistance = std::max(0.0, double(s.FloatingOrigin));
+                s.Error.clear();
+                if (partition.SetPolicy(next, s.Error)) s.Message = "The world's HLOD / floating origin settings were saved";
+            }
+            size_t current = 0, staleCount = 0, missing = 0, invalid = 0, known = 0;
+            uint64_t proxyBytes = 0, proxyTriangles = 0, sourceTriangles = 0;
+            for (const auto& p : s.Proxies)
+            {
+                if (!p.Known) continue;
+                ++known;
+                current += p.State == WorldHLOD::ProxyState::Current;
+                staleCount += p.State == WorldHLOD::ProxyState::Stale;
+                missing += p.State == WorldHLOD::ProxyState::Missing;
+                invalid += p.State == WorldHLOD::ProxyState::Invalid;
+                proxyBytes += p.Bytes;
+                proxyTriangles += p.Triangles;
+                sourceTriangles += p.SourceTriangles;
+            }
+            const bool baking = !s.BakeQueue.empty();
+            ImGui::BeginDisabled(baking);
+            std::vector<size_t> all, stale, selected;
+            for (size_t i = 0; i < manifest.Cells.size(); ++i)
+            {
+                all.push_back(i);
+                if (i < s.Proxies.size() && (!s.Proxies[i].Known || s.Proxies[i].State != WorldHLOD::ProxyState::Current)) stale.push_back(i);
+            }
+            for (auto id : context.Selection)
+                if (const UUID cell = partition.CellOf(id); uint64_t(cell))
+                    for (size_t i = 0; i < manifest.Cells.size(); ++i)
+                        if (manifest.Cells[i].ID == cell && std::find(selected.begin(), selected.end(), i) == selected.end()) selected.push_back(i);
+            if (GraphLayout::Button("Bake HLOD: all###Bake HLOD all")) QueueBake(partition, *scene, all);
+            GraphLayout::SameLineIfFits(GraphLayout::ButtonWidth("Bake HLOD: dirty###Bake HLOD dirty"));
+            if (GraphLayout::Button("Bake HLOD: dirty###Bake HLOD dirty")) QueueBake(partition, *scene, stale);
+            GraphLayout::SameLineIfFits(GraphLayout::ButtonWidth("Bake HLOD: selected###Bake HLOD selected"));
+            ImGui::BeginDisabled(selected.empty());
+            if (GraphLayout::Button("Bake HLOD: selected###Bake HLOD selected")) QueueBake(partition, *scene, selected);
+            ImGui::EndDisabled();
+            ImGui::EndDisabled();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip("The cells of the selected entities (members of loaded cells)");
+            if (baking)
+            {
+                ImGui::ProgressBar(float(s.BakeDone) / float(std::max<size_t>(1, s.BakeTotal)), ImVec2(-FLT_MIN, 0),
+                                   std::format("Baking {} / {}", s.BakeDone, s.BakeTotal).c_str());
+                GraphLayout::RecordKey("hlod/progress");
+            }
+            if (!s.BakeError.empty()) ImGui::TextColored({ 1, .45f, .4f, 1 }, "%s", s.BakeError.c_str());
+            ImGui::Text("Proxies: %zu current, %zu stale, %zu missing%s | %llu triangles (sources %llu), %.2f MB on disk", current, staleCount, missing,
+                        invalid ? std::format(", {} unreadable", invalid).c_str() : "", (unsigned long long)proxyTriangles, (unsigned long long)sourceTriangles, MiB(proxyBytes));
+            if (known < s.Proxies.size()) ImGui::TextDisabled("Checking %zu cells...", s.Proxies.size() - known);
+            ImGui::Checkbox("Show proxies of unloaded cells###Show HLOD proxies", &s.HLODPreview);
+            GraphLayout::Record("Show proxies of unloaded cells###Show HLOD proxies");
+            ImGui::SameLine();
+            ImGui::RadioButton("Overlay: cells###Overlay cells", &s.OverlayMode, 0);
+            GraphLayout::Record("Overlay: cells###Overlay cells");
+            ImGui::SameLine();
+            ImGui::RadioButton("HLOD###Overlay HLOD", &s.OverlayMode, 1);
+            GraphLayout::Record("HLOD###Overlay HLOD");
+            if (s.OverlayMode == 1)
+                ImGui::TextDisabled("Overlay: blue current, orange stale, red missing, purple unreadable");
+            GraphLayout::RecordValue("world/hlod/current", double(current));
+            GraphLayout::RecordValue("world/hlod/stale", double(staleCount));
+            GraphLayout::RecordValue("world/hlod/missing", double(missing));
+            GraphLayout::RecordValue("world/hlod/known", double(known));
+            GraphLayout::RecordValue("world/hlod/baking", baking ? 1.0 : 0.0);
+            GraphLayout::RecordValue("world/hlod/baked", double(s.Baked));
+            GraphLayout::RecordValue("world/hlod/triangles", double(proxyTriangles));
+            GraphLayout::RecordValue("world/hlod/previewSlots", s.Preview ? double(s.Preview->GetStats().Slots) : 0.0);
+            GraphLayout::RecordValue("world/hlod/distance", policy.HLODDistance);
+            GraphLayout::RecordValue("world/hlod/rebaseDistance", policy.FloatingOriginDistance);
+            if (s.OverlayMode == 1)
+                MiniMap(manifest, policy.AxisMask, [&](size_t i) {
+                    const auto c = i < s.Proxies.size() && s.Proxies[i].Known ? ProxyColor(s.Proxies[i].State, 1) : glm::vec4(.4f, .4f, .45f, 1);
+                    return ImGui::ColorConvertFloat4ToU32(ImVec4(c.r, c.g, c.b, c.a));
+                }, { glm::dvec3(context.Camera) });
         }
         // ---- play: the runtime world
         if (world)
@@ -299,6 +609,27 @@ namespace Zamin {
             GraphLayout::RecordValue("world/runtime/peakAccountedCPU", double(stats.PeakAccountedCPU));
             GraphLayout::RecordValue("world/runtime/budgetCPU", double(policy.DeclaredCPUBytes));
             GraphLayout::RecordValue("world/runtime/peakCpuMs", stats.PeakCpuMilliseconds);
+            if (stats.HLOD)
+            {
+                const auto& h = stats.Proxies;
+                Line("HLOD: {} proxies drawn ({} fading, {} triangles) | {} resident, {:.1f} / {:.1f} MB | {} swapped, {} shown again, gaps {}",
+                     h.Visible, h.Fading, h.VisibleTriangles, h.Resident, MiB(h.ResidentBytes), MiB(policy.HLODMaxResidentBytes), h.Swaps, h.Shows, h.GapFrames);
+                if (h.StaleProxies || h.FailedProxies || h.Available < manifest.Cells.size())
+                    ImGui::TextColored({ 1, .7f, .3f, 1 }, "HLOD: %zu of %zu cells have a proxy, %zu stale, %zu unreadable (Bake HLOD in edit mode)", h.Available, manifest.Cells.size(),
+                                       h.StaleProxies, h.FailedProxies);
+                GraphLayout::RecordValue("world/runtime/hlodVisible", double(h.Visible));
+                GraphLayout::RecordValue("world/runtime/hlodResident", double(h.Resident));
+                GraphLayout::RecordValue("world/runtime/hlodSwaps", double(h.Swaps));
+                GraphLayout::RecordValue("world/runtime/hlodGaps", double(h.GapFrames));
+                GraphLayout::RecordValue("world/runtime/hlodBytes", double(h.ResidentBytes));
+            }
+            if (policy.FloatingOriginDistance > 0)
+            {
+                Line("Floating origin: ({:.0f}, {:.0f}, {:.0f}) | {} rebases (every {:.0f} m), the last {:.2f} ms", stats.Origin.x, stats.Origin.y, stats.Origin.z, stats.Rebases,
+                     policy.FloatingOriginDistance, stats.LastRebaseMilliseconds);
+                GraphLayout::RecordValue("world/runtime/rebases", double(stats.Rebases));
+                GraphLayout::RecordValue("world/runtime/originX", stats.Origin.x);
+            }
             std::vector<glm::dvec3> sources;
             for (const auto& source : world->GetSources()) sources.push_back(source.Position);
             MiniMap(manifest, policy.AxisMask, [&](size_t i) { return ImGui::ColorConvertFloat4ToU32(ImVec4(StageColor(cells[i].Stage, 1).r, StageColor(cells[i].Stage, 1).g, StageColor(cells[i].Stage, 1).b, cells[i].Stage == WorldRuntimeStage::Dormant ? .45f : 1.f)); }, sources);
@@ -353,8 +684,26 @@ namespace Zamin {
         const auto& manifest = world ? world->GetManifest() : partition.GetManifest();
         const uint32_t axes = world ? world->GetPolicy().AxisMask : partition.GetPolicy().AxisMask;
         std::vector<glm::vec4> colors;
-        if (world)
+        if (world && s.OverlayMode == 1 && world->GetHLOD())
+        {
+            // HLOD in Play: green drawn for real, blue as a proxy (lighter while it fades), grey neither.
+            const auto cells = world->GetCells();
+            for (size_t i = 0; i < cells.size(); ++i)
+            {
+                const uint32_t level = world->GetHLOD()->GetFadeLevel(i);
+                colors.push_back(cells[i].Stage == WorldRuntimeStage::Active ? (level ? glm::vec4(.5f, .9f, 1, .95f) : glm::vec4(.2f, .85f, .55f, .9f))
+                                 : level ? glm::vec4(.3f, .62f, 1, .95f) : glm::vec4(.5f, .56f, .68f, .3f));
+            }
+        }
+        else if (world)
             for (const auto& c : world->GetCells()) colors.push_back(StageColor(c.Stage, .9f));
+        else if (s.OverlayMode == 1)
+        {
+            const auto cells = partition.GetCells();
+            for (size_t i = 0; i < cells.size(); ++i)
+                colors.push_back(cells[i].Loaded ? glm::vec4(.2f, .85f, .55f, .9f)
+                                 : i < s.Proxies.size() && s.Proxies[i].Known ? ProxyColor(s.Proxies[i].State, .95f) : glm::vec4(.5f, .56f, .68f, .4f));
+        }
         else
             for (const auto& c : partition.GetCells())
                 colors.push_back(c.Dirty ? glm::vec4(.95f, .62f, .2f, .95f) : c.Loaded ? glm::vec4(.2f, .85f, .55f, .9f) : glm::vec4(.5f, .56f, .68f, .4f));

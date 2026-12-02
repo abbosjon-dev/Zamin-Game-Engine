@@ -51,6 +51,8 @@ namespace Zamin {
         const std::filesystem::path& GetFile() const { return m_File; }
         const WorldManifest& GetManifest() const { return m_Manifest; }
         const WorldStreaming::Policy& GetPolicy() const { return m_Policy; }
+        // A new streaming policy (the HLOD / floating origin settings of the World panel), written to the definition now.
+        bool SetPolicy(const WorldStreaming::Policy& policy, std::string& error);
         // Per cell: loaded, changed since loaded / saved (Refresh), members, file size.
         std::vector<CellState> GetCells() const;
         // Recomputes which loaded cells changed (serializes them: not every frame for a large world).

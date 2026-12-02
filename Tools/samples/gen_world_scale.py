@@ -206,10 +206,10 @@ def main():
               "DeclaredCPUBytes": 24 * 1048576, "DeclaredGPUBytes": 16 * 1048576,
               "ViewDirectionWeight": 1.5, "AlwaysLoadedLayers": ["landmarks"], "PersistCellState": True, "MeasuredBudgets": True,
               "MaxSources": 16,
-              # HLOD proxies for the cells not loaded out to 768 m (baked by the editor / ZaminBench --world --bake-hlod,
+              # HLOD proxies for the cells not loaded out to 640 m (baked by the editor / ZaminBench --world --bake-hlod,
               # not committed) and the floating origin every 1024 m (docs/Terrain.md).
-              "HLODDistance": 768, "HLODFadeSeconds": 0.3, "HLODMaxResidentBytes": 64 * 1048576, "HLODMaxUploadsPerFrame": 4,
-              "HLODMaxTriangles": 2048, "HLODClusterSize": 8, "FloatingOriginDistance": 1024}
+              "HLODDistance": 640, "HLODFadeSeconds": 0.3, "HLODMaxResidentBytes": 64 * 1048576, "HLODMaxUploadsPerFrame": 4,
+              "HLODMaxTriangles": 1536, "HLODClusterSize": 8, "FloatingOriginDistance": 1024}
     o = args.origin
     world = {"Format": "ZaminWorld", "Version": 3, "Name": "WorldScale", "Origin": [o, -64, o], "CellSize": [CELL, 256, CELL],
              "Cells": cells, "Streaming": policy}

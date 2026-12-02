@@ -1,4 +1,5 @@
 #include "Zamin/Scene/WorldManifest.h"
+#include "Zamin/Scene/WorldHLOD.h"
 #include "Zamin/Utils/FileSystem.h"
 #include "Zamin/Project/ExportAssets.h"
 #include "Zamin/Utils/StringUtils.h"
@@ -313,7 +314,12 @@ namespace Zamin {
         ExportAssetInputs inputs;
         inputs.BuildScenes = CollectScenes(config, Project::GetAssetDirectory(), notes);
         inputs.Settings = config.Export;
-        if (!config.StreamingWorld.empty()) inputs.Settings.AlwaysInclude.push_back(config.StreamingWorld.generic_string());
+        if (!config.StreamingWorld.empty())
+        {
+            inputs.Settings.AlwaysInclude.push_back(config.StreamingWorld.generic_string());
+            // its HLOD proxies (<world>.hlod/, cooked by the export when HLOD is on)
+            inputs.Settings.AlwaysInclude.push_back(WorldHLOD::Directory(config.StreamingWorld).generic_string());
+        }
         inputs.AlwaysFolders = { config.Localization.Directory.generic_string() };
         if (scenes)
             *scenes = inputs.BuildScenes;

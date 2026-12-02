@@ -68,60 +68,42 @@ namespace Zamin {
         m_Material.Metallic = 0.0f;
         std::vector<uint32_t> grey(size_t(AtlasSize) * AtlasSize, 0xff808080u);
         m_Material.AlbedoMap->SetData(grey.data(), uint32_t(grey.size() * 4));
-        GL::GenVertexArrays(1, &m_VAO);
-        Reserve(InitialVertices, InitialIndices);
+        m_Stats.GPUBytes = uint64_t(AtlasSize) * AtlasSize * 4;
     }
     WorldHLODBatch::~WorldHLODBatch()
     {
         --s_LiveBatches;
-        if (m_VBO) GL::DeleteBuffers(1, &m_VBO);
-        if (m_IBO) GL::DeleteBuffers(1, &m_IBO);
-        if (m_VAO) GL::DeleteVertexArrays(1, &m_VAO);
+        for (auto& page : m_Pages)
+        {
+            GL::DeleteBuffers(1, &page.VBO);
+            GL::DeleteBuffers(1, &page.IBO);
+            GL::DeleteVertexArrays(1, &page.VAO);
+        }
     }
-    void WorldHLODBatch::Reserve(uint32_t vertices, uint32_t indices)
+    uint32_t WorldHLODBatch::AddPage(uint32_t vertices, uint32_t indices)
     {
-        auto grow = [](uint32_t& buffer, GLenum target, uint64_t oldBytes, uint64_t newBytes) {
-            GLuint next = 0;
-            GL::GenBuffers(1, &next);
-            glBindBuffer(GL_COPY_WRITE_BUFFER, next);
-            glBufferData(GL_COPY_WRITE_BUFFER, GLsizeiptr(newBytes), nullptr, GL_DYNAMIC_DRAW);
-            if (buffer && oldBytes)
-            {
-                glBindBuffer(GL_COPY_READ_BUFFER, buffer);
-                glCopyBufferSubData(GL_COPY_READ_BUFFER, GL_COPY_WRITE_BUFFER, 0, 0, GLsizeiptr(oldBytes));
-                glBindBuffer(GL_COPY_READ_BUFFER, 0);
-            }
-            glBindBuffer(GL_COPY_WRITE_BUFFER, 0);
-            if (buffer) GL::DeleteBuffers(1, &buffer);
-            buffer = next;
-            (void)target;
-        };
-        bool changed = false;
-        if (vertices > m_VertexSpace.Capacity)
-        {
-            grow(m_VBO, GL_ARRAY_BUFFER, uint64_t(m_VertexSpace.Capacity) * sizeof(MeshVertex), uint64_t(vertices) * sizeof(MeshVertex));
-            m_VertexSpace.Grow(vertices);
-            changed = true;
-        }
-        if (indices > m_IndexSpace.Capacity)
-        {
-            grow(m_IBO, GL_ELEMENT_ARRAY_BUFFER, uint64_t(m_IndexSpace.Capacity) * 4, uint64_t(indices) * 4);
-            m_IndexSpace.Grow(indices);
-            changed = true;
-        }
-        if (!changed) return;
-        glBindVertexArray(m_VAO);
-        glBindBuffer(GL_ARRAY_BUFFER, m_VBO);
+        Page page;
+        GL::GenVertexArrays(1, &page.VAO);
+        GL::GenBuffers(1, &page.VBO);
+        GL::GenBuffers(1, &page.IBO);
+        glBindVertexArray(page.VAO);
+        glBindBuffer(GL_ARRAY_BUFFER, page.VBO);
+        glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(uint64_t(vertices) * sizeof(MeshVertex)), nullptr, GL_DYNAMIC_DRAW);
         glEnableVertexAttribArray(0);
         glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(MeshVertex), (const void*)offsetof(MeshVertex, Position));
         glEnableVertexAttribArray(1);
         glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(MeshVertex), (const void*)offsetof(MeshVertex, Normal));
         glEnableVertexAttribArray(2);
         glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, sizeof(MeshVertex), (const void*)offsetof(MeshVertex, TexCoord));
-        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_IBO);
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, page.IBO);
+        glBufferData(GL_ELEMENT_ARRAY_BUFFER, GLsizeiptr(uint64_t(indices) * 4), nullptr, GL_DYNAMIC_DRAW);
         glBindVertexArray(0);
         glBindBuffer(GL_ARRAY_BUFFER, 0);
-        m_Stats.GPUBytes = uint64_t(m_VertexSpace.Capacity) * sizeof(MeshVertex) + uint64_t(m_IndexSpace.Capacity) * 4 + uint64_t(AtlasSize) * AtlasSize * 4;
+        page.Vertices.Grow(vertices);
+        page.Indices.Grow(indices);
+        m_Stats.GPUBytes += uint64_t(vertices) * sizeof(MeshVertex) + uint64_t(indices) * 4;
+        m_Pages.push_back(std::move(page));
+        return uint32_t(m_Pages.size() - 1);
     }
     int WorldHLODBatch::Add(const HLODProxy& proxy, const glm::dvec3& corner)
     {
@@ -135,9 +117,27 @@ namespace Zamin {
         else if (m_NextTile < TilesPerRow * TilesPerRow) tile = m_NextTile++;
         else return -1;
         const uint32_t vertexCount = uint32_t(proxy.Vertices.size()), indexCount = uint32_t(proxy.Indices.size());
-        uint32_t firstVertex = 0, firstIndex = 0;
-        while (!m_VertexSpace.Allocate(vertexCount, firstVertex)) Reserve(std::max(m_VertexSpace.Capacity * 2, m_VertexSpace.Capacity + vertexCount), m_IndexSpace.Capacity);
-        while (!m_IndexSpace.Allocate(indexCount, firstIndex)) Reserve(m_VertexSpace.Capacity, std::max(m_IndexSpace.Capacity * 2, m_IndexSpace.Capacity + indexCount));
+        uint32_t firstVertex = 0, firstIndex = 0, pageIndex = 0;
+        bool placed = false;
+        for (; pageIndex < m_Pages.size(); ++pageIndex)
+        {
+            auto& candidate = m_Pages[pageIndex];
+            if (!candidate.Vertices.Allocate(vertexCount, firstVertex)) continue;
+            if (!candidate.Indices.Allocate(indexCount, firstIndex))
+            {
+                candidate.Vertices.Release(firstVertex, vertexCount);
+                continue;
+            }
+            placed = true;
+            break;
+        }
+        if (!placed)
+        {
+            pageIndex = AddPage(std::max(InitialVertices, vertexCount), std::max(InitialIndices, indexCount));
+            m_Pages[pageIndex].Vertices.Allocate(vertexCount, firstVertex);
+            m_Pages[pageIndex].Indices.Allocate(indexCount, firstIndex);
+        }
+        auto& page = m_Pages[pageIndex];
         if (!m_Anchored)
         {
             m_Anchor = corner;
@@ -156,10 +156,10 @@ namespace Zamin {
         }
         std::vector<uint32_t> indices(proxy.Indices);
         for (auto& i : indices) i += firstVertex;
-        glBindBuffer(GL_ARRAY_BUFFER, m_VBO);
+        glBindBuffer(GL_ARRAY_BUFFER, page.VBO);
         glBufferSubData(GL_ARRAY_BUFFER, GLintptr(uint64_t(firstVertex) * sizeof(MeshVertex)), GLsizeiptr(vertices.size() * sizeof(MeshVertex)), vertices.data());
         glBindBuffer(GL_ARRAY_BUFFER, 0);
-        glBindBuffer(GL_COPY_WRITE_BUFFER, m_IBO);
+        glBindBuffer(GL_COPY_WRITE_BUFFER, page.IBO);
         glBufferSubData(GL_COPY_WRITE_BUFFER, GLintptr(uint64_t(firstIndex) * 4), GLsizeiptr(indices.size() * 4), indices.data());
         glBindBuffer(GL_COPY_WRITE_BUFFER, 0);
         uint32_t texels[TileSide * TileSide];
@@ -181,6 +181,7 @@ namespace Zamin {
         }
         auto& e = m_Entries[size_t(slot)];
         e.Used = true;
+        e.Page = pageIndex;
         e.Vertices = { firstVertex, vertexCount };
         e.Indices = { firstIndex, indexCount };
         e.Tile = tile;
@@ -193,8 +194,8 @@ namespace Zamin {
     {
         if (slot < 0 || size_t(slot) >= m_Entries.size() || !m_Entries[size_t(slot)].Used) return;
         auto& e = m_Entries[size_t(slot)];
-        m_VertexSpace.Release(e.Vertices.First, e.Vertices.Count);
-        m_IndexSpace.Release(e.Indices.First, e.Indices.Count);
+        m_Pages[e.Page].Vertices.Release(e.Vertices.First, e.Vertices.Count);
+        m_Pages[e.Page].Indices.Release(e.Indices.First, e.Indices.Count);
         m_FreeTiles.push_back(e.Tile);
         e = {};
         m_FreeEntries.push_back(uint32_t(slot));
@@ -227,19 +228,21 @@ namespace Zamin {
     void WorldHLODBatch::Cull(const Frustum& frustum)
     {
         const glm::vec3 shift(m_Anchor - m_Origin);
-        for (uint32_t level = 0; level <= FadeLevels; ++level)
-        {
-            m_Counts[level].clear();
-            m_Offsets[level].clear();
-        }
+        for (auto& page : m_Pages)
+            for (uint32_t level = 0; level <= FadeLevels; ++level)
+            {
+                page.Counts[level].clear();
+                page.Offsets[level].clear();
+            }
         m_Stats.Visible = m_Stats.Drawn = m_Stats.Triangles = 0;
         for (const auto& e : m_Entries)
         {
             if (!e.Used || !e.Fade) continue;
             ++m_Stats.Visible;
             if (!frustum.Intersects(AABB{ e.Bounds.Min + shift, e.Bounds.Max + shift })) continue;
-            m_Counts[e.Fade].push_back(int(e.Indices.Count));
-            m_Offsets[e.Fade].push_back((const void*)(uintptr_t(e.Indices.First) * 4));
+            auto& page = m_Pages[e.Page];
+            page.Counts[e.Fade].push_back(int(e.Indices.Count));
+            page.Offsets[e.Fade].push_back((const void*)(uintptr_t(e.Indices.First) * 4));
             ++m_Stats.Drawn;
             m_Stats.Triangles += e.Indices.Count / 3;
         }
@@ -249,12 +252,20 @@ namespace Zamin {
         uint32_t draws = 0;
         for (uint32_t level = 1; level <= FadeLevels; ++level)
         {
-            if (m_Counts[level].empty()) continue;
-            if (!draws) glBindVertexArray(m_VAO);
-            // The proxy's half of the dither (the shader's foliage HLOD crossfade): -1 - t; -2 draws it whole.
-            shader.SetFloat("u_LODFade", -1.0f - float(level) / float(FadeLevels));
-            glMultiDrawElements(GL_TRIANGLES, m_Counts[level].data(), GL_UNSIGNED_INT, m_Offsets[level].data(), GLsizei(m_Counts[level].size()));
-            ++draws;
+            bool set = false;
+            for (auto& page : m_Pages)
+            {
+                if (page.Counts[level].empty()) continue;
+                if (!set)
+                {
+                    // The proxy's half of the dither (the shader's foliage HLOD crossfade): -1 - t; -2 draws it whole.
+                    shader.SetFloat("u_LODFade", -1.0f - float(level) / float(FadeLevels));
+                    set = true;
+                }
+                glBindVertexArray(page.VAO);
+                glMultiDrawElements(GL_TRIANGLES, page.Counts[level].data(), GL_UNSIGNED_INT, page.Offsets[level].data(), GLsizei(page.Counts[level].size()));
+                ++draws;
+            }
         }
         if (draws)
         {

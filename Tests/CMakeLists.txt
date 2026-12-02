@@ -20,6 +20,9 @@ endif()
 add_test(NAME ZaminTests COMMAND ZaminTests --quick --timing --report ${CMAKE_BINARY_DIR}/TestResults/ZaminTests.json
     --junit ${CMAKE_BINARY_DIR}/TestResults/ZaminTests.xml)
 set_tests_properties(ZaminTests PROPERTIES LABELS "unit")
+# HLOD proxies and the floating origin (Tests/WorldHLODTests.cpp, docs/Terrain.md): bake, files, runtime swap, rebase.
+add_test(NAME WorldHLODAndOrigin COMMAND ZaminTests --filter "WorldHLOD*,SceneShiftOrigin*,FloatingOrigin*,WorldStreamingRebases*,WorldDefinitionVersion3*,WorldOriginGraph*")
+set_tests_properties(WorldHLODAndOrigin PROPERTIES LABELS "unit;world")
 add_test(NAME ZaminSliceTests COMMAND ZaminTests --slow --timing --report ${CMAKE_BINARY_DIR}/TestResults/ZaminSliceTests.json
     --junit ${CMAKE_BINARY_DIR}/TestResults/ZaminSliceTests.xml)
 set_tests_properties(ZaminSliceTests PROPERTIES LABELS "slices;slow" TIMEOUT 1800)
@@ -473,7 +476,9 @@ if(Python3_Interpreter_FOUND AND UNIX)
 endif()
 
 # The large world: a 32 x 32 WorldScale generated at test time (Tools/samples/gen_world_scale.py), flown through out and
-# back with one and two streaming sources (Tests/world_scale_test.py: persistence, budgets, CPU-time hitches, physics).
+# back with one and two streaming sources (Tests/world_scale_test.py: persistence, budgets, CPU-time hitches, physics),
+# then the same world 50 km out with the floating origin; every flight bakes / draws HLOD proxies and gates their gaps
+# and the rebases' time with the streaming update's.
 if(Python3_Interpreter_FOUND AND ZAMIN_FOLIAGE_XVFB_RUN)
     add_test(NAME WorldScaleFlythrough COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/Tests/world_scale_test.py
         --build ${CMAKE_BINARY_DIR} --out ${CMAKE_BINARY_DIR}/WorldScale)

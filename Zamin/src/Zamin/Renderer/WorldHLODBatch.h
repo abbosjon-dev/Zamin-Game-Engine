@@ -71,24 +71,31 @@ namespace Zamin {
             void Release(uint32_t first, uint32_t count);
             void Grow(uint32_t capacity);
         };
+        // Fixed-size pages (a vertex / index buffer pair each): a new page when the others are full - nothing is ever
+        // copied (a growing buffer's copy cost a frame ~10 ms on llvmpipe).
+        struct Page
+        {
+            uint32_t VAO = 0, VBO = 0, IBO = 0;
+            Allocator Vertices, Indices;
+            std::vector<int> Counts[FadeLevels + 1];
+            std::vector<const void*> Offsets[FadeLevels + 1];
+        };
         struct Entry
         {
             bool Used = false;
+            uint32_t Page = 0;
             Range Vertices, Indices;
             uint32_t Tile = 0, Fade = 0;
             AABB Bounds = AABB::Empty(); // relative to the anchor
         };
-        void Reserve(uint32_t vertices, uint32_t indices);
-        uint32_t m_VAO = 0, m_VBO = 0, m_IBO = 0;
-        Allocator m_VertexSpace, m_IndexSpace;
+        uint32_t AddPage(uint32_t vertices, uint32_t indices);
+        std::vector<Page> m_Pages;
         std::vector<Entry> m_Entries;
         std::vector<uint32_t> m_FreeEntries, m_FreeTiles;
         uint32_t m_NextTile = 0;
         Material m_Material;
         glm::dvec3 m_Anchor{ 0 }, m_Origin{ 0 };
         bool m_Anchored = false;
-        std::vector<int> m_Counts[FadeLevels + 1];
-        std::vector<const void*> m_Offsets[FadeLevels + 1];
         Stats m_Stats;
     };
 }

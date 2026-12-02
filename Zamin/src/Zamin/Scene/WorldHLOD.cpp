@@ -13,6 +13,8 @@
 #include <chrono>
 #include <cmath>
 #include <array>
+#include <cstdlib>
+#include <cstdio>
 #include <cstring>
 #include <tuple>
 #include <format>
@@ -896,7 +898,8 @@ namespace Zamin {
                 continue;
             }
             m_Stats.StaleProxies += stale;
-            slot.Bytes = proxy->GetByteSize() * (m_Batch ? 2 : 1); // the CPU copy (kept for a re-anchor) and the GPU one
+            slot.Bytes = proxy->GetByteSize(); // on the GPU once uploaded (its CPU copy is dropped then), until then on the CPU
+            slot.Triangles = proxy->GetTriangleCount();
             slot.Proxy = std::move(proxy);
             slot.Stage = Slot::State::Ready;
         }
@@ -912,6 +915,7 @@ namespace Zamin {
             slot.GPUSlot = -1;
             slot.Proxy.reset();
             slot.Bytes = 0;
+            slot.Triangles = 0;
             slot.Fade = 0;
             slot.Stage = Slot::State::None;
             ++slot.Generation; // a queued read of it is dropped when it arrives
@@ -962,15 +966,16 @@ namespace Zamin {
             }
         }
         m_Wake.notify_one();
-        // The floating origin: the batch moves with it; far from its anchor the proxies are placed again.
+        // The floating origin: the batch moves with it. Far from its anchor (8 km: float precision of the stored
+        // positions) the batch starts again from the files - the proxies are read and uploaded anew.
         if (m_Batch)
         {
             if (m_Batch->HasAnchor() && glm::length(m_Batch->GetAnchor() - origin) > 8192.0)
             {
-                m_Batch->Clear();
                 for (size_t i = 0; i < n; ++i)
-                    if (m_Slots[i].Stage == Slot::State::Resident && m_Slots[i].Proxy)
-                        m_Slots[i].GPUSlot = m_Batch->Add(*m_Slots[i].Proxy, cells[i].Min);
+                    if (m_Slots[i].Stage == Slot::State::Resident || m_Slots[i].Stage == Slot::State::Ready) release(i);
+                m_Batch->Clear();
+                ++m_Stats.Reanchors;
             }
             m_Batch->SetOrigin(origin);
         }
@@ -982,7 +987,11 @@ namespace Zamin {
         for (size_t k = 0; k < ready.size() && k < m_Settings.MaxUploadsPerFrame; ++k)
         {
             auto& slot = m_Slots[ready[k].second];
-            if (m_Batch) slot.GPUSlot = m_Batch->Add(*slot.Proxy, cells[ready[k].second].Min);
+            if (m_Batch)
+            {
+                slot.GPUSlot = m_Batch->Add(*slot.Proxy, cells[ready[k].second].Min);
+                slot.Proxy.reset(); // the GPU has it
+            }
             slot.Stage = Slot::State::Resident;
             // A proxy appears whole for a cell that is not drawn for real, hidden for one that is.
             slot.Fade = cells[ready[k].second].Active ? 0.0f : 1.0f;
@@ -1017,7 +1026,7 @@ namespace Zamin {
                 {
                     ++m_Stats.Visible;
                     m_Stats.Fading += level < WorldHLODBatch::FadeLevels;
-                    if (slot.Proxy) m_Stats.VisibleTriangles += slot.Proxy->GetTriangleCount();
+                    m_Stats.VisibleTriangles += slot.Triangles;
                 }
             }
             // A gap: a cell in reach that was drawn last tick (for real or as a proxy) is drawn by neither now.

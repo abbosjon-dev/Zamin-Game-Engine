@@ -35,8 +35,8 @@ namespace Zamin {
     struct HLODSettings
     {
         float ClusterSize = 8.0f;     // the coarsest vertex clustering (metres): large meshes; terrain spacing at most this
-        float RelativeDetail = 0.34f; // a mesh's cluster size: its largest extent x this (at most ClusterSize)
-        float MinObjectSize = 0.5f;   // meshes whose largest extent is smaller are left out
+        float RelativeDetail = 0.5f;  // a mesh's cluster size: its largest extent x this (at most ClusterSize): ~2 per side
+        float MinObjectSize = 1.0f;   // meshes whose largest extent is smaller are left out (sub-pixel at HLOD distances)
         uint32_t MaxTriangles = 4096; // per proxy: the clustering coarsens until it fits, then the smallest meshes go
         float FoliageCellSize = 16.0f; // packed foliage becomes one clump per square of this size (FoliageHLOD)
         bool operator==(const HLODSettings&) const = default;
@@ -144,7 +144,7 @@ namespace Zamin {
             size_t Available = 0;      // proxy files found for the world's cells
             size_t Resident = 0, Visible = 0, Fading = 0, Reading = 0;
             uint64_t ResidentBytes = 0, PeakResidentBytes = 0;
-            uint64_t Reads = 0, Uploads = 0, Evictions = 0;
+            uint64_t Reads = 0, Uploads = 0, Evictions = 0, Reanchors = 0;
             uint64_t Swaps = 0;        // proxies hidden after their cell was imported
             uint64_t Shows = 0;        // proxies drawn again when their cell unloaded
             uint64_t GapFrames = 0;    // ticks where a cell drawn last tick (for real or as a proxy) was drawn by neither
@@ -170,9 +170,10 @@ namespace Zamin {
         struct Slot
         {
             enum class State : uint8_t { None, Queued, Ready, Resident } Stage = State::None;
-            std::unique_ptr<HLODProxy> Proxy; // Ready: read, waiting for its upload; Resident without GPU: kept
+            std::unique_ptr<HLODProxy> Proxy; // Ready: read, waiting for its upload; Resident: kept without a GPU batch only
             int GPUSlot = -1;
             uint64_t Bytes = 0;
+            uint32_t Triangles = 0;
             float Fade = 0;          // 0 hidden .. 1 whole
             bool WasDrawn = false;   // last tick: for real or as a proxy
             bool Missing = false;    // no file / unreadable

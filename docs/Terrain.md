@@ -672,7 +672,9 @@ index out of range or a truncated file are refused.
   its rebases.
 
 **The export cooks the proxies**: `EditorBuild` bakes the missing and stale ones (`WorldHLOD::Cook`; a failure is a
-warning) and `<world>.hlod/` is always included in the package. `ZaminBench --world` cooks them headless.
+warning) and `<world>.hlod/` is always included in the package; the exported Player logs its proxies with
+`ZAMIN_PLAYER_STATS` ("World HLOD: N proxies available, ... drawn"; ctest `WorldHLODExport`). `ZaminBench --world`
+cooks them headless.
 
 **At runtime** (`WorldHLODRuntime`, owned by `WorldStreaming` when `HLODDistance > 0`):
 

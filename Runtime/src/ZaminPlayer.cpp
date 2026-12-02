@@ -18,6 +18,7 @@
 // a crash writes crash-<date>.txt there and the player shows it in a window of its own
 // (ZaminPlayer --crash-dialog <report>, started by the crash handler).
 #include <Zamin/Zamin.h>
+#include <Zamin/Scene/WorldStreaming.h>
 #include <Zamin/Core/EntryPoint.h>
 #include <Zamin/Plugin/PluginAPI.h>
 #include <Zamin/Plugin/PluginManager.h>
@@ -791,6 +792,17 @@ namespace Zamin {
                         top += std::format("{}{} {}", top.empty() ? "" : ", ", stats.Components[i].Key, stats.Components[i].Count());
                     ZM_INFO("Scene (last frame): {} objects ({} active), {} components, {} scripts; most common: {}", stats.Entities, stats.Active,
                             stats.ComponentTotal, stats.ScriptComponents, top);
+                }
+                // A streamed world's HLOD proxies and floating origin (docs/Terrain.md).
+                if (const WorldStreaming* world = m_Scenes ? m_Scenes->GetWorldStreaming() : nullptr)
+                {
+                    const auto w = world->GetStats();
+                    if (w.HLOD)
+                        ZM_INFO("World HLOD: {} proxies available, {} resident, {} drawn ({} triangles), {} stale, {} unreadable, {} swaps, {} gap frames",
+                                w.Proxies.Available, w.Proxies.Resident, w.Proxies.Visible, w.Proxies.VisibleTriangles, w.Proxies.StaleProxies,
+                                w.Proxies.FailedProxies, w.Proxies.Swaps, w.Proxies.GapFrames);
+                    if (world->GetPolicy().FloatingOriginDistance > 0)
+                        ZM_INFO("World origin: ({:.0f}, {:.0f}, {:.0f}), {} rebases", w.Origin.x, w.Origin.y, w.Origin.z, w.Rebases);
                 }
                 // The real frame times (frame pacing: --fps, vsync).
                 const FrameTimeHistory& frames = Application::Get().GetFrameTimeHistory();

@@ -686,6 +686,11 @@ happened, none over the hitch threshold (they run inside the streaming update, s
 streaming, the HLOD swap and the rebase together), the camera never farther from the scene origin than the rebase
 distance plus a frame and a cell.
 
+`ctest -R WorldHLODExport` (`Tests/world_hlod_export_test.py`, xvfb): a copy of the WorldScale seed without proxies is
+exported by the real editor - the export cooks the 65 proxies, the package holds `Worlds/Main.hlod/` with 65 format 1
+proxies current against the packaged cell scenes, and the exported game (`ZAMIN_PLAYER_STATS`) finds all 65, draws some
+(its last frame's world HLOD count), none stale or unreadable, no gap, no error in its log.
+
 `Tests/WorldHLODTests.cpp` (`ctest -R WorldHLODAndOrigin`, without GL): the HLOD bake (deterministic bytes, simplified
 to its triangle budget, inactive entities and children handled, terrain borders that match the neighbour's exactly,
 per-axis clustering that never merges colours and keeps a thin pillar), the `.zhlod` files (round trip, header-only read,

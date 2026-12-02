@@ -483,6 +483,11 @@ if(Python3_Interpreter_FOUND AND ZAMIN_FOLIAGE_XVFB_RUN)
     add_test(NAME WorldScaleFlythrough COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/Tests/world_scale_test.py
         --build ${CMAKE_BINARY_DIR} --out ${CMAKE_BINARY_DIR}/WorldScale)
     set_tests_properties(WorldScaleFlythrough PROPERTIES LABELS "gui;world;slow" TIMEOUT 1800 RUN_SERIAL TRUE)
+    # The export of a world with HLOD: the editor cooks the proxies into the package, the exported game finds and draws
+    # them (Tests/world_hlod_export_test.py).
+    add_test(NAME WorldHLODExport COMMAND ${ZAMIN_FOLIAGE_XVFB_RUN} -a -s "-screen 0 1600x900x24 -nolisten tcp"
+        ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/Tests/world_hlod_export_test.py --build ${CMAKE_BINARY_DIR})
+    set_tests_properties(WorldHLODExport PROPERTIES LABELS "gui;world;export" TIMEOUT 1200 RUN_SERIAL TRUE)
 endif()
 
 if(Python3_Interpreter_FOUND AND TARGET WorldWorkshop3D AND TARGET WorldWorkshop2D)

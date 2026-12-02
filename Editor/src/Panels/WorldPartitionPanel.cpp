@@ -411,6 +411,12 @@ namespace Zamin {
         if (!s.Message.empty()) ImGui::TextColored({ .4f, .9f, .7f, 1 }, "%s", s.Message.c_str());
         ImGui::Checkbox(Tr("Katak to'rini ko'rsatish###Show cell grid"), &s.Overlay);
         GraphLayout::Record(Tr("Katak to'rini ko'rsatish###Show cell grid"));
+        ImGui::SameLine();
+        ImGui::RadioButton("Overlay: cells###Overlay cells", &s.OverlayMode, 0);
+        GraphLayout::Record("Overlay: cells###Overlay cells");
+        ImGui::SameLine();
+        ImGui::RadioButton("HLOD###Overlay HLOD", &s.OverlayMode, 1);
+        GraphLayout::Record("HLOD###Overlay HLOD");
 
         WorldStreaming* world = context.Runtime ? context.Runtime->GetWorldStreaming() : nullptr;
         if (partition.IsOpen() && context.EditMode && scene)
@@ -533,14 +539,8 @@ namespace Zamin {
             if (known < s.Proxies.size()) ImGui::TextDisabled("Checking %zu cells...", s.Proxies.size() - known);
             ImGui::Checkbox("Show proxies of unloaded cells###Show HLOD proxies", &s.HLODPreview);
             GraphLayout::Record("Show proxies of unloaded cells###Show HLOD proxies");
-            ImGui::SameLine();
-            ImGui::RadioButton("Overlay: cells###Overlay cells", &s.OverlayMode, 0);
-            GraphLayout::Record("Overlay: cells###Overlay cells");
-            ImGui::SameLine();
-            ImGui::RadioButton("HLOD###Overlay HLOD", &s.OverlayMode, 1);
-            GraphLayout::Record("HLOD###Overlay HLOD");
             if (s.OverlayMode == 1)
-                ImGui::TextDisabled("Overlay: blue current, orange stale, red missing, purple unreadable");
+                ImGui::TextDisabled("Overlay: blue current, orange stale, red missing, purple unreadable, green loaded");
             GraphLayout::RecordValue("world/hlod/current", double(current));
             GraphLayout::RecordValue("world/hlod/stale", double(staleCount));
             GraphLayout::RecordValue("world/hlod/missing", double(missing));

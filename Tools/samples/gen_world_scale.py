@@ -215,7 +215,7 @@ def main():
              "Cells": cells, "Streaming": policy}
     write(os.path.join(assets, "Worlds/Main.zworld"), json.dumps(world, indent=1) + "\n")
     centre = o + n * CELL / 2
-    write(os.path.join(assets, "Scripts/Flythrough.zgraph"), json.dumps(flythrough_graph(centre, centre * 0.6, 40.0), indent=1) + "\n")
+    write(os.path.join(assets, "Scripts/Flythrough.zgraph"), json.dumps(flythrough_graph(centre, (centre - o) * 0.6, 40.0), indent=1) + "\n")
     anchor = {"Scene": "Anchor", "Version": 5, "Entities": [
         {"Entity": 1001, "Tag": "Flythrough camera",
          "Transform": {"Translation": [centre, height(centre - o, centre - o) + 40, centre], "Rotation": [-0.35, 0, 0], "Scale": [1, 1, 1]},

@@ -13,6 +13,7 @@
 #include <Zamin/Project/Project.h>
 #include <Zamin/Scripting/EventBus.h>
 #include <Zamin/Scripting/Visual/VisualGraph.h>
+#include <Zamin/Scripting/Visual/VisualGraphHost.h>
 #include <Zamin/Utils/FileSystem.h>
 #include "TestAssertions.h"
 #include <chrono>
@@ -649,3 +650,47 @@ TEST(WorldOriginGraphNodesNeedFormat10)
     for (const auto& n : sample.Nodes) origin += IsVersion10Node(n.Kind);
     CHECK(sample.SourceVersion == 10 && sample.Validate().empty() && origin == 2);
 }
+
+TEST(WorldOriginGraphKeepsAFlyingCameraInWorldCoordinates)
+{
+    // The WorldScale pattern: a graph puts its Streaming Source camera at a world position minus World.GetOrigin and
+    // counts the rebases with Event.WorldOriginShifted - 50 km out the origin follows it and stays put.
+    using namespace Visual;
+    const glm::dvec3 far(50000, 0, -50000);
+    StripWorld w(12, 12, far);
+    w.Policy.FloatingOriginDistance = 64;
+    w.Save();
+    Graph graph;
+    graph.Variables["Rebases"] = { Type::Number, 0.0 };
+    graph.Nodes = { { 1, "Event.Update" }, { 2, "MakeVec3", 0, 0, { { "X", 50015.0 }, { "Y", 3.0 }, { "Z", -49985.0 } } }, { 3, "World.GetOrigin" },
+                    { 4, "SubtractVec3" }, { 5, "SetPosition" }, { 6, "Event.WorldOriginShifted" }, { 7, "Get.Number", 0, 0, { { "Name", "Rebases" } } },
+                    { 8, "Add", 0, 0, { { "B", 1.0 } } }, { 9, "Set.Number", 0, 0, { { "Name", "Rebases" } } } };
+    graph.Links = { { 1, "Then", 5, "In" }, { 2, "Value", 4, "A" }, { 3, "Value", 4, "B" }, { 4, "Value", 5, "Vector" },
+                    { 6, "Then", 9, "In" }, { 7, "Value", 8, "A" }, { 8, "Value", 9, "Value" } };
+    CHECK(graph.Validate().empty());
+    CHECK(graph.Save(w.Assets / "Scripts/Fly.zgraph"));
+    auto anchor = CreateRef<Scene>();
+    auto camera = anchor->CreateEntityWithUUID(UUID(2), "Camera");
+    camera.AddComponent<StreamingSourceComponent>();
+    auto& script = camera.AddComponent<NativeScriptComponent>();
+    script.ClassName = "Zamin.VisualGraph";
+    script.Fields["Graph"].Set(std::string("Scripts/Fly.zgraph"));
+    SceneManager manager;
+    manager.Start(anchor, "Scenes/Anchor.zscene");
+    std::string error;
+    CHECK(manager.LoadStreamingWorld("Worlds/Main.zworld", error));
+    auto* world = manager.GetWorldStreaming();
+    if (!world) return;
+    for (int i = 0; i < 30; ++i)
+    {
+        manager.UpdateScenes(Timestep(1.f / 60));
+        manager.ProcessRequests();
+    }
+    auto* host = dynamic_cast<VisualGraphHost*>(camera.GetComponent<NativeScriptComponent>().Instance);
+    CHECK(host && host->VM.Error().empty());
+    CHECK(world->GetStats().Rebases == 1 && world->GetOrigin() == far + glm::dvec3(20, 0, 20));
+    CHECK(camera.GetTransform().Translation == glm::vec3(-5, 3, -5));
+    CHECK(host && host->VM.Variables().at("Rebases") == 1.0);
+    manager.Stop();
+}
+

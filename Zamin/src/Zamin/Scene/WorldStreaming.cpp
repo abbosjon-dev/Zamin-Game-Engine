@@ -1699,6 +1699,8 @@ namespace Zamin {
         d.Counters.Origin = next;
         d.Counters.LastRebaseMilliseconds = Elapsed(start);
         d.Counters.PeakRebaseMilliseconds = std::max(d.Counters.PeakRebaseMilliseconds, d.Counters.LastRebaseMilliseconds);
+        ZM_CORE_INFO("World origin moved by ({:.0f}, {:.0f}, {:.0f}) to ({:.0f}, {:.0f}, {:.0f}) in {:.2f} ms", delta.x, delta.y, delta.z, next.x, next.y, next.z,
+                     d.Counters.LastRebaseMilliseconds);
         manager.GetEventBus().Emit("WorldOriginShifted", OriginEvent{ delta, next });
         return true;
     }

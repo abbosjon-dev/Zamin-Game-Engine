@@ -53,6 +53,9 @@ namespace Zamin {
         static constexpr uint32_t MaxLightsPerCluster = 256;
         /// The most light indices a build stores in all.
         static constexpr uint32_t MaxReferences = 1u << 20;
+        /// With this many lights or fewer the renderer uses one cluster (a 1 x 1 x 1 grid: every light that touches the
+        /// view, the plain loop) - no grid to build or upload and no cluster lookup per pixel.
+        static constexpr uint32_t SingleClusterLights = 16;
 
         /// The grid's shape (clamped to 1 .. 64 tiles per side, 1 .. 64 slices).
         void SetDimensions(uint32_t tilesX, uint32_t tilesY, uint32_t slices);

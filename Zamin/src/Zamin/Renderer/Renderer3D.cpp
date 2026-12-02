@@ -506,12 +506,17 @@ void main()
         AddLight(N, V, normalize(-u_ExtraSunDirection[i].xyz), u_ExtraSunRadiance[i].rgb, albedo, metallic, roughness, F0, diffuse, specular);
     if (u_LocalLightCount > 0)
     {
-        // This fragment's cluster: its screen tile and its depth slice.
-        vec2 screen = (gl_FragCoord.xy - zf_ClusterViewport.xy) * zf_ClusterViewport.zw;
-        ivec2 tile = clamp(ivec2(floor(screen * vec2(zf_Clusters.xy))), ivec2(0), zf_Clusters.xy - 1);
-        float sliceDepth = zf_ClusterSlices.z > 0.5 ? log(max(v_ViewDepth, 1e-6)) : v_ViewDepth;
-        int slice = clamp(int(floor(sliceDepth * zf_ClusterSlices.x + zf_ClusterSlices.y)), 0, zf_Clusters.z - 1);
-        uvec4 cluster = texelFetch(u_LightClusters, zf_ClusterBase.x + (slice * zf_Clusters.y + tile.y) * zf_Clusters.x + tile.x);
+        // This fragment's cluster: its screen tile and its depth slice (a single cluster for a few lights).
+        int clusterIndex = 0;
+        if (zf_Clusters.x * zf_Clusters.y * zf_Clusters.z > 1)
+        {
+            vec2 screen = (gl_FragCoord.xy - zf_ClusterViewport.xy) * zf_ClusterViewport.zw;
+            ivec2 tile = clamp(ivec2(floor(screen * vec2(zf_Clusters.xy))), ivec2(0), zf_Clusters.xy - 1);
+            float sliceDepth = zf_ClusterSlices.z > 0.5 ? log(max(v_ViewDepth, 1e-6)) : v_ViewDepth;
+            int slice = clamp(int(floor(sliceDepth * zf_ClusterSlices.x + zf_ClusterSlices.y)), 0, zf_Clusters.z - 1);
+            clusterIndex = (slice * zf_Clusters.y + tile.y) * zf_Clusters.x + tile.x;
+        }
+        uvec4 cluster = texelFetch(u_LightClusters, zf_ClusterBase.x + clusterIndex);
         for (uint k = 0u; k < cluster.y; k++)
         {
             uint at = cluster.x + k;
@@ -975,13 +980,15 @@ void main()
     o_Color = count < 0.5 ? vec4(0.0, 0.0, 0.0, 0.45) : vec4(Ramp(clamp((count - 1.0) / max(u_MaxLights - 1.0, 1.0), 0.0, 1.0)), 0.7);
 }
 )";
-        // A picture blended over the bound target pixel for pixel (its alpha).
+        // A picture blended over the bound target pixel for pixel (its alpha), dimmed: the target is linear HDR, bloom and
+        // tonemapping still follow.
         const char* s_OverlayCompositeFS = R"(#version 410 core
 layout(location = 0) out vec4 o_Color;
 uniform sampler2D u_Overlay;
 void main()
 {
-    o_Color = texelFetch(u_Overlay, ivec2(gl_FragCoord.xy), 0);
+    vec4 c = texelFetch(u_Overlay, ivec2(gl_FragCoord.xy), 0);
+    o_Color = vec4(c.rgb * 0.3, c.a);
 }
 )";
 
@@ -1539,6 +1546,7 @@ void main()
             uint32_t ClusterTexture = 0;
             // Occlusion culling: per queued mesh 0 = phase one (drawn untested), 1 = phase two (tested first).
             bool Occlusion = false;
+            uint32_t Candidates = 0;             // meshes inside the frustum when the phases ran
             std::vector<uint8_t> Phase;
             OcclusionHistory* History = nullptr; // the view's (the first scene of a frame graph)
             HiZBuffer Pyramid;                    // this frame's (the first phase's depth)
@@ -1706,7 +1714,9 @@ void main()
         }
         // The indices take what the buffer texture has left after the lights and the cluster records.
         LightClusterGrid& grid = st.Clusters;
-        const glm::uvec3 dimensions = LightClusterGrid::GetRendererDimensions();
+        const glm::uvec3 defaults(LightClusterGrid::DefaultTilesX, LightClusterGrid::DefaultTilesY, LightClusterGrid::DefaultSlices);
+        const bool few = spheres.size() <= LightClusterGrid::SingleClusterLights && LightClusterGrid::GetRendererDimensions() == defaults;
+        const glm::uvec3 dimensions = few ? glm::uvec3(1u) : LightClusterGrid::GetRendererDimensions();
         grid.SetDimensions(dimensions.x, dimensions.y, dimensions.z);
         const uint64_t fixedTexels = uint64_t(spheres.size()) * 3 + grid.GetClusterCount();
         const uint64_t maxTexels = RenderCommand::GetMaxBufferTextureTexels();
@@ -2373,7 +2383,10 @@ void main()
         {
             ZM_PROFILE_SCOPE("Main pass (opaque)");
             const ExtraSunArrays extraSuns = PackExtraSuns(env);
-            UploadFrameUniforms(env, viewProj, cascades, shadowSettings, skySettings, shadows, st, extraSuns, stats);
+            if (phase == 1) // (phase one uploaded the frame's values; only the clusters' buffer is bound again)
+                RenderCommand::BindBufferTexture(LightClusterUnit, st.ClusterLights > 0 ? st.ClusterTexture : 0);
+            else
+                UploadFrameUniforms(env, viewProj, cascades, shadowSettings, skySettings, shadows, st, extraSuns, stats);
             for (auto& shader : { s_Data->MeshShader, s_Data->SkinnedMeshShader, s_Data->InstancedMeshShader, s_Data->TerrainShader })
             {
                 shader->Bind();
@@ -2735,7 +2748,14 @@ void main()
             candidates += st.Visible[i] ? 1 : 0;
         if (candidates < Renderer3D::MinOcclusionCandidates)
             return;
+        // The last test hid little: a while without (an open view pays neither the second pass nor the readback).
+        if (history && history->SkipFrames > 0)
+        {
+            history->SkipFrames--;
+            return;
+        }
         st.Occlusion = true;
+        st.Candidates = candidates;
         st.History = history;
         auto& stats = Renderer::GetStats();
         stats.OcclusionCandidates += candidates;
@@ -2784,6 +2804,7 @@ void main()
             std::vector<AABB>* Culled;
         };
         const Context context{ &st.Pyramid, &st.ViewProj, overlay ? &st.OverlayCulled : nullptr };
+        uint32_t hiddenCount = 0; // meshes (and whole HLOD batches) left out
         auto hidden = [](const AABB& box, const void* data) {
             const Context& c = *static_cast<const Context*>(data);
             const bool occluded = c.Pyramid->IsOccluded(box, *c.ViewProjection);
@@ -2802,7 +2823,10 @@ void main()
             {
                 stats.OcclusionCulledProxies += item.WorldHLOD->RemoveHidden(hidden, &context);
                 if (item.WorldHLOD->GetStats().Drawn == 0)
+                {
                     st.Visible[i] = 0;
+                    hiddenCount++;
+                }
                 continue;
             }
             if (item.Foliage && item.FoliageLOD == 2)
@@ -2815,15 +2839,17 @@ void main()
             {
                 st.Visible[i] = 0;
                 stats.OcclusionCulled++;
+                hiddenCount++;
                 if (overlay)
                     st.OverlayCulled.push_back(item.WorldBounds);
             }
             else if (overlay)
                 st.OverlayDrawn.push_back(item.WorldBounds);
         }
-        // The next frame's first phase uses this pyramid.
+        // The next frame's first phase uses this pyramid; a test that hid little pauses occlusion culling for a while.
         if (pyramid && st.History)
         {
+            st.History->SkipFrames = float(hiddenCount) < Renderer3D::MinOcclusionCulledShare * float(st.Candidates) ? Renderer3D::OcclusionRetryFrames : 0;
             std::swap(st.History->Previous, st.Pyramid);
             st.History->ViewProjection = st.ViewProj;
             st.History->Frame++;

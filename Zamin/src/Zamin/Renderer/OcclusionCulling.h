@@ -37,7 +37,7 @@ namespace Zamin {
         /// The same from a whole depth buffer (pixelWidth x pixelHeight window depths, rows from the bottom).
         void BuildFromDepth(uint32_t pixelWidth, uint32_t pixelHeight, std::span<const float> depth);
         void Clear();
-        bool IsValid() const { return !m_Levels.empty(); }
+        bool IsValid() const { return !m_Sizes.empty(); }
 
         /// True only when every pixel the box can cover already holds something nearer than the box's nearest point:
         /// the box (and whatever is inside it) cannot be seen. A box crossing the near plane or behind the camera, or
@@ -53,7 +53,7 @@ namespace Zamin {
 
         uint32_t GetPixelWidth() const { return m_PixelWidth; }
         uint32_t GetPixelHeight() const { return m_PixelHeight; }
-        uint32_t GetLevelCount() const { return uint32_t(m_Levels.size()); }
+        uint32_t GetLevelCount() const { return uint32_t(m_Sizes.size()); }
         uint32_t GetLevelWidth(uint32_t level) const;
         uint32_t GetLevelHeight(uint32_t level) const;
         float GetTexel(uint32_t level, uint32_t x, uint32_t y) const;
@@ -63,8 +63,8 @@ namespace Zamin {
     private:
         void BuildLevels();
         uint32_t m_PixelWidth = 0, m_PixelHeight = 0;
-        std::vector<std::vector<float>> m_Levels;
-        std::vector<glm::uvec2> m_Sizes;
+        std::vector<std::vector<float>> m_Levels; // (more than m_Sizes when an earlier build had more levels)
+        std::vector<glm::uvec2> m_Sizes;          // the levels in use
     };
 
     /// Makes a HiZBuffer's level 0 from a depth texture on the GPU (a max-reduction pass into an R32F target of
@@ -87,10 +87,14 @@ namespace Zamin {
         HiZBuffer Previous;
         glm::mat4 ViewProjection{ 1.0f };
         uint64_t Frame = 0;          ///< frames that built a pyramid
+        /// When a frame's test hid little (less than Renderer3D::MinOcclusionCulledShare of the candidates), the next
+        /// frames skip the two phases (one opaque pass, no readback) - this many still; then it tries again.
+        uint32_t SkipFrames = 0;
         void Reset()
         {
             Previous.Clear();
             Frame = 0;
+            SkipFrames = 0;
         }
     };
 

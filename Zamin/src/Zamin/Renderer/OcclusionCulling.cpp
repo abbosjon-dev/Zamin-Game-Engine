@@ -22,8 +22,7 @@ namespace Zamin {
 
     void HiZBuffer::Clear()
     {
-        m_Levels.clear();
-        m_Sizes.clear();
+        m_Sizes.clear(); // (the levels' memory is kept for the next build)
         m_PixelWidth = m_PixelHeight = 0;
     }
 
@@ -32,7 +31,7 @@ namespace Zamin {
 
     float HiZBuffer::GetTexel(uint32_t level, uint32_t x, uint32_t y) const
     {
-        if (level >= m_Levels.size() || x >= m_Sizes[level].x || y >= m_Sizes[level].y)
+        if (level >= m_Sizes.size() || x >= m_Sizes[level].x || y >= m_Sizes[level].y)
             return 1.0f;
         return m_Levels[level][size_t(y) * m_Sizes[level].x + x];
     }
@@ -48,7 +47,8 @@ namespace Zamin {
         m_PixelWidth = pixelWidth;
         m_PixelHeight = pixelHeight;
         m_Sizes.assign(1, base);
-        m_Levels.resize(1);
+        if (m_Levels.empty())
+            m_Levels.resize(1);
         m_Levels[0].assign(level0.begin(), level0.begin() + ptrdiff_t(size_t(base.x) * base.y));
         BuildLevels();
     }
@@ -73,15 +73,18 @@ namespace Zamin {
 
     void HiZBuffer::BuildLevels()
     {
-        // Keep halving down to a single texel; every texel the farthest of the (up to) 2 x 2 below it.
-        m_Levels.resize(1);
-        m_Sizes.resize(1);
+        // Keep halving down to a single texel; every texel the farthest of the (up to) 2 x 2 below it. The levels' vectors
+        // are kept between builds (a steady view allocates nothing).
         while (m_Sizes.back().x > 1 || m_Sizes.back().y > 1)
         {
+            const size_t level = m_Sizes.size();
             const glm::uvec2 below = m_Sizes.back();
             const glm::uvec2 size((below.x + 1) / 2, (below.y + 1) / 2);
-            const std::vector<float>& src = m_Levels.back();
-            std::vector<float> dst(size_t(size.x) * size.y);
+            if (m_Levels.size() <= level)
+                m_Levels.resize(level + 1);
+            const std::vector<float>& src = m_Levels[level - 1];
+            std::vector<float>& dst = m_Levels[level];
+            dst.resize(size_t(size.x) * size.y);
             for (uint32_t y = 0; y < size.y; y++)
                 for (uint32_t x = 0; x < size.x; x++)
                 {
@@ -89,14 +92,13 @@ namespace Zamin {
                     dst[size_t(y) * size.x + x] = std::max(std::max(src[size_t(y0) * below.x + x0], src[size_t(y0) * below.x + x1]),
                                                            std::max(src[size_t(y1) * below.x + x0], src[size_t(y1) * below.x + x1]));
                 }
-            m_Levels.push_back(std::move(dst));
             m_Sizes.push_back(size);
         }
     }
 
     HiZBuffer::Result HiZBuffer::Test(const AABB& box, const glm::mat4& viewProjection) const
     {
-        if (m_Levels.empty() || !box.IsValid())
+        if (m_Sizes.empty() || !box.IsValid())
             return Result::Unknown;
         // The box's corners on the screen (double: the corners of a far box differ in the 7th digit of their depth).
         const glm::dmat4 m(viewProjection);
@@ -127,7 +129,7 @@ namespace Zamin {
         uint32_t x0 = uint32_t(px0) / Downsample, x1 = uint32_t(px1) / Downsample;
         uint32_t y0 = uint32_t(py0) / Downsample, y1 = uint32_t(py1) / Downsample;
         uint32_t level = 0;
-        while (level + 1 < m_Levels.size() && ((x1 >> level) - (x0 >> level) > 3 || (y1 >> level) - (y0 >> level) > 3))
+        while (level + 1 < m_Sizes.size() && ((x1 >> level) - (x0 >> level) > 3 || (y1 >> level) - (y0 >> level) > 3))
             level++;
         x0 >>= level;
         x1 >>= level;

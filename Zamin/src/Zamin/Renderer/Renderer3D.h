@@ -260,6 +260,10 @@ namespace Zamin {
         static void SetOcclusionCulling(bool enabled);
         static bool IsOcclusionCullingEnabled();  ///< see SetOcclusionCulling
         static constexpr uint32_t MinOcclusionCandidates = 48;
+        /// A view whose test hid less than this share of its candidates skips occlusion culling for the next
+        /// OcclusionRetryFrames frames (an open scene pays neither the second pass nor the readback), then tests again.
+        static constexpr float MinOcclusionCulledShare = 0.05f;
+        static constexpr uint32_t OcclusionRetryFrames = 15;
 
         /// Editor debug overlays drawn over the 3D picture (the first scene of a view's frame graph): the light
         /// clusters as a heatmap (the number of lights in each pixel's cluster: dark blue few .. red MaxHeatmapLights and

@@ -9,7 +9,13 @@
 
 namespace Zamin {
 
-    enum class ImageFormat { None = 0, R8, RGB8, RGBA8, RGBA32F };
+    // GPU storage of a texture. BC1 / BC3 / BC4 / BC5: block-compressed (4x4 texel blocks of 8 or 16 bytes), made by the
+    // export's cook (TextureCook); the editor uploads source images uncompressed.
+    enum class ImageFormat { None = 0, R8, RGB8, RGBA8, RGBA32F, BC1, BC3, BC4, BC5 };
+    // How a texture is compressed when an export cooks it (import setting). Auto: BC1 for opaque colour, BC3 with alpha,
+    // BC4 for one channel - only for mip-mapped, linearly filtered textures (pixel art stays exact); None: lossless.
+    // BC5 keeps two channels (red, green) and is chosen only explicitly.
+    enum class TextureCompression : uint8_t { Auto = 0, None, BC1, BC3, BC4, BC5 };
     enum class TextureFilter { Linear, Nearest };
     enum class TextureWrap { Repeat, ClampToEdge, MirroredRepeat };
 
@@ -24,6 +30,11 @@ namespace Zamin {
         // The texels are sRGB-encoded colors (photos, sprites, albedo / emissive maps): shaders
         // turn them into linear light. false = linear data (masks, lookup tables) used as stored.
         bool SRGB = true;
+        // Import settings of a texture read from a file (TextureImportSettings): the largest size it is ever
+        // resident at (0: no limit), its cooked compression and whether its mips stream (TextureStreaming).
+        uint32_t MaxSize = 0;
+        TextureCompression Compression = TextureCompression::Auto;
+        bool Streaming = true;
     };
 
     // How a texture file is imported: the "Import" object of its .zmeta file (see AssetImporter).
@@ -33,6 +44,14 @@ namespace Zamin {
         TextureWrap Wrap = TextureWrap::Repeat;
         bool Mipmaps = true;
         bool SRGB = true;
+        // The largest size (px, the longer side) the texture is resident at and cooked at: larger mip levels are
+        // never loaded. 0: no limit. Rounded down to a mip level of the source (powers of two of the source size).
+        uint32_t MaxSize = 0;
+        // What the export's cook stores (TextureCompression).
+        TextureCompression Compression = TextureCompression::Auto;
+        // Mip streaming (TextureStreaming): small mips first, larger ones as the texture's on-screen size asks for
+        // them, dropped again under the project's texture budget. Off: always whole (a UI image read by code).
+        bool Streaming = true;
 
         bool operator==(const TextureImportSettings&) const = default;
     };
@@ -80,11 +99,18 @@ namespace Zamin {
         // in place like Reload. On failure the old pixels stay but the new settings are kept.
         virtual bool Reimport(const TextureImportSettings& settings, std::string* error = nullptr) = 0;
 
+        // ---- mip streaming (TextureStreaming): the streamer's entry of this texture (-1: not streamed), the mip level
+        // its GPU object starts at (0: full size; the logical size - GetWidth / GetHeight - never changes) and the bytes
+        // its GPU object holds now (every resident level in its format, exactly).
+        int32_t GetStreamIndex() const { return m_StreamIndex; }
+        virtual uint32_t GetResidentMip() const { return 0; }
+        virtual uint64_t GetResidentBytes() const { return 0; }
+
         // The settings this texture was imported with (from its specification).
         TextureImportSettings GetImportSettings() const
         {
             const TextureSpecification& spec = GetSpecification();
-            return { spec.Filter, spec.Wrap, spec.GenerateMips, spec.SRGB };
+            return { spec.Filter, spec.Wrap, spec.GenerateMips, spec.SRGB, spec.MaxSize, spec.Compression, spec.Streaming };
         }
 
         // Sampling quality of every texture read from an image that has mipmaps (the quality level):
@@ -94,6 +120,10 @@ namespace Zamin {
         static void SetSamplingQuality(int anisotropy, int skippedMips);
         static int GetAnisotropy();
         static int GetSkippedMips();
+
+    protected:
+        int32_t m_StreamIndex = -1;
+        friend class TextureStreaming;
     };
 
     // Caches textures by absolute path so the same file is only uploaded once. Files are imported

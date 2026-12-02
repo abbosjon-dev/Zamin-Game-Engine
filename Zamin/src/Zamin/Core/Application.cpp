@@ -1,6 +1,7 @@
 #include "Zamin/Core/Application.h"
 #include "Zamin/Renderer/GPUProfiler.h"
 #include "Zamin/Asset/AsyncLoader.h"
+#include "Zamin/Renderer/TextureStreaming.h"
 
 #if ZAMIN_WITH_IMGUI
 #include "Zamin/ImGui/ImGuiLayer.h"
@@ -348,6 +349,8 @@ namespace Zamin {
                 ZM_PROFILE_SCOPE("Background loads");
                 AsyncLoader::Update(4.0);
             }
+            // Texture residency: the mip levels the last frame's draws asked for, within the texture budget.
+            TextureStreaming::Update();
             // Snapshot keyboard / mouse / gamepads once per frame (JustPressed, actions, axes).
             Input::Update();
             // The game's cursor (hidden / locked / its picture) as its wishes, the focus and a pause say.

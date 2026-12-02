@@ -3,7 +3,10 @@
 #include "Zamin/Asset/AssetImportLog.h"
 #include "Zamin/Asset/AssetImporter.h"
 #include "Zamin/Asset/AsyncLoader.h"
+#include "Zamin/Asset/TextureCompress.h"
 #include "Zamin/Asset/TextureCook.h"
+#include "Zamin/Asset/TextureMipSource.h"
+#include "Zamin/Renderer/TextureStreaming.h"
 #include <cstdlib>
 #include <cstring>
 
@@ -22,6 +25,8 @@
 
 namespace Zamin {
 
+    static bool IsCompressed(ImageFormat format) { return TextureBytes::IsBlockCompressed(format); }
+
     static void FormatToGL(ImageFormat format, GLenum& internalFormat, GLenum& dataFormat, GLenum& type)
     {
         type = GL_UNSIGNED_BYTE;
@@ -30,10 +35,65 @@ namespace Zamin {
             case ImageFormat::R8:      internalFormat = GL_R8;      dataFormat = GL_RED;  break;
             case ImageFormat::RGB8:    internalFormat = GL_RGB8;    dataFormat = GL_RGB;  break;
             case ImageFormat::RGBA32F: internalFormat = GL_RGBA32F; dataFormat = GL_RGBA; type = GL_FLOAT; break;
+            case ImageFormat::BC1:     internalFormat = GL_COMPRESSED_RGB_S3TC_DXT1_EXT;  dataFormat = GL_RGB;  break;
+            case ImageFormat::BC3:     internalFormat = GL_COMPRESSED_RGBA_S3TC_DXT5_EXT; dataFormat = GL_RGBA; break;
+            case ImageFormat::BC4:     internalFormat = GL_COMPRESSED_RED_RGTC1;          dataFormat = GL_RED;  break;
+            case ImageFormat::BC5:     internalFormat = GL_COMPRESSED_RG_RGTC2;           dataFormat = GL_RG;   break;
             case ImageFormat::RGBA8:
             default:                   internalFormat = GL_RGBA8;   dataFormat = GL_RGBA; break;
         }
     }
+
+    // The GPU takes this block format (RGTC is core since GL 3.0; S3TC is an extension every desktop driver has).
+    // Without it the blocks are decoded on the loading thread and uploaded as plain texels.
+    static bool GPUTakes(ImageFormat format)
+    {
+        if (format == ImageFormat::BC1 || format == ImageFormat::BC3)
+            return GLAD_GL_EXT_texture_compression_s3tc != 0;
+        return true;
+    }
+
+    // Bytes of one row of `width` texels - for a block format one row of 4x4 blocks.
+    static uint64_t UnitRowBytes(ImageFormat format, uint32_t width)
+    {
+        return IsCompressed(format) ? uint64_t((width + 3) / 4) * TextureBytes::UnitBytes(format) : uint64_t(width) * TextureBytes::UnitBytes(format);
+    }
+    // Rows of a level in upload units (block rows for a block format).
+    static uint32_t UnitRows(ImageFormat format, uint32_t height) { return IsCompressed(format) ? (height + 3) / 4 : height; }
+
+    // Defines GL level `glLevel` of the bound texture (`data`: its bytes, or nullptr for the storage alone).
+    static void DefineLevel(ImageFormat format, GLint glLevel, uint32_t width, uint32_t height, const void* data)
+    {
+        GLenum internalFormat, dataFormat, type;
+        FormatToGL(format, internalFormat, dataFormat, type);
+        if (IsCompressed(format))
+            glCompressedTexImage2D(GL_TEXTURE_2D, glLevel, internalFormat, (GLsizei)width, (GLsizei)height, 0,
+                                   (GLsizei)TextureBytes::Level(format, width, height, 0), data);
+        else
+            glTexImage2D(GL_TEXTURE_2D, glLevel, (GLint)internalFormat, (GLsizei)width, (GLsizei)height, 0, dataFormat, type, data);
+    }
+
+    // Sends unit rows [first, first + count) of a level (`levelData`: the whole level) to GL level `glLevel` of the bound texture.
+    static void UploadUnitRows(ImageFormat format, GLint glLevel, uint32_t width, uint32_t height, uint32_t first, uint32_t count, const uint8_t* levelData)
+    {
+        GLenum internalFormat, dataFormat, type;
+        FormatToGL(format, internalFormat, dataFormat, type);
+        const uint64_t rowBytes = UnitRowBytes(format, width);
+        if (IsCompressed(format))
+        {
+            const uint32_t y = first * 4, h = std::min(height - y, count * 4);
+            glCompressedTexSubImage2D(GL_TEXTURE_2D, glLevel, 0, (GLint)y, (GLsizei)width, (GLsizei)h, internalFormat, (GLsizei)(rowBytes * count),
+                                      levelData + first * rowBytes);
+        }
+        else
+        {
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+            glTexSubImage2D(GL_TEXTURE_2D, glLevel, 0, (GLint)first, (GLsizei)width, (GLsizei)count, dataFormat, type, levelData + first * rowBytes);
+        }
+    }
+
+    // glCopyImageSubData (GL 4.3 / ARB_copy_image): levels a transition keeps are copied on the GPU, not read again.
+    static bool CanCopyImages() { return glCopyImageSubData != nullptr && (GLAD_GL_VERSION_4_3 || GLAD_GL_ARB_copy_image); }
 
     static uint32_t BytesPerPixel(ImageFormat format)
     {
@@ -48,14 +108,19 @@ namespace Zamin {
 
     struct GLDecodedImage
     {
-        stbi_uc* Pixels = nullptr;
-        uint32_t Width = 0, Height = 0;
+        stbi_uc* Pixels = nullptr; // the first level (texels, or blocks of a block format)
+        uint32_t Width = 0, Height = 0;  // the first level's size
         ImageFormat Format = ImageFormat::RGBA8;
         std::string Error;
-        // Levels 1..n made on the CPU (BuildMips: staged textures) - uploaded like the base level instead of
-        // glGenerateMipmap, whose cost on the main thread cannot be cut into pieces.
+        // Levels after the first made on the CPU (BuildMips: staged textures) or read from a cooked chain - uploaded like
+        // the first level instead of glGenerateMipmap, whose cost on the main thread cannot be cut into pieces.
         std::vector<std::vector<uint8_t>> Mips;
-        uint32_t BakedSkips = 0; // a cooked texture: mip levels its export already removed (TextureCook)
+        uint32_t BakedSkips = 0; // a version 1 cooked texture: mip levels its export already removed (TextureCook)
+        // A chain (a cooked ZTEX 2 file, a streamed texture's first load): the logical size (mip 0) and the mip level the
+        // first level is; TopLevel: the finest level it may ever have (the size limit / the cook's first level).
+        uint32_t LogicalWidth = 0, LogicalHeight = 0;
+        uint32_t FirstLevel = 0, TopLevel = 0;
+        bool Chain = false;
 
         GLDecodedImage() = default;
         GLDecodedImage(const GLDecodedImage&) = delete;
@@ -66,7 +131,73 @@ namespace Zamin {
     // Image files decoded by this thread (TextureLibrary::GetThreadDecodeCount).
     static thread_local uint64_t t_ThreadDecodes = 0;
 
-    static bool Decode(const std::string& path, GLDecodedImage& image)
+    // How a file is decoded (its import settings): a chain from TextureMipSource when it is a cooked ZTEX 2 file, has a
+    // size limit or - streaming active - starts at its minimum mip; else the whole image (the GPU makes its mips).
+    struct GLDecodeOptions
+    {
+        bool Mipmaps = true, Linear = true, Streaming = true;
+        uint32_t MaxSize = 0;
+        bool StartAtMinimum = false;
+    };
+
+    static GLDecodeOptions OptionsFor(const TextureSpecification& spec)
+    {
+        GLDecodeOptions o;
+        o.Mipmaps = spec.GenerateMips;
+        o.Linear = spec.Filter == TextureFilter::Linear;
+        o.Streaming = spec.Streaming;
+        o.MaxSize = spec.MaxSize;
+        o.StartAtMinimum = TextureStreaming::IsActive() && o.Mipmaps && o.Linear && o.Streaming;
+        return o;
+    }
+
+    // A file's levels as a chain (any thread). `levels` from `info`, first level `first`.
+    static bool DecodeChain(const std::string& path, const TextureMipInfo& info, uint32_t first, GLDecodedImage& image)
+    {
+        std::vector<std::vector<uint8_t>> levels;
+        if (!TextureMipSource::ReadLevels(path, info, first, levels, &image.Error) || levels.empty())
+        {
+            if (image.Error.empty()) image.Error = "unreadable";
+            return false;
+        }
+        ImageFormat format = info.Format;
+        if (IsCompressed(format) && !GPUTakes(format))
+        {
+            // No such blocks on this GPU: plain texels (RGBA8; BC4 as R8).
+            const ImageFormat plain = format == ImageFormat::BC4 ? ImageFormat::R8 : ImageFormat::RGBA8;
+            for (uint32_t i = 0; i < levels.size(); i++)
+            {
+                std::vector<uint8_t> texels;
+                const uint32_t w = TextureBytes::LevelSize(info.Width, first + i), h = TextureBytes::LevelSize(info.Height, first + i);
+                if (!TextureCompress::Decode(format, levels[i].data(), levels[i].size(), w, h, TextureBytes::UnitBytes(plain), texels))
+                {
+                    image.Error = "the cooked blocks are damaged";
+                    return false;
+                }
+                levels[i] = std::move(texels);
+            }
+            format = plain;
+        }
+        image.Pixels = static_cast<stbi_uc*>(std::malloc(std::max<size_t>(1, levels[0].size()))); // freed by stbi_image_free (free)
+        if (!image.Pixels)
+        {
+            image.Error = "out of memory";
+            return false;
+        }
+        std::memcpy(image.Pixels, levels[0].data(), levels[0].size());
+        image.Format = format;
+        image.LogicalWidth = info.Width;
+        image.LogicalHeight = info.Height;
+        image.Width = TextureBytes::LevelSize(info.Width, first);
+        image.Height = TextureBytes::LevelSize(info.Height, first);
+        image.FirstLevel = first;
+        image.TopLevel = info.FirstLevel;
+        image.Chain = true;
+        image.Mips.assign(std::make_move_iterator(levels.begin() + 1), std::make_move_iterator(levels.end()));
+        return true;
+    }
+
+    static bool Decode(const std::string& path, GLDecodedImage& image, const GLDecodeOptions* options = nullptr)
     {
         t_ThreadDecodes++;
         if (std::string unreadable = AssetImportLog::CheckReadable(path); !unreadable.empty())
@@ -74,8 +205,23 @@ namespace Zamin {
             image.Error = std::move(unreadable);
             return false;
         }
-        // An exported game's cooked texture (ZTEX at the source's path): decoded pixels, rows already bottom first.
-        if (TextureCook::IsCookedFile(path))
+        // A chain: a cooked mip chain (an exported game), or a source the options want as one.
+        const uint32_t version = TextureCook::FileVersion(path);
+        const bool mipmaps = options ? options->Mipmaps : true;
+        if (version == TextureCook::ChainVersion || (version == 0 && options && options->Mipmaps && (options->MaxSize || options->StartAtMinimum)))
+        {
+            TextureMipInfo info;
+            if (!TextureMipSource::ReadInfo(path, mipmaps, options ? options->MaxSize : 0, info, &image.Error))
+                return false;
+            if (!mipmaps)
+                info.LastLevel = info.FirstLevel; // (one level: a pixel-art copy of a cooked chain)
+            uint32_t first = info.FirstLevel;
+            if (options && options->StartAtMinimum)
+                first = std::max<uint32_t>(first, std::min<uint32_t>(TextureStreaming::MinMipFor(info.Width, info.Height, uint8_t(info.FirstLevel)), info.LastLevel));
+            return DecodeChain(path, info, first, image);
+        }
+        // An exported game's version 1 cooked texture (ZTEX at the source's path): decoded pixels, rows already bottom first.
+        if (version != 0)
         {
             std::vector<uint8_t> pixels;
             CookedTextureInfo info;
@@ -119,7 +265,7 @@ namespace Zamin {
     {
         image.Mips.clear();
         const uint32_t channels = BytesPerPixel(image.Format);
-        if (!image.Pixels || image.Format == ImageFormat::RGBA32F)
+        if (!image.Pixels || image.Format == ImageFormat::RGBA32F || IsCompressed(image.Format) || image.Chain)
             return 0;
         uint64_t bytes = 0;
         const uint8_t* source = image.Pixels;
@@ -152,7 +298,7 @@ namespace Zamin {
     // What uploading the image sends: the base level and the levels made on the CPU.
     static uint64_t PendingBytes(const GLDecodedImage& image)
     {
-        uint64_t bytes = (uint64_t)image.Width * image.Height * BytesPerPixel(image.Format);
+        uint64_t bytes = TextureBytes::Level(image.Format, image.Width, image.Height, 0);
         for (const auto& level : image.Mips)
             bytes += level.size();
         return bytes;
@@ -176,6 +322,11 @@ namespace Zamin {
         image.Format = ready.Format;
         image.Mips = std::move(ready.Mips);
         image.BakedSkips = ready.BakedSkips;
+        image.LogicalWidth = ready.LogicalWidth;
+        image.LogicalHeight = ready.LogicalHeight;
+        image.FirstLevel = ready.FirstLevel;
+        image.TopLevel = ready.TopLevel;
+        image.Chain = ready.Chain;
         ready.Pixels = nullptr;
         s_Predecoded.erase(it);
         return true;
@@ -214,15 +365,6 @@ namespace Zamin {
                 }
             }
             return s_Max;
-        }
-
-        // Mip levels of a texture of this size (level 0 included).
-        int MipLevelCount(uint32_t width, uint32_t height)
-        {
-            int levels = 1;
-            for (uint32_t size = std::max(width, height); size > 1; size >>= 1)
-                levels++;
-            return levels;
         }
     }
 
@@ -268,11 +410,85 @@ namespace Zamin {
         AsyncLoader::QueueUpload(&s_DeferredDeleteOwner, [id] { GL::DeleteTextures(1, &id); });
     }
 
-    class OpenGLTexture2D : public Texture2D
+    // The mip debug view's colours (TextureStreaming::DebugClass), one pixel each.
+    static GLuint DebugTexture(int debugClass)
+    {
+        static GLuint s_Debug[5] = {};
+        debugClass = std::clamp(debugClass, 0, 4);
+        if (!s_Debug[debugClass])
+        {
+            const int delta[5] = { 0, 0, -1, 1, 2 };
+            const glm::vec4 c = TextureStreaming::DebugColor(delta[debugClass], debugClass != 0);
+            const uint8_t pixel[4] = { uint8_t(c.r * 255.0f), uint8_t(c.g * 255.0f), uint8_t(c.b * 255.0f), 255 };
+            s_Debug[debugClass] = MakePixelTexture(pixel);
+        }
+        return s_Debug[debugClass];
+    }
+
+    // A streaming transition of one texture (TextureStreaming::Client): the levels a worker reads, then the new GPU object
+    // the main thread fills in pieces and puts in place of the old one when it is complete.
+    struct GLTransition
+    {
+        uint8_t Target = 0;
+        uint32_t ReadFirst = 0, ReadLast = 0; // logical levels read from the file (ReadLast < ReadFirst: none)
+        bool NeedsRead = false;
+        std::string Path;
+        ImageFormat GPUFormat = ImageFormat::RGBA8;
+        uint32_t Width = 0, Height = 0, LastLevel = 0;
+        std::vector<std::vector<uint8_t>> Levels; // ReadFirst .. ReadLast, in GPUFormat
+        std::string Error;
+        std::atomic<bool> Ready{ false };
+        JobHandle Job;
+        GLuint Object = 0;
+        uint32_t Level = 0, Row = 0; // the next unit row to send (index into Levels)
+
+        // The worker's part: the file's levels, checked against what the texture is.
+        void Read()
+        {
+            TextureMipInfo info;
+            std::vector<std::vector<uint8_t>> levels;
+            if (!TextureMipSource::ReadInfo(Path, true, 0, info, &Error))
+                return Finish();
+            if (info.Width != Width || info.Height != Height || info.LastLevel < LastLevel)
+            {
+                Error = "the file changed";
+                return Finish();
+            }
+            if (!TextureMipSource::ReadLevels(Path, info, ReadFirst, levels, &Error))
+                return Finish();
+            levels.resize(std::min<size_t>(levels.size(), ReadLast - ReadFirst + 1));
+            if (info.Format != GPUFormat)
+            {
+                // Blocks this GPU does not take (decoded at the first load too).
+                if (!IsCompressed(info.Format))
+                {
+                    Error = "the file's format changed";
+                    return Finish();
+                }
+                for (uint32_t i = 0; i < levels.size(); i++)
+                {
+                    std::vector<uint8_t> texels;
+                    if (!TextureCompress::Decode(info.Format, levels[i].data(), levels[i].size(), TextureBytes::LevelSize(Width, ReadFirst + i),
+                                                 TextureBytes::LevelSize(Height, ReadFirst + i), TextureBytes::UnitBytes(GPUFormat), texels))
+                    {
+                        Error = "the cooked blocks are damaged";
+                        return Finish();
+                    }
+                    levels[i] = std::move(texels);
+                }
+            }
+            Levels = std::move(levels);
+            Finish();
+        }
+        void Finish() { Ready.store(true, std::memory_order_release); }
+    };
+
+    class OpenGLTexture2D : public Texture2D, public TextureStreaming::Client
     {
     public:
         explicit OpenGLTexture2D(const TextureSpecification& spec) : m_Specification(spec)
         {
+            m_LastLevel = spec.GenerateMips ? uint8_t(TextureBytes::LevelCount(spec.Width, spec.Height) - 1) : 0;
             Allocate();
             m_Loaded = true;
         }
@@ -283,8 +499,9 @@ namespace Zamin {
             m_FromImage = true;
             ApplySettings(settings);
             auto image = std::make_unique<GLDecodedImage>();
+            const GLDecodeOptions options = OptionsFor(m_Specification);
             // Decoded ahead on a loading thread (an async scene load): only the upload is left.
-            if (!TakePredecoded(path, *image) && !Decode(path, *image))
+            if (!TakePredecoded(path, *image) && !Decode(path, *image, &options))
             {
                 AssetImportLog::Report(path, image->Error); // once per file version
                 return;
@@ -294,7 +511,7 @@ namespace Zamin {
                 Defer(std::move(image)); // (queued by Create, QueueDeferredUpload)
                 return;
             }
-            Upload(*image);
+            Upload(std::move(image));
             AssetImportLog::Clear(path);
         }
 
@@ -346,7 +563,7 @@ namespace Zamin {
                 Defer(std::move(image));
                 return;
             }
-            Upload(*image);
+            Upload(std::move(image));
         }
 
         // The last owner may be a worker (a model read in the background that it dropped): a queued
@@ -354,6 +571,14 @@ namespace Zamin {
         // GL object goes through DeleteTextureObject.
         ~OpenGLTexture2D() override
         {
+            TextureStreaming::Unregister(this);
+            if (m_Transition)
+            {
+                if (m_Transition->NeedsRead && m_Transition->Job.IsValid())
+                    JobSystem::Wait(m_Transition->Job); // (it only touches the transition, which it shares)
+                if (m_Transition->Object)
+                    DeleteTextureObject(m_Transition->Object);
+            }
             if (m_Pending)
                 AsyncLoader::CancelUpload(this);
             if (m_InSampling)
@@ -388,7 +613,8 @@ namespace Zamin {
         void DecodeLater()
         {
             auto image = std::make_unique<GLDecodedImage>();
-            if (!TakePredecoded(m_Path, *image) && !Decode(m_Path, *image))
+            const GLDecodeOptions options = OptionsFor(m_Specification);
+            if (!TakePredecoded(m_Path, *image) && !Decode(m_Path, *image, &options))
             {
                 m_PendingError = image->Error.empty() ? std::string("unreadable") : image->Error;
                 return;
@@ -412,9 +638,9 @@ namespace Zamin {
         bool HasPendingPixels() const { return m_Pending && m_PendingImage && m_PendingImage->Pixels; }
 
         // Main thread: the next piece of a pending texture's upload - whole rows within `allowance` bytes
-        // (one row at least when `fresh`): the base level, then the mip levels a staged texture brought
-        // from its worker. Without those the GPU makes the chain in a last piece of its own (glGenerateMipmap
-        // cannot be cut: its time is the driver's). True once the texture
+        // (one row at least when `fresh`): the first level, then the mip levels a staged texture brought
+        // from its worker or a cooked chain had. Without those the GPU makes the chain in a last piece of its own
+        // (glGenerateMipmap cannot be cut: its time is the driver's). True once the texture
         // is ready - or turned out unreadable. Until then it binds as the placeholder.
         bool StepUpload(uint64_t allowance, bool fresh, uint64_t& used)
         {
@@ -432,18 +658,13 @@ namespace Zamin {
                     AssetImportLog::Report(m_Path, m_PendingError);
                 return true;
             }
-            const uint32_t pixelBytes = BytesPerPixel(image->Format);
-            GLenum internalFormat, dataFormat, type;
-            FormatToGL(image->Format, internalFormat, dataFormat, type);
+            const ImageFormat format = image->Format;
             if (!m_RendererID)
             {
                 ResolveSettingsLater();
                 AddToSampling(); // the quality level's sampling from the start (and on reloads)
-                m_BakedSkips = image->BakedSkips;
-                m_Specification.Width = image->Width;
-                m_Specification.Height = image->Height;
-                m_Specification.Format = image->Format;
-                if (!m_Specification.GenerateMips)
+                TakeLayout(*image);
+                if (!m_Specification.GenerateMips && !image->Chain)
                     image->Mips.clear();
                 // Sampling and the last level before the first image: a driver that sizes a texture's storage
                 // from its filter when level 0 arrives (Mesa) then allocates the whole chain once, instead
@@ -457,33 +678,31 @@ namespace Zamin {
                 m_StagedLevel = 0;
                 // A chain made on the CPU: its levels' storage now, their pixels in rows like the base level.
                 for (size_t level = 1; level <= image->Mips.size(); level++)
-                    glTexImage2D(GL_TEXTURE_2D, (GLint)level, (GLint)internalFormat, (GLsizei)std::max(1u, image->Width >> level),
-                                 (GLsizei)std::max(1u, image->Height >> level), 0, dataFormat, type, nullptr);
+                    DefineLevel(format, (GLint)level, std::max(1u, image->Width >> level), std::max(1u, image->Height >> level), nullptr);
                 // Making the storage is a piece too (a driver may touch every byte of it): charged like sending
                 // it, as far as this Update's budget goes - a large texture's rows start in the next one.
                 used = std::min(allowance, PendingBytes(*image));
             }
             uint64_t left = allowance > used ? allowance - used : 0;
+            glBindTexture(GL_TEXTURE_2D, m_RendererID);
             for (const size_t levels = image->Mips.size() + 1; m_StagedLevel < levels;)
             {
                 const uint32_t width = std::max(1u, image->Width >> m_StagedLevel), height = std::max(1u, image->Height >> m_StagedLevel);
-                const uint64_t rowBytes = (uint64_t)width * pixelBytes;
+                const uint64_t rowBytes = UnitRowBytes(format, width);
+                const uint32_t unitRows = UnitRows(format, height);
                 const uint8_t* pixels = m_StagedLevel == 0 ? image->Pixels : image->Mips[m_StagedLevel - 1].data();
-                uint64_t rows = std::min<uint64_t>(height - m_StagedRows, left / rowBytes);
+                uint64_t rows = std::min<uint64_t>(unitRows - m_StagedRows, left / rowBytes);
                 if (rows == 0)
                 {
                     if (!fresh || used > 0)
                         return false;
                     rows = 1; // (a budget smaller than one row: one row a frame)
                 }
-                glBindTexture(GL_TEXTURE_2D, m_RendererID);
-                glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-                glTexSubImage2D(GL_TEXTURE_2D, (GLint)m_StagedLevel, 0, (GLint)m_StagedRows, (GLsizei)width, (GLsizei)rows, dataFormat, type,
-                                pixels + (size_t)m_StagedRows * rowBytes);
+                UploadUnitRows(format, (GLint)m_StagedLevel, width, height, m_StagedRows, (uint32_t)rows, pixels);
                 m_StagedRows += (uint32_t)rows;
                 used += rows * rowBytes;
                 left = left > rows * rowBytes ? left - rows * rowBytes : 0;
-                if (m_StagedRows < height)
+                if (m_StagedRows < unitRows)
                     return false;
                 m_StagedLevel++;
                 m_StagedRows = 0;
@@ -491,11 +710,11 @@ namespace Zamin {
             if (m_Specification.GenerateMips)
             {
                 glBindTexture(GL_TEXTURE_2D, m_RendererID);
-                if (image->Mips.empty())
+                if (image->Mips.empty() && !image->Chain && !IsCompressed(format))
                 {
                     // No chain from the CPU (decoded by Predecode / a background load): the GPU makes it, as a
                     // piece of its own - charged a third of the base level, at most a whole Update's budget.
-                    const uint64_t cost = (uint64_t)image->Width * image->Height * pixelBytes / 3;
+                    const uint64_t cost = TextureBytes::Level(format, image->Width, image->Height, 0) / 3;
                     if (cost > left && !(fresh && used == 0))
                         return false;
                     // The chain is made from the base level: the full picture, whatever the quality skips.
@@ -510,6 +729,7 @@ namespace Zamin {
             m_Loaded = true;
             if (m_FromFile)
                 AssetImportLog::Clear(m_Path);
+            RegisterStreaming();
             return true;
         }
 
@@ -554,21 +774,57 @@ namespace Zamin {
                 FinishLoading();
             }
             ResolveSettingsLater();
-            GLDecodedImage image;
-            if (!Decode(m_Path, image))
+            CancelTransition();
+            // A streamed texture comes back at the level it had (within its new limits); the streamer moves it on.
+            GLDecodeOptions options = OptionsFor(m_Specification);
+            options.StartAtMinimum = false;
+            auto image = std::make_unique<GLDecodedImage>();
+            if (!Decode(m_Path, *image, &options))
             {
                 if (error)
-                    *error = image.Error;
+                    *error = image->Error;
                 else
-                    AssetImportLog::Report(m_Path, image.Error, true);
+                    AssetImportLog::Report(m_Path, image->Error, true);
                 return false;
             }
-            bool resized = !m_RendererID || image.Width != m_Specification.Width || image.Height != m_Specification.Height ||
-                           image.Format != m_Specification.Format;
-            m_BakedSkips = image.BakedSkips;
-            m_Specification.Width = image.Width;
-            m_Specification.Height = image.Height;
-            m_Specification.Format = image.Format;
+            const bool chain = image->Chain || m_Chain || IsCompressed(m_Specification.Format) || m_ResidentMip > 0;
+            if (chain)
+            {
+                if (image->Chain && m_ResidentMip > image->FirstLevel && m_StreamIndex >= 0 && m_ResidentMip <= image->FirstLevel + image->Mips.size())
+                {
+                    // Only the levels it had (the budget stays as it was).
+                    const uint32_t drop = m_ResidentMip - image->FirstLevel;
+                    std::vector<uint8_t> first = std::move(image->Mips[drop - 1]);
+                    std::free(image->Pixels);
+                    image->Pixels = static_cast<stbi_uc*>(std::malloc(std::max<size_t>(1, first.size())));
+                    std::memcpy(image->Pixels, first.data(), first.size());
+                    image->Mips.erase(image->Mips.begin(), image->Mips.begin() + drop);
+                    image->FirstLevel = m_ResidentMip;
+                    image->Width = TextureBytes::LevelSize(image->LogicalWidth, m_ResidentMip);
+                    image->Height = TextureBytes::LevelSize(image->LogicalHeight, m_ResidentMip);
+                }
+                // A new GPU object with the new levels (what holds the texture asks for its object every draw).
+                if (m_RendererID)
+                    DeleteTextureObject(m_RendererID);
+                m_RendererID = 0;
+                m_PendingImage = std::move(image);
+                m_Pending = true;
+                uint64_t used = 0;
+                while (!StepUpload(UINT64_MAX, true, used))
+                {
+                }
+                return m_Loaded;
+            }
+            bool resized = !m_RendererID || image->Width != m_Specification.Width || image->Height != m_Specification.Height ||
+                           image->Format != m_Specification.Format;
+            m_BakedSkips = image->BakedSkips;
+            m_Specification.Width = image->Width;
+            m_Specification.Height = image->Height;
+            m_Specification.Format = image->Format;
+            m_ResidentMip = 0;
+            m_TopMip = 0;
+            m_Chain = false;
+            m_LastLevel = m_Specification.GenerateMips ? uint8_t(TextureBytes::LevelCount(image->Width, image->Height) - 1) : 0;
             AddToSampling();
             if (!m_RendererID)
                 Allocate();       // the first load had failed
@@ -576,23 +832,33 @@ namespace Zamin {
                 DefineStorage();  // same texture object, new size / format
             else
                 ApplySampling();  // import settings may have changed
-            SetData(image.Pixels, (uint32_t)(image.Width * image.Height * BytesPerPixel(image.Format)));
+            SetData(image->Pixels, (uint32_t)(image->Width * image->Height * BytesPerPixel(image->Format)));
             m_Loaded = true;
             AssetImportLog::Clear(m_Path);
+            RegisterStreaming();
             return true;
         }
 
         // The decoded pixels into a new GPU texture (main thread).
-        void Upload(const GLDecodedImage& image)
+        void Upload(std::unique_ptr<GLDecodedImage> image)
         {
+            if (image->Chain || IsCompressed(image->Format))
+            {
+                // Levels of their own (a chain): sent as a whole now, like a budgeted upload without a budget.
+                m_PendingImage = std::move(image);
+                m_Pending = true;
+                uint64_t used = 0;
+                while (!StepUpload(UINT64_MAX, true, used))
+                {
+                }
+                return;
+            }
             AddToSampling(); // the quality level's sampling from the start (and on reloads)
-            m_BakedSkips = image.BakedSkips;
-            m_Specification.Width = image.Width;
-            m_Specification.Height = image.Height;
-            m_Specification.Format = image.Format;
+            TakeLayout(*image);
             Allocate();
-            SetData(image.Pixels, (uint32_t)(image.Width * image.Height * BytesPerPixel(image.Format)));
+            SetData(image->Pixels, (uint32_t)(image->Width * image->Height * BytesPerPixel(image->Format)));
             m_Loaded = true;
+            RegisterStreaming();
         }
 
         // Made by a worker: the pixels kept for the main thread's AsyncLoader::Update (the upload is
@@ -611,9 +877,16 @@ namespace Zamin {
         uint32_t GetRendererID() const override { return m_Pending ? 0 : m_RendererID; }
         const std::string& GetPath() const override { return m_Path; }
         bool IsLoaded() const override { return m_Loaded; }
+        uint32_t GetResidentMip() const override { return m_ResidentMip; }
+        uint64_t GetResidentBytes() const override { return m_Memory.Get(); }
 
         void SetData(const void* data, uint32_t size) override
         {
+            if (IsCompressed(m_Specification.Format) || m_ResidentMip > 0)
+            {
+                ZM_CORE_ERROR("Texture::SetData: not for a block-compressed or streamed texture ({})", m_Path);
+                return;
+            }
             uint32_t expected = m_Specification.Width * m_Specification.Height * BytesPerPixel(m_Specification.Format);
             if (size != expected)
             {
@@ -638,12 +911,209 @@ namespace Zamin {
         void Bind(uint32_t slot) const override
         {
             glActiveTexture(GL_TEXTURE0 + slot);
+            if (!m_Pending && m_RendererID && m_FromFile && TextureStreaming::IsDebugView())
+            {
+                glBindTexture(GL_TEXTURE_2D, DebugTexture(TextureStreaming::DebugClass(this)));
+                return;
+            }
             glBindTexture(GL_TEXTURE_2D, m_Pending ? PlaceholderTexture() : (m_RendererID ? m_RendererID : MissingTexture()));
         }
 
         bool operator==(const Texture& other) const override { return m_RendererID == other.GetRendererID(); }
 
+        // ---------------------------------------------------------------- TextureStreaming::Client
+        std::string GetName() const override
+        {
+            std::string name = m_Path;
+            if (m_Specification.Filter == TextureFilter::Nearest && !m_Specification.GenerateMips)
+                name += " (pixel art)";
+            return name;
+        }
+
+        uint64_t GetTransientBytes() const override
+        {
+            return m_Transition && m_Transition->Object ? TextureBytes::Chain(m_Specification.Format, m_Specification.Width, m_Specification.Height,
+                                                                              m_Transition->Target) - LevelsBelow(m_LastLevel + 1u)
+                                                        : 0;
+        }
+
+        bool BeginTransition(uint8_t level, bool immediate) override
+        {
+            if (m_Pending || !m_RendererID || m_Transition || !m_FromFile)
+                return false;
+            level = std::clamp<uint8_t>(level, m_TopMip, m_LastLevel);
+            if (level == m_ResidentMip)
+                return false;
+            auto t = std::make_shared<GLTransition>();
+            t->Target = level;
+            t->Path = m_Path;
+            t->GPUFormat = m_Specification.Format;
+            t->Width = m_Specification.Width;
+            t->Height = m_Specification.Height;
+            t->LastLevel = m_LastLevel;
+            // The levels the GPU object has already are copied on the GPU when it can; only the others are read.
+            t->ReadFirst = level;
+            t->ReadLast = CanCopyImages() ? (level < m_ResidentMip ? m_ResidentMip - 1u : 0u) : m_LastLevel;
+            t->NeedsRead = t->ReadLast >= t->ReadFirst && (level < m_ResidentMip || !CanCopyImages());
+            if (!t->NeedsRead)
+                t->Ready = true;
+            else if (immediate || !JobSystem::IsParallel())
+                t->Read();
+            else
+                t->Job = JobSystem::Schedule([t] { t->Read(); });
+            m_Transition = std::move(t);
+            return true;
+        }
+
+        bool StepTransition(uint64_t allowance, bool immediate, uint64_t& used) override
+        {
+            used = 0;
+            if (!m_Transition)
+                return true;
+            GLTransition& t = *m_Transition;
+            if (!t.Ready.load(std::memory_order_acquire))
+            {
+                if (!immediate)
+                    return false;
+                JobSystem::Wait(t.Job);
+            }
+            if (!t.Error.empty() || m_Pending || !m_RendererID)
+            {
+                if (m_FromFile && !t.Error.empty())
+                    ZM_CORE_WARN("Texture streaming: {} stays at mip {} ({})", m_Path, m_ResidentMip, t.Error);
+                if (t.Object)
+                    DeleteTextureObject(t.Object);
+                t.Object = 0;
+                TextureStreaming::SetResident(this, m_ResidentMip, !t.Error.empty());
+                m_Transition.reset();
+                m_TransientMemory.Set(0);
+                return true;
+            }
+            const ImageFormat format = m_Specification.Format;
+            const bool drop = t.Target > m_ResidentMip;
+            if (immediate || drop)
+                allowance = UINT64_MAX; // (a drop's levels are a quarter of what it frees: sent at once)
+            if (!t.Object)
+            {
+                // The new object's storage, every level at once (counted against the budget until the swap).
+                GL::GenTextures(1, &t.Object);
+                glBindTexture(GL_TEXTURE_2D, t.Object);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, 0);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, (GLint)(m_LastLevel - t.Target));
+                for (uint32_t level = t.Target; level <= m_LastLevel; level++)
+                    DefineLevel(format, (GLint)(level - t.Target), TextureBytes::LevelSize(m_Specification.Width, level),
+                                TextureBytes::LevelSize(m_Specification.Height, level), nullptr);
+                m_TransientMemory.Set(GetTransientBytes());
+            }
+            glBindTexture(GL_TEXTURE_2D, t.Object);
+            uint64_t left = allowance;
+            while (t.Level < t.Levels.size())
+            {
+                const uint32_t level = t.ReadFirst + t.Level;
+                const uint32_t width = TextureBytes::LevelSize(m_Specification.Width, level), height = TextureBytes::LevelSize(m_Specification.Height, level);
+                const uint64_t rowBytes = UnitRowBytes(format, width);
+                const uint32_t unitRows = UnitRows(format, height);
+                uint64_t rows = std::min<uint64_t>(unitRows - t.Row, left / rowBytes);
+                if (rows == 0)
+                {
+                    if (used > 0)
+                        return false;
+                    rows = 1; // (an allowance smaller than one row: one row a step)
+                }
+                UploadUnitRows(format, (GLint)(level - t.Target), width, height, t.Row, (uint32_t)rows, t.Levels[t.Level].data());
+                t.Row += (uint32_t)rows;
+                used += rows * rowBytes;
+                left = left > rows * rowBytes ? left - rows * rowBytes : 0;
+                if (t.Row < unitRows)
+                    return false;
+                t.Levels[t.Level].clear();
+                t.Levels[t.Level].shrink_to_fit();
+                t.Level++;
+                t.Row = 0;
+            }
+            // The levels the old object has: copied on the GPU.
+            const uint32_t copyFrom = t.Levels.empty() ? t.Target : t.ReadFirst + uint32_t(t.Levels.size());
+            for (uint32_t level = copyFrom; level <= m_LastLevel; level++)
+                glCopyImageSubData(m_RendererID, GL_TEXTURE_2D, (GLint)(level - m_ResidentMip), 0, 0, 0, t.Object, GL_TEXTURE_2D, (GLint)(level - t.Target), 0, 0, 0,
+                                   (GLsizei)TextureBytes::LevelSize(m_Specification.Width, level), (GLsizei)TextureBytes::LevelSize(m_Specification.Height, level), 1);
+            // The swap: the new object in place of the old one.
+            DeleteTextureObject(m_RendererID);
+            m_RendererID = t.Object;
+            t.Object = 0;
+            m_ResidentMip = t.Target;
+            ApplySampling();
+            m_Memory.Set(TextureBytes::Chain(format, m_Specification.Width, m_Specification.Height, m_ResidentMip) - LevelsBelow(m_LastLevel + 1u));
+            m_TransientMemory.Set(0);
+            TextureStreaming::SetResident(this, m_ResidentMip);
+            m_Transition.reset();
+            return true;
+        }
+
     private:
+        // Bytes of the levels from `level` on (what a texture without the full chain does not have).
+        uint64_t LevelsBelow(uint32_t level) const
+        {
+            return TextureBytes::Chain(m_Specification.Format, m_Specification.Width, m_Specification.Height, level);
+        }
+
+        // A transition under way stops (its new object freed; the texture keeps what it has).
+        void CancelTransition()
+        {
+            if (!m_Transition)
+                return;
+            if (m_Transition->NeedsRead && m_Transition->Job.IsValid())
+                JobSystem::Wait(m_Transition->Job);
+            if (m_Transition->Object)
+                DeleteTextureObject(m_Transition->Object);
+            m_Transition.reset();
+            m_TransientMemory.Set(0);
+            TextureStreaming::SetResident(this, m_ResidentMip);
+        }
+
+        // Size, format and level layout of a decoded image becoming the texture's.
+        void TakeLayout(const GLDecodedImage& image)
+        {
+            m_BakedSkips = image.BakedSkips;
+            m_Chain = image.Chain;
+            m_Specification.Format = image.Format;
+            if (image.Chain)
+            {
+                m_Specification.Width = image.LogicalWidth;
+                m_Specification.Height = image.LogicalHeight;
+                m_ResidentMip = uint8_t(image.FirstLevel);
+                m_TopMip = uint8_t(std::min(image.TopLevel, image.FirstLevel));
+                m_LastLevel = uint8_t(image.FirstLevel + image.Mips.size());
+            }
+            else
+            {
+                m_Specification.Width = image.Width;
+                m_Specification.Height = image.Height;
+                m_ResidentMip = 0;
+                m_TopMip = 0;
+                m_LastLevel = m_Specification.GenerateMips ? uint8_t(TextureBytes::LevelCount(image.Width, image.Height) - 1) : 0;
+            }
+        }
+
+        // A texture read from a file joins the streamer once it is on the GPU (listed and counted against the budget);
+        // it streams when it has its mip chain, linear filtering, streaming on and a source to read levels from.
+        void RegisterStreaming()
+        {
+            if (!m_FromFile || !m_RendererID || JobSystem::IsWorkerThread())
+                return;
+            TextureStreaming::EntryDesc desc;
+            desc.Width = m_Specification.Width;
+            desc.Height = m_Specification.Height;
+            desc.Format = m_Specification.Format;
+            desc.TopMip = m_TopMip;
+            desc.Resident = m_ResidentMip;
+            const bool chain = m_Specification.GenerateMips && m_LastLevel + 1u == TextureBytes::LevelCount(m_Specification.Width, m_Specification.Height);
+            desc.Pinned = !(chain && m_Specification.Filter == TextureFilter::Linear && m_Specification.Streaming && m_BakedSkips == 0 &&
+                            m_Specification.Format != ImageFormat::RGBA32F);
+            if (desc.Pinned)
+                desc.TopMip = desc.Resident; // (it stays as it is)
+            TextureStreaming::Register(this, this, desc);
+        }
+
         // Main thread: in the quality level's list (SetSamplingQuality walks it).
         void AddToSampling()
         {
@@ -672,6 +1142,9 @@ namespace Zamin {
             m_Specification.Wrap = settings.Wrap;
             m_Specification.GenerateMips = settings.Mipmaps;
             m_Specification.SRGB = settings.SRGB;
+            m_Specification.MaxSize = settings.MaxSize;
+            m_Specification.Compression = settings.Compression;
+            m_Specification.Streaming = settings.Streaming;
         }
 
         void Allocate()
@@ -680,18 +1153,16 @@ namespace Zamin {
             DefineStorage();
         }
 
-        // Size, format and sampling of the bound texture object (kept when it is defined again).
+        // Size, format and sampling of the bound texture object (kept when it is defined again): its first level
+        // (the resident mip of the logical size).
         void DefineStorage()
         {
-            GLenum internalFormat, dataFormat, type;
-            FormatToGL(m_Specification.Format, internalFormat, dataFormat, type);
-
             glBindTexture(GL_TEXTURE_2D, m_RendererID);
-            glTexImage2D(GL_TEXTURE_2D, 0, (GLint)internalFormat, (GLsizei)m_Specification.Width, (GLsizei)m_Specification.Height,
-                         0, dataFormat, type, nullptr);
-            // The memory statistics: the base level, a third more with its mip chain.
-            const uint64_t base = (uint64_t)m_Specification.Width * m_Specification.Height * BytesPerPixel(m_Specification.Format);
-            m_Memory.Set(m_Specification.GenerateMips ? base + base / 3 : base);
+            DefineLevel(m_Specification.Format, 0, TextureBytes::LevelSize(m_Specification.Width, m_ResidentMip),
+                        TextureBytes::LevelSize(m_Specification.Height, m_ResidentMip), nullptr);
+            // The memory statistics: every level the object has, exactly.
+            const uint32_t last = m_Specification.GenerateMips || m_Chain ? m_LastLevel : m_ResidentMip;
+            m_Memory.Set(LevelsBelow(m_ResidentMip) - LevelsBelow(std::max<uint32_t>(last, m_ResidentMip) + 1u));
             ApplySampling();
         }
 
@@ -700,8 +1171,8 @@ namespace Zamin {
         {
             glBindTexture(GL_TEXTURE_2D, m_RendererID);
             bool nearest = m_Specification.Filter == TextureFilter::Nearest;
-            GLint minFilter = nearest ? (m_Specification.GenerateMips ? GL_NEAREST_MIPMAP_NEAREST : GL_NEAREST)
-                                      : (m_Specification.GenerateMips ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
+            const bool mips = m_Specification.GenerateMips || (m_Chain && m_LastLevel > m_ResidentMip);
+            GLint minFilter = nearest ? (mips ? GL_NEAREST_MIPMAP_NEAREST : GL_NEAREST) : (mips ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, minFilter);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, nearest ? GL_NEAREST : GL_LINEAR);
             GLint wrap = m_Specification.Wrap == TextureWrap::ClampToEdge ? GL_CLAMP_TO_EDGE
@@ -712,7 +1183,8 @@ namespace Zamin {
             // Sample single-channel textures (e.g. font atlases) as white + alpha.
             GLint swizzle[] = { GL_ONE, GL_ONE, GL_ONE, GL_RED };
             GLint identity[] = { GL_RED, GL_GREEN, GL_BLUE, GL_ALPHA };
-            glTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_RGBA, m_Specification.Format == ImageFormat::R8 ? swizzle : identity);
+            const bool single = m_Specification.Format == ImageFormat::R8 || m_Specification.Format == ImageFormat::BC4;
+            glTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_RGBA, single ? swizzle : identity);
             if (m_FromImage)
                 ApplyQualityParameters();
         }
@@ -723,8 +1195,12 @@ namespace Zamin {
         {
             const SamplingQuality& q = Sampling();
             const bool mips = m_Specification.GenerateMips;
-            const int maxLevel = MipLevelCount(m_Specification.Width, m_Specification.Height) - 1;
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, mips ? std::clamp(q.SkippedMips - (int)m_BakedSkips, 0, maxLevel) : 0);
+            // The levels of the object: the resident mip .. the last.
+            const int maxLevel = std::max(0, int(m_LastLevel) - int(m_ResidentMip));
+            if (mips)
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, maxLevel);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL,
+                            mips ? std::clamp(q.SkippedMips - (int)m_BakedSkips - (int)m_ResidentMip, 0, maxLevel) : 0);
             if (MaxSupportedAnisotropy() > 1.0f)
             {
                 const bool linear = m_Specification.Filter == TextureFilter::Linear;
@@ -747,9 +1223,15 @@ namespace Zamin {
         uint32_t m_StagedRows = 0, m_StagedLevel = 0; // rows of the mip level a budgeted upload has sent so far (StepUpload)
         int8_t m_SettingsLater = -1;          // OnWorker: its import settings read at the upload (1: the pixel-art copy)
         std::unique_ptr<GLDecodedImage> m_PendingImage; // its pixels, decoded, not uploaded yet
-        uint32_t m_BakedSkips = 0;            // a cooked texture's mip levels removed at export (sampled as if present)
+        uint32_t m_BakedSkips = 0;            // a version 1 cooked texture's mip levels removed at export (sampled as if present)
+        // The levels of the GPU object: the logical mip it starts at, the finest it may have, its last one. A chain:
+        // its levels were given (a cooked chain, a streamed load) - the GPU never makes them.
+        uint8_t m_ResidentMip = 0, m_TopMip = 0, m_LastLevel = 0;
+        bool m_Chain = false;
+        std::shared_ptr<GLTransition> m_Transition; // a streaming transition under way
         std::string m_PendingError;
         TrackedMemory m_Memory{ MemoryCategory::Textures };
+        TrackedMemory m_TransientMemory{ MemoryCategory::Textures };
         friend class TextureLibrary;
     };
 

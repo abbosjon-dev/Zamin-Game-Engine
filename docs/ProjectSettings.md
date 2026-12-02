@@ -311,6 +311,7 @@ change the scene.
 | Render scale | `RenderScale` | Multiplied by the scene's render scale (0.25 ... 2) |
 | Anisotropic filter | `Anisotropy` | 1 (off), 2, 4, 8, 16 - the level's own |
 | Texture quality | `TextureQuality` | 0 full, 1 half, 2 quarter, 3 one-eighth size |
+| Texture budget (MiB) | `TextureBudgetMiB` | texture residency's memory budget: mips stream by on-screen size within it; 0 (default, not written) - no budget ([Rendering.md](Rendering.md#texture-residency)) |
 
 The default levels:
 

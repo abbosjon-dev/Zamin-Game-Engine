@@ -138,6 +138,45 @@ How to read it:
   frames. No case went over its budget or showed a crack between tiles (0 shared-sample difference at the end).
 - The far edge beyond the load radius is empty (no impostor or horizon mesh beyond the streamed tiles in this version).
 
+## Texture residency (`ZaminBench --textures`)
+
+`Tests/TextureStreamingBench.cpp`, run with `Tests/texture_bench.sh` (a GL context: xvfb and Mesa llvmpipe, as above).
+32 textures of 1024 px (each its own picture) are written as PNGs and cooked to BC1 mip chains (ZTEX 2) into a temporary
+folder and laid out as a grid of quads; a perspective camera looks down on the grid, circles over it and rises from 1.5
+to 24 units and back, so every texture is wanted at many mip levels; 300 frames ([Rendering.md](Rendering.md#texture-residency)).
+
+| Case | What |
+|---|---|
+| `png` | the PNG sources within a 64 MiB budget (`--budget`): minimum mips first, worker reads, 4 MiB of uploads a frame |
+| `bc1` | the cooked BC1 chains, the same budget |
+| `tight` | the PNGs with a quarter of the budget (16 MiB): most textures at their minimum mips, constant drops |
+| `whole` | no budget: every texture loaded whole (the engine before texture residency) |
+
+Measured: the initial load of all 32 textures (`Load`), the frame (until `glFinish`), the residency update on the main
+thread (`TextureStreaming::Update`), resident + transient bytes (peak, against the budget; `whole` - every texture
+with all its levels), uploads (total and the most in one frame), transitions, the textures below their wanted level on
+average and holes (draws of a texture with no level resident). The exit code is 1 when a case went over its budget or
+drew a hole. `--json` writes the numbers; `--compare` checks them against `Tests/Baselines/textures-release.json`
+(`Tests/bench_compare.py`). ctest `BenchTexturesSmoke` runs it small (12 textures of 512 px, 8 MiB, 60 frames).
+
+### Baseline (2026-12-02, Release)
+
+4 vCPU, Mesa 25.2.8 llvmpipe (LLVM 20.1.2, 256 bit), xvfb, 1280x720, GCC 13.3, a **Release** build:
+
+| Case | Load ms | Frame ms (average / p95) | Update ms (average / max) | Peak / budget MiB | Whole MiB | Uploaded MiB (most a frame) | In / dropped | Below wanted | Holes |
+|---|---:|---|---|---|---:|---|---|---:|---:|
+| png | 174.6 | 5.73 / 5.74 | 0.172 / 7.433 | 32.0 / 64 | 128.0 | 31.5 (3.94) | 32 / 0 | 0.5 | 0 |
+| bc1 | 2.0 | 12.77 / 7.99 | 0.024 / 0.372 | 5.3 / 64 | 21.3 | 5.2 (0.66) | 32 / 0 | 0.5 | 0 |
+| tight | 128.9 | 3.20 / 10.59 | 0.206 / 5.691 | 16.0 / 16 | 128.0 | 64.7 (3.94) | 149 / 130 | 10.9 | 0 |
+| whole | 383.0 | 2.29 / 5.55 | 0.017 / 0.066 | 128.0 / - | 128.0 | 0.0 (0.00) | 0 / 0 | 0.0 | 0 |
+
+What it shows: loading the minimum mips takes less than half the time of whole textures (175 ms vs 383 ms - the PNGs are
+still decoded whole once; a cooked BC1 chain reads only its small levels: 2 ms); with a budget the peak stays within it
+(`tight`: 16.0 of 16 MiB while 128 MiB is wanted whole) at a main-thread update of 0.2 ms on average and at most
+5 - 7 ms (one 4 MiB upload slice); BC1 needs a sixth of the uploads. `bc1`'s average frame is above its p95 because of
+one slow first frame (llvmpipe sets up its compressed sampling). The frame times are llvmpipe's (texture sampling on
+the CPU), not a GPU's.
+
 ## World streaming (`ZaminBench --world`)
 
 `Tests/WorldBench.cpp` ([world partition v2](Terrain.md#world-partition-v2)): a flythrough of a streamed world started

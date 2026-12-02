@@ -515,6 +515,8 @@ void OnMessage(const ScriptMessage& m) override
   `FoliageCullGPUMilliseconds` (timestamp queries); `Renderer3D::SetFoliageLODDebugView(true)` colours the LODs and
   proxies. Details: [Terrain.md](Terrain.md#packed-foliage-and-two-model-lod); measurement (~1M instances, llvmpipe):
   [Benchmarks.md](Benchmarks.md#dense-packed-foliage-zaminbench---foliage).
+- **Texture residency** (`TextureStreaming`, [below](#texture-residency)) — textures stream their mip levels by
+  their size on the screen within the quality level's texture budget; small mips first, the least-needed dropped.
 - **Render scale** — on a slow GPU even 0.75 gives a noticeable speed-up.
 - **Quality levels** (*Project settings > Quality*, `Quality`): limit the shadows, SSAO, bloom, FXAA, auto exposure,
   render scale and texture size a scene asks for (Low / Medium / High / Ultra or your own). From an in-game menu:
@@ -617,6 +619,7 @@ More about the editor: [Editor.md](Editor.md#5-viewport).
 | Particles | `ParticleSystemComponent` (`Play`, `Pause`, `Stop`, `Restart`, `IsEmitting`), `EmitParticles`, `Scene::EmitParticles`, `ParticlePresets`, `OnParticlesFinished` |
 | Low level | `Renderer2D::BeginScene` / `DrawQuad` / `DrawCircle` / `DrawLine` / `DrawString` / `EndScene`, `Renderer3D::SubmitMesh`, `SetFrustumCulling`, `SetInstancing`, `Renderer::GetStats` (`RenderStatistics`) |
 | Quality | `Quality::SetLevel`, `GetLevel`, `GetLevelCount`, `GetLevelName`, `SaveSettings` |
+| Texture residency | `TextureStreaming` (`SetBudget`, `SetSettings`, `Update`, `Flush`, `GetStats`, `Inspect`, `SetDebugView`, `NoteTexelRatio`, `FitBudget`), `TextureBytes`, `Texture2D::GetResidentMip` / `GetResidentBytes`, `TextureImportSettings` (`MaxSize`, `Compression`, `Streaming`) |
 
 
 ## Visibility of large 2D tilemaps
@@ -627,3 +630,112 @@ taken without separate leaf tests. The final chunks are drawn in the same row-ma
 every chunk is taken. Rotation, a negative tile size and a perspective camera are supported.
 `GetVisibleTilemapChunksWithStats` also returns a bounds-test counter. This is a CPU visibility improvement; it does
 not mean asset streaming or a static tile GPU cache was added.
+
+## Texture residency
+
+Texture residency keeps the textures read from files within a **texture memory budget** by streaming their mip levels:
+small mips load first, finer ones stream in when a texture's size on the screen asks for them, and under the budget the
+mips of the least-needed textures are dropped again. It works the same in 2D (sprites, atlas frames, tilemap tiles, UI
+quads) and 3D (mesh materials, terrain layers). Code: `Renderer/TextureStreaming.h` (the policy, platform neutral),
+`Platform/OpenGL/OpenGLTexture.cpp` (the GPU side), `Asset/TextureMipSource.h` (reading levels),
+`Asset/TextureCompress.h` / `Asset/TextureCook.h` (BC blocks and ZTEX 2 mip chains).
+
+![The Texture Residency panel over the TextureResidency3D sample](images/texture-residency-panel.jpg)
+
+**The budget.** Each quality level has its own *Texture budget (MiB)* (Project settings > Quality, `.zproject`
+`"Quality"` → `"Levels"` → `"TextureBudgetMiB"`; the panel below edits the active level's). `0` - the default - means no
+budget: textures load whole as they always did (and are still listed and counted). With a budget, `Quality::SetLevel`
+gives it to `TextureStreaming::SetBudget`, and from then on:
+
+- **Minimum mips first.** A texture with mipmaps, linear filtering and *Streaming* on (its import settings) is loaded
+  from its **minimum mip**: the levels no larger than 64 px (`Settings::MinResidentSize`) - a 2048 px texture starts as
+  a 64 px level and its chain (21 KB as RGB8, 2.7 KB as BC1). Its logical size (`GetWidth` / `GetHeight`, UVs, sprite
+  pixels) is always the source's. The minimum mip is never dropped: a texture whose levels are not there yet draws
+  softer, never as a hole. `TextureStreaming::GetStats().Holes` counts the draws of a texture with no level at all (an
+  asynchronous first load's placeholder); the samples and tests require 0.
+- **Wanted mip from the screen size.** Renderers report how many texels of a texture fall on one screen pixel
+  (`NoteTexelRatio`); the wanted level is `floor(log2(ratio))` (+ `MipBias`), never finer than the levels the quality
+  level skips. Sprites, atlas frames and tilemap tiles: their quad's projected edges against the frame's share of the
+  texture (`NoteQuad`, in `Renderer2D::DrawQuad*` - orthographic and perspective cameras). Meshes: the mesh's **UV
+  density** (texture coordinate units per local unit, area-weighted over its triangles: `Mesh::GetUVDensity`), the
+  material tiling and the object's scale, at the nearest point of its bounds (`Renderer3D::EndScene`, after frustum
+  culling). Terrain layers: their metre tiling (`TerrainLayer::Tiling`). A texture bound without a size (particles,
+  foliage, an HLOD proxy, a custom shader) wants its finest level; one not drawn at all, its minimum.
+- **Hysteresis and priorities.** More detail is wanted at once; less only after it was wanted for `DropDelayFrames`
+  (60) frames in a row. A texture's priority is its share of the screen, aged by the frames since it was last drawn.
+- **Fitting the budget** (`TextureStreaming::FitBudget`, pure and unit-tested): every texture's target starts at what it
+  wants, keeping finer levels it already has while there is room (a cache). Over the budget, one level at a time comes
+  off the **least-needed** texture: first detail nothing wants any more (seen longest ago first), then the lowest
+  priority - never past a texture's minimum mip, never a texture whose streaming is off. The room the last drops left is
+  then given back, most needed first. Room for the next stream-in's swap is kept (its old object lives until the new one
+  is complete).
+- **Transitions, never a stall.** A texture moves between levels by building a **new GPU object** with the target's
+  chain and swapping it in when complete (what holds the texture asks for its object every draw; a pending object is
+  never shown). The levels the old object already has are copied on the GPU (`glCopyImageSubData`, GL 4.3 /
+  `ARB_copy_image`; without it they are read again); only the missing ones are **read on a job system worker**
+  (`TextureMipSource`: a cooked chain's levels directly, a source image decoded and halved). The main thread uploads
+  them in rows (block rows for BC) within `UploadBytesPerFrame` (4 MiB) a frame, at most `MaxTransitions` (4) at once.
+  A drop needs no read and is done in one step. Every Update's resident + transient bytes stay within the budget: a
+  stream-in starts only when its new object fits next to everything resident and the objects of the transitions under
+  way. **Synchronous** mode (`TextureStreaming::SetSynchronous`; the default for automated captures - `ZAMIN_SCREENSHOT`,
+  `ZAMIN_MAX_FRAMES` - unless `ZAMIN_ASYNC_LOAD=1`) finishes every transition in the Update that starts it, for
+  frame-exact pictures.
+- **Exact bytes.** `TextureBytes::Level / Chain` give a level's bytes in its format (block formats rounded up to whole
+  4x4 blocks); every GPU object's `TrackedMemory` (the Statistics panel's texture memory) and the streamer's totals use
+  them, transitions' new objects included. These are the bytes requested from the driver (an RGB8 texture counts 3
+  bytes a texel; a driver may pad it), not physical VRAM.
+
+**Formats.** In the editor textures are their sources: R8 / RGB8 / RGBA8. An export cooks them to ZTEX 2 mip chains,
+by default **BC1 / BC3 / BC4** blocks - a 2048 px texture's chain is 2.7 MB instead of 16.8 MB as RGB8
+([BuildAndExport.md](BuildAndExport.md#texture-cook)); a single-channel BC4 texture samples like R8 (white with the
+value as alpha), BC5 keeps red and green.
+
+**Per-texture import settings** (the asset inspector's texture section, the Texture Residency panel; `.zmeta`):
+*Max size* (`"MaxSize"`: the largest level ever resident or cooked; the logical size stays), *Compression* (`Auto`,
+`None`, `BC1`, `BC3`, `BC4`, `BC5`: what the cook stores), *Streaming* (`"Streaming": false` - always whole, e.g. a
+texture read back by code), *sRGB*, *Mipmaps*, filtering. Applying them reimports the texture in place; every applied
+change is a step of the **texture import history**: *Undo* / *Redo* in the panel, Ctrl+Z / Ctrl+Y while the panel has
+focus (the scene's own undo is not touched) write the settings back and reimport.
+
+**The Texture Residency panel** (*Window > Texture Residency*): the active quality level and its budget (editable), a
+budget bar (resident + transient against the budget: green, yellow above 90 %, red over), the wanted / peak / whole
+bytes, transitions, uploads and the update's time; a table of every texture - size, format, **resident**, **wanted** and
+target mip (with the level's size), exact bytes, state (`ok`, `streaming`, `budget` - coarser than wanted because of
+the budget, `minimum`, `pinned`, `failed`) - with a name filter, a filter by state and sorting; the selected texture's
+import settings with Apply / Revert / Reimport / Undo / Redo.
+
+**The mip debug view** (the panel's checkbox, or the viewport's view mode menu > *Textures*; `TextureStreaming::
+SetDebugView`): streamed textures draw as one colour each - green at the wanted level, blue finer (kept while there is
+room), yellow one level coarser, red two or more coarser (the budget, or still streaming in), grey not streamed.
+
+![The mip debug view: the paintings near the camera at their wanted level, the farther ones coarser](images/texture-mip-debug-view.jpg)
+
+**Statistics.** `TextureStreaming::GetStats()` / `Inspect()`; `ZAMIN_TEXTURE_STATS=<N>` logs one line of key=value
+numbers every N frames and at exit (`Texture residency: frame=... resident=... transient=... budget=... peak=...
+wanted=... whole=... in=... dropped=... over=... holes=... update_ms=...`), which the tests read.
+
+**Samples.** `Projects/TextureResidency2D` - 16 sprites of 2048 px and a 2048 px tileset (285 MB with their mips as
+RGB8) on a board a Visual Script graph pans and zooms (scale 0.4 - 6), budgets 24 / 32 / 48 / 96 MiB (Low ... Ultra).
+`Projects/TextureResidency3D` - a gallery hall of 12 paintings, the floor and a terrain with two layers, 15 textures of
+2048 px (252 MB), a camera graph flying down the hall and back, budgets 32 / 48 / 64 / 128 MiB. Both are generated by
+`Tools/samples/gen_texture_residency.py`; their logic is Visual Script only.
+
+**Tests and numbers.** Unit tests (`Texture*`, `ImportSettingsHistory*`, `QualityLevelTextureBudget`): exact sizes, BC
+round trips (BC1 36.5 dB, BC3 37.7, BC4 / BC5 51 on a smooth picture), ZTEX 2 partial reads and damage, mip sources, the
+budget fit, hysteresis, screen-size math, the streamer's frames against a fake GPU side, import keys and their history,
+quality budgets, the cook's formats and cache. `ZaminTextureStreamingTests` (ctest `TextureStreamingGPU`, a real GL
+context): minimum mips first with exact bytes and pixels, streaming in over frames from workers only, drops by GPU copies
+under the budget, no hole, a BC1 chain uploaded as blocks, a reload at the level it had, every allocation returned.
+`Tests/texture_residency_test.py` (ctest `TextureResidency`): both samples in the Player at their High and Low levels and
+the 3D sample exported - within the budget on every logged frame, mips streamed in and dropped, no hole, no update over
+100 ms (Debug, llvmpipe: 6 - 24 ms at most, a 4 MiB upload). `Tests/texture_editor_test.py`: the panel, the debug view,
+import settings with Undo / Ctrl+Z / Redo and a budget cut in the real editor. `ZaminBench --textures`
+([Benchmarks.md](Benchmarks.md#texture-residency-zaminbench---textures)).
+
+**Limits.** Measured on Mesa llvmpipe only, not a physical GPU. No sparse / virtual textures: a transition re-creates the
+texture's object (the finest level of a 2048 px RGB8 texture is a 16 MB object while it streams in). The editor streams
+uncompressed sources (a stream-in decodes the PNG again on a worker); only exports carry BC chains. No BC7 / ETC2 /
+ASTC. Textures of world streaming's stager (`TextureLibrary::Stage`), of models' embedded images and of version 1 cooked
+files load whole and are pinned (counted, never dropped). One budget for every texture; no separate budgets per
+category. The size feedback uses each object's nearest point and its larger texture axis (conservative: anisotropic
+surfaces keep a finer level than they need).

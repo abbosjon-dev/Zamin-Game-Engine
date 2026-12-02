@@ -84,6 +84,73 @@ How to read it:
   ([Rendering.md](Rendering.md#temporal-anti-aliasing-and-upscaling)).
 - llvmpipe only: no physical GPU was measured (the P4 gate's driver / GPU matrix is still open).
 
+### Clustered lights and occlusion culling: no regression (P4)
+
+2026-12-02, the same computer and settings as above (4 vCPU, llvmpipe LLVM 20.1.2, xvfb, 1280x720, GCC 13.3, **Release**,
+120 frames). Before: the commit before this work (`d8cf19e`, at most 32 lights in a uniform array); after: clustered
+lights (one cluster - the plain loop - for 16 lights or fewer) and occlusion culling on (the `meshes` scenes have 1 000
+meshes in the frustum: it tests them, finds little to hide on an open ground and pauses for 15 frames before trying
+again). Both builds run one after the other on the same machine; the new baseline is `Tests/Baselines/render-release.json`.
+
+| Case | Before: CPU ms (avg / median) | Frame ms (avg / median) | After: CPU | Frame | Allocations / frame (both) |
+|---|---|---|---|---|---:|
+| sprites | 19.64 / 19.35 | 26.16 / 25.86 | 18.00 / 17.27 | 24.11 / 23.40 | 1 |
+| meshes | 66.26 / 64.92 | 72.76 / 71.75 | 68.80 / 67.87 | 75.05 / 74.01 | 5 |
+| meshes-noinst | 73.30 / 72.96 | 79.50 / 79.00 | 75.95 / 74.76 | 82.37 / 80.80 | 5 |
+| meshes-taa | 92.64 / 91.83 | 98.69 / 97.86 | 94.12 / 92.90 | 100.25 / 98.95 | 5 |
+| meshes-taa50 | 67.44 / 66.83 | 73.84 / 72.88 | 64.57 / 64.05 | 70.77 / 70.24 | 5 |
+| meshes-allshadow | 73.13 / 72.22 | 79.36 / 78.49 | 76.39 / 73.91 | 82.66 / 80.11 | 5 |
+| combined | 75.08 / 73.59 | 81.39 / 79.90 | 76.24 / 74.95 | 82.39 / 80.95 | 6 |
+| mixed2d | 9.29 / 9.16 | 15.38 / 15.40 | 9.14 / 8.80 | 15.20 / 14.86 | 1 |
+| mixed2d-sorted | 13.68 / 13.59 | 19.90 / 19.67 | 14.51 / 14.19 | 20.87 / 20.69 | 1 |
+
+The 3D cases are 1 - 3 ms slower on average (2 - 4 %, the size of the run-to-run noise for some of them): every 16th
+frame tests the scene again (a second opaque pass and the pyramid's readback), and the frame block is still uploaded per
+scene. A first version that clustered every light and ran the two phases every frame cost +5 - 7 ms here: hence the single
+cluster for a few lights and the pause after a test that hid less than 5 % (`Renderer3D::MinOcclusionCulledShare`). No
+new allocations per frame (the depth pyramid's levels and the cluster lists keep their memory).
+
+## Large scenes: clustered lights and occlusion culling (`ZaminBench --large-scene`)
+
+`ZaminBench --large-scene` (`Tests/LargeSceneBench.cpp`, `Tests/large_scene_bench.sh`; smoke `ctest -R BenchLargeSceneSmoke`)
+draws the stress sample's city (`Projects/NightCity/Source/CityLayout.h`: 16 x 16 blocks, 5 544 entities, 1 957 lights)
+the player's way (a view's render graph, post-processing to the window) while the camera flies along the streets at
+20 m/s with sharp turns. Cases:
+
+| Case | What |
+|---|---|
+| `city` | every light clustered (16 x 9 x 24), occlusion culling on - the renderer's defaults |
+| `city-noocclusion` | the same without occlusion culling |
+| `city-256` | 256 lights, clustered, occlusion culling on |
+| `city-256-oneloop` | 256 lights in a 1 x 1 x 1 grid: every lit pixel loops over all lights touching the view (a plain forward loop) |
+| `city-32` | 32 lights (the old fixed limit), clustered, occlusion culling on |
+
+### Baseline (2026-12-02, Release)
+
+4 vCPU, llvmpipe LLVM 20.1.2, xvfb, 1280x720, GCC 13.3, 120 frames; `Tests/Baselines/large-scene-release.json`
+(`Tests/large_scene_bench.sh --compare`).
+
+| Case | CPU ms (avg / p95) | Frame ms (avg / median / p95) | Meshes drawn (avg) | Draw calls | Cluster build ms | References (max a cluster) | Occlusion ms | Tested / culled (avg) |
+|---|---|---|---:|---:|---:|---|---:|---|
+| city | 114.0 / 133.0 | 120.4 / 119.8 / 139.5 | 108 | 16 | 1.47 | 28 209 (159) | 86.1 | 1 538 / 1 538 |
+| city-noocclusion | 153.0 / 177.6 | 159.2 / 155.7 / 184.0 | 1 646 | 26 | 1.39 | 28 209 (159) | - | - |
+| city-256 | 79.9 / 95.5 | 86.2 / 84.0 / 103.4 | 107 | 16 | 0.22 | 576 (28) | 53.1 | 1 539 / 1 538 |
+| city-256-oneloop | 284.7 / 372.2 | 291.0 / 283.5 / 379.0 | 107 | 16 | 0.02 | 84 (84) | 259.1 | 1 539 / 1 538 |
+| city-32 | 79.5 / 88.7 | 85.7 / 85.0 / 95.2 | 99 | 16 | 0.11 | 0 (0) | 52.8 | 1 546 / 1 546 |
+
+How to read it:
+
+- **Occlusion culling** (`city` against `city-noocclusion`): 1 646 meshes drawn become ~108 (the street's towers draw first;
+  the blocks behind them and the courtyards are tested and culled), the frame is **25 % faster** (159 -> 120 ms).
+  "Occlusion ms" is the pyramid pass's CPU time and **includes the wait for phase one on the GPU** (the readback is a sync
+  point; on llvmpipe the rasterization of phase one is CPU work done there) - the test itself is well under a millisecond.
+- **Clustered lights** (`city-256` against `city-256-oneloop`): the same 256 lights cost 86 ms a frame clustered and 291 ms
+  as a plain loop (every lit pixel evaluated the 84 lights that touch the view; clustered, at most 28) - and `city`, with
+  1 957 lights, costs about what `city-256` and `city-32` cost plus its extra light references: the cost follows the lights
+  that reach a pixel, not their number. The cluster build is 1.5 ms of CPU for ~2 000 lights.
+- The old renderer took 32 lights at most (the most important to the camera); 1 957 now light the city.
+- llvmpipe only: no physical GPU was measured. On a GPU the readback stall matters more (a GPU-side test is the next step).
+
 ## Dense packed foliage (`ZaminBench --foliage`)
 
 `Tests/FoliageBench.cpp`, run with `Tests/foliage_bench.sh` (smoke: `ctest -R BenchFoliageSmoke`, 262 144 instances,

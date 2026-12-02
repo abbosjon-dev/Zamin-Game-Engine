@@ -295,15 +295,18 @@ number, distance and priority over every transparent surface in the viewport. Sa
 | Component | What | Limits |
 |---|---|---|
 | **Directional Light** (`DirectionalLightComponent`) | the sun: parallel rays in the object's -Z direction; `Color`, `Intensity`, `CastShadows` | up to 4 at once (`Renderer3D::MaxDirectionalLights`); only one casts shadows — the first in scene order with "Shadows" on (the main sun; the sun disc in the sky follows it too) |
-| **Point Light** (`PointLightComponent`) | from a point in every direction: `Color`, `Intensity`, `Radius` | up to 32 point and spot lights together (`Renderer3D::MaxLocalLights`) |
-| **Spot Light** (`SpotLightComponent`) | a cone along -Z: a soft falloff between `InnerAngle` .. `OuterAngle`, `Range` | within the same 32 |
+| **Point Light** (`PointLightComponent`) | from a point in every direction: `Color`, `Intensity`, `Radius` | up to 4 096 point and spot lights together (`Renderer3D::MaxLocalLights`), clustered; no shadows |
+| **Spot Light** (`SpotLightComponent`) | a cone along -Z: a soft falloff between `InnerAngle` .. `OuterAngle`, `Range` | within the same 4 096; no shadows |
 
-With more than 32, the ones that affect the camera most are chosen (strength x color; x (radius / distance)² when the
-camera is outside the light's radius) — a strong light far away can win over a weak one nearby. An inactive light takes
+Point and spot lights are **clustered** ([below](#clustered-lights-and-occlusion-culling)): a pixel adds only the lights
+of its cluster, so hundreds to a few thousand lights cost what reaches each pixel, not their number. With more than
+4 096, the ones that affect the camera most are chosen (strength x color; x (radius / distance)² when the camera is
+outside the light's radius) — a strong light far away can win over a weak one nearby. An inactive light takes
 no slot. The inspector writes every sun's role ("Casts no shadow: '...' casts it"), the Statistics window — the main
 sun and the lights used. From a script: `GetScene().CollectLights(viewPosition)` (`LightSet`). The editor draws the
 selected point light's radius and the spot cone. To create one: *Object > Light > Sun (directional) / Point / Spot
-(cone)*. Samples: Showcase3D `Scenes/Lights.zscene` (29 lights), `Scenes/Sunset.zscene` (3 suns).
+(cone)*. Samples: Showcase3D `Scenes/Lights.zscene` (29 lights), `Scenes/Sunset.zscene` (3 suns), `Projects/NightCity`
+(2 048 lights).
 
 ---
 
@@ -520,6 +523,12 @@ void OnMessage(const ScriptMessage& m) override
   [Benchmarks.md](Benchmarks.md#dense-packed-foliage-zaminbench---foliage).
 - **Texture residency** (`TextureStreaming`, [below](#texture-residency)) — textures stream their mip levels by
   their size on the screen within the quality level's texture budget; small mips first, the least-needed dropped.
+- **Clustered lights and occlusion culling** ([below](#clustered-lights-and-occlusion-culling)) — point and spot lights
+  sorted into 16 x 9 x 24 view clusters (each pixel adds only its cluster's), and in large scenes (48 or more meshes in
+  the frustum) a two-phase, conservative depth-pyramid test that leaves out meshes, HLOD proxies and foliage HLOD cells
+  no pixel can show. Statistics: `LocalLights`, `ClusteredLights`, `LightClusterMax`, `LightClusterOverflow`,
+  `OcclusionCandidates`, `OcclusionOccluders`, `OcclusionTested`, `OcclusionCulled`, `OcclusionCulledProxies`,
+  `OcclusionMilliseconds`; `Renderer3D::SetOcclusionCulling(false)` (`ZAMIN_EDITOR_OCCLUSION=0`) to compare.
 - **Render scale** — on a slow GPU even 0.75 gives a noticeable speed-up.
 - **Quality levels** (*Project settings > Quality*, `Quality`): limit the shadows, SSAO, bloom, FXAA, auto exposure,
   render scale and texture size a scene asks for (Low / Medium / High / Ultra or your own). From an in-game menu:
@@ -611,7 +620,13 @@ More about the editor: [Editor.md](Editor.md#5-viewport).
 ```bash
 ./build/bin/ZaminTests "*Material*:*Particle*:*Sorting*:*Shadow*:*Frustum*:*Instanc*:*Light*:*Sprite*:*Tilemap*"
 ./build/bin/ZaminTests "RenderGraph*:TemporalAA*"     # graph compiling (order, culling, aliasing, cycles), TAA's CPU side
+./build/bin/ZaminTests "LightClusters*:OcclusionPyramid*" # the cluster grid and the depth pyramid against brute-force oracles
 ```
+
+- **Large scenes**: the render cases `ManyLights` (256 lights; the same picture as one cluster listing every light) and
+  `OcclusionCity` (a fast fly-through of the stress city: every frame the same picture as without occlusion culling);
+  `ZaminBench --large-scene` (`Tests/large_scene_bench.sh`, smoke `ctest -R BenchLargeSceneSmoke`); the editor test
+  `Tests/large_scene_editor_test.py` - [below](#clustered-lights-and-occlusion-culling).
 
 ---
 
@@ -899,3 +914,88 @@ screen pass (llvmpipe numbers: [Benchmarks.md](Benchmarks.md#the-render-graph-an
 ![TAA off and on](images/rendering-taa-on-off.jpg)
 
 *Showcase3D in the editor viewport: temporal AA off (left) and on (right).*
+
+## Clustered lights and occlusion culling
+
+![Night City with the light cluster heatmap](images/rendering-light-clusters.jpg)
+
+*Projects/NightCity in the editor (Play): the light cluster heatmap over the viewport and in the Render Graph window's
+viewer - each pixel coloured by the number of lights its cluster lists.*
+
+### Clustered lights
+
+Every 3D scene's point and spot lights (up to `Renderer3D::MaxLocalLights` = 4 096) are sorted into a grid of clusters
+(`LightClusterGrid`, `Zamin/Renderer/LightClusters.h`): the view cut into 16 x 9 screen tiles and 24 depth slices
+(logarithmic from the near plane to the farthest depth a light reaches; even slices for an orthographic camera). A light
+is listed in every cluster its range sphere touches - conservatively (the cluster boxes are a little wider than the
+tiles and slices, so a fragment on a boundary never misses a light) and in ascending light order, so a pixel adds
+exactly the lights a plain loop over all of them would add, in the same order (the `ManyLights` and `OcclusionCity`
+render cases compare with a 1 x 1 x 1 grid - the plain loop - and get identical pictures). The mesh shader finds a
+fragment's cluster from `gl_FragCoord` and its view depth and reads the lights, the cluster records and the index lists
+from one buffer texture (`usamplerBuffer` on texture unit 15: OpenGL 4.1, no compute shader needed).
+
+In a view's frame graph the clusters are a **buffer resource** of the graph (`RenderGraph::CreateBuffer`, a
+`RenderGraphBufferDesc`): the `Light clusters` pass uploads it, the `Opaque` and `Transparent` passes read it, and
+transient buffers alias like targets (two scenes' cluster buffers share one GL buffer when their lifetimes do not
+overlap; `RenderBufferPool`). The grid is built on the CPU at recording (`LightClusterStats`: lights, the visible ones,
+references, the longest list, dropped references, milliseconds).
+
+Limits: a cluster lists at most 256 lights (`LightClusterGrid::MaxLightsPerCluster`) and a frame at most 2^20
+references (fewer when the driver's `GL_MAX_TEXTURE_BUFFER_SIZE` is small): what goes past is counted in
+`LightClusterOverflow` (the Statistics window says so) and those lights are missing in that cluster. A spot light is
+clustered by its range sphere (its cone does not cut clusters). **Shadows are unchanged**: only the sun casts them
+(cascaded shadow maps); point and spot lights cast none - more shadowed lights are future work.
+
+### Occlusion culling
+
+In a view's frame graph, a 3D scene with at least `Renderer3D::MinOcclusionCandidates` (48) meshes inside the frustum
+draws its opaque surfaces in **two phases**:
+
+1. `Opaque` draws the occluders: the meshes the view's last depth pyramid (`OcclusionHistory`, kept by `ViewFrame`) shows;
+   where it knows nothing (a mesh off its picture: the first frame, a camera cut, a sharp turn) the meshes that are
+   large on the screen or near the camera, and terrain;
+2. `Occlusion pyramid` reduces that depth to a quarter-size R32F target (the farthest depth of every 4 x 4 pixels), reads
+   it back (`HiZBuilder`: a wait for the GPU) and builds the rest of the pyramid on the CPU (`HiZBuffer`); then it tests
+   the other meshes - and the transparent ones, every HLOD proxy of a streamed world (`WorldHLODBatch`), every foliage
+   HLOD cell and each packed foliage batch as a whole - against it;
+3. `Opaque (occlusion tested)` draws the tested meshes a pixel can still show.
+
+The test is **conservative**: a box is hidden only when every pixel it can cover (its projected rectangle and one more
+pixel on every side) already holds a depth nearer than the box's nearest corner by more than the 24-bit depth step; a
+box crossing the near plane is never hidden. Because phase two tests against *this* frame's depth, a fast camera or a
+disocclusion never drops a visible object - a stale history only makes phase one bigger
+(`OcclusionPyramidNeverCullsAVisibleBox` checks the test against a per-pixel ray-cast oracle; `OcclusionCity` renders a
+fast fly-through with a sharp turn and compares every frame with occlusion culling off: identical). Frustum culling runs
+first; shadow casters, the velocity pass and picking are not affected (a hidden mesh still casts its shadow).
+
+Turning it off: `Renderer3D::SetOcclusionCulling(false)`, `ZAMIN_EDITOR_OCCLUSION=0`, the Render Graph window's switch.
+Scenes drawn outside a frame graph (thumbnails, previews), the wireframe-only view and scenes with fewer than 48 meshes in
+the frustum keep one opaque pass.
+
+Limits: the readback is a GPU sync point in the middle of the frame (cheap on llvmpipe, a stall of the GPU queue on a real
+GPU - a GPU-side test with indirect draws is the next step); packed foliage instances are not tested one by one (their
+batch as a whole and their HLOD cells are); skinned meshes are tested with their conservative bounds.
+
+### The debug views
+
+*Window > Render graph* has a **Light clusters and occlusion** section (closed at first): the occlusion culling switch, **Light cluster
+heatmap** (each pixel's cluster coloured by its light count - dark blue one, through cyan, green and yellow, to red at 32
+or more; dark: none) and **Occlusion boxes** (the tested meshes' boxes over the viewport: red culled, green drawn), and
+the last frame's numbers. The heatmap is a pass and a target of the graph (`Light cluster heatmap`, blended over the
+picture by `Light cluster overlay`) that the intermediate target viewer shows; so is `Occlusion pyramid` (the R32F
+pyramid's first level); the `Light clusters` buffer is listed with its size. The Statistics window has *Light clusters*
+and *Occlusion* rows. Automation: `ZAMIN_EDITOR_LIGHT_CLUSTERS=1`, `ZAMIN_EDITOR_OCCLUSION_OVERLAY=1`; C++:
+`Renderer3D::SetLightClusterOverlay`, `Renderer3D::SetOcclusionOverlay`.
+
+![Occlusion boxes](images/rendering-occlusion-boxes.jpg)
+
+*The occlusion boxes in Night City: the courtyard props and the blocks behind the next towers are culled (red); what the
+street shows is drawn (green).*
+
+### The stress sample
+
+`Projects/NightCity` (C++ gameplay): a 16 x 16 block city of towers and walls around closed courtyards with props in them,
+2 048 street lamps and neon spots (`Source/CityLayout.h`, built by the `CityDirector` script when the game starts; the
+lamps flicker) and a fast fly-through along the streets with sharp turns (`CityFlythrough`). Keys: Space stop / go on, O
+occlusion culling, L the heatmap, B the occlusion boxes. The render tests and `ZaminBench --large-scene` build the same
+city; the numbers: [Benchmarks.md](Benchmarks.md#large-scenes-clustered-lights-and-occlusion-culling-zaminbench---large-scene).

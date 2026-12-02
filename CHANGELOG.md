@@ -103,6 +103,17 @@ milestone starts, add a section for it ([CONTRIBUTING.md](CONTRIBUTING.md#9-the-
   scale 1; a quality-level switch. *Window > Render graph* with the intermediate target viewer; render cases
   `TAAConvergence` / `TAAUpscale` / `TAAGhosting`, `Tests/render_graph_editor_test.py`, `ZaminBench --render` TAA cases.
   Vulkan: a design note only ([docs/VulkanBackend.md](docs/VulkanBackend.md)).
+- **Large-scene visibility and lighting** (2026-12-02, P4, [docs/Rendering.md](docs/Rendering.md#clustered-lights-and-occlusion-culling)):
+  **clustered forward lighting** - point and spot lights (up to 4 096, was 32) sorted into 16 x 9 x 24 view clusters
+  (`LightClusterGrid`, conservative, in ascending order: the same picture as the plain loop) read through a buffer
+  texture; the render graph got **buffer resources** (transient and imported, aliasing, `RenderBufferPool`) and the
+  clusters are one. **Occlusion culling**: large scenes draw their opaque pass in two phases around a depth pyramid of
+  this frame (`HiZBuilder` / `HiZBuffer`, R32F, read back) - conservative, so a fast camera or a disocclusion never drops
+  a visible object; meshes, transparent surfaces, world HLOD proxies, foliage HLOD cells and foliage batches; a view that
+  hides little pauses it. *Window > Render graph*: the light cluster heatmap and the occlusion boxes as graph passes and
+  targets for the viewer, statistics. The `Projects/NightCity` stress sample (C++ gameplay), render cases `ManyLights` /
+  `OcclusionCity`, `ZaminBench --large-scene` (occlusion culling: 159 -> 120 ms a frame on llvmpipe; 256 lights: 291 ms
+  as a plain loop, 86 ms clustered), `Tests/large_scene_editor_test.py`. Point and spot lights still cast no shadows.
 - **Key chords** read the modifiers held when their key went down (`Zamin/ImGui/KeyChordPress.h`): a Ctrl released in the
   same frame right after the S (xdotool, a quick chord) no longer loses Ctrl+S in the code editor or the other panels.
 

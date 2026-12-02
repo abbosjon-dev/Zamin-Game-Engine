@@ -14,7 +14,7 @@ down are kept; a mark on them does not replace evidence that a new capability wo
 |---|---|---|---|
 | P0 Reliable foundation | Atomic save, recovery, safe build, bounded Undo, CPU profile, separated runtime | No data lost on a save error, a malicious folder name is not executed, a Player without UI, an SSE2 test | The 7 audit items are done; baseline evidence 645 unit / 12 render / 265 editor steps |
 | P1 Large-map 2D/3D rendering foundation | Terrain patch LOD, crack-free neighbour borders, partial GPU mesh updates; hierarchical tilemap culling | Geometry reduction, LOD transitions/hysteresis, collision accuracy, 2D visibility and draw order matching an oracle | Done (2026-11-10): 656 unit / 12 render / 265 editor steps; measurements below |
-| P2 Content quality and authoring | Terrain GPU layers/PBR, normal/roughness, atlas/cook, foliage, 2D palette/animation convenience | 2D/3D scenes with real assets, import/export/undo roundtrip, a texture memory budget | GPU terrain v1 finished; the remaining content work is planned |
+| P2 Content quality and authoring | Terrain GPU layers/PBR, normal/roughness, atlas/cook, foliage, 2D palette/animation convenience | 2D/3D scenes with real assets, import/export/undo roundtrip, a texture memory budget | GPU terrain v1, atlas/cook/tile streaming v1 and texture residency v1 done (a per-quality texture budget held with mip streaming, BC cook, texture import settings with undo, 2D/3D budget samples - procedurally generated textures, llvmpipe only); scenes with authored (not generated) assets and a full-content import/export/undo roundtrip are still open |
 | P3 World and asset streaming | Disk cells, async load/unload, data layers, HLOD, floating origin, asset residency | No objects lost during fast movement/cancel/reload, bounded RAM/VRAM, no heavy IO on the main thread | Runtime v2: LRU cleanup, observed pressure gate, terrain tiles and grid mosaic done; world partition v2 done; HLOD (one level per cell), floating origin and the flythrough timing gate done (2026-12-02, Release and Debug, llvmpipe); not done: 2x2/4x4 cluster HLOD, baked texture atlases (proxies use averaged material colours), a two-sided crossfade, floating origin for networked games, a physical VRAM budget |
 | P4 The next renderer generation | GPU timer v1 exists; render graph, Vulkan, temporal AA/upscaling, large-scene visibility and lighting | A driver/physical GPU matrix, HDR/alpha/picking/shadow regressions, a reference hardware budget | Planned; virtual geometry and dynamic GI — separate research |
 | P5 Gameplay, animation, physics and UI | Bringing the existing 2D/3D systems together at production level, large content and gameplay workflows | Two finished vertical slices, save/load, controller, animation/physics stress, UI input/scale tests | Motor/combat/AI/save/UI, quest, equipment/abilities, projectiles/effects and the Animator 1D/2D chain finished (2026-11-22); with two complete vertical slices (Lantern Keeper 2D, Beacon Pass 3D) the stress, UI input/scale, fresh-process resume, relocated export and profiling gates are done too (2026-11-22) |
@@ -1012,6 +1012,7 @@ signature help, semantic highlighting.
 - [x] 696/696 CPU, 12/12 render, GL 4.1 pixel/cache tests, editor and MapWorkshop export/relocation checks.
 - [x] Packed foliage instancing/culling and two model LODs v1 (the package above).
 - [x] Atlas/cook, terrain tile streaming and 2D content workflow work (v1, 2026-11-27).
+- [x] Texture residency v1: mip streaming within a per-quality texture budget, BC1/BC3/BC4/BC5 cook to ZTEX 2 mip chains, the Texture Residency panel, mip debug view, texture import settings with undo (2026-12-02).
 
 P2 evidence: the 12 source PBR textures went into the package through export reachability; the exported Player passed 12 measurement frames, a screenshot and a move to another folder. The editor showed 67600 bytes of control, 1 upload, 0 missing maps. The GL test confirmed the LOD UV match, normal/ORM/AO, picking/wire, the native mesh binding, reimport, safe paths and no upload over 120 validation frames. Losing the render target on a shadow atlas resize and a paint float oscillation were fixed. A GPU test step was added to CI; in this session the tests ran locally on a VPS/Mesa llvmpipe. A physical GPU, Windows/macOS and full professional parity are not confirmed yet.
 
@@ -1038,13 +1039,45 @@ never exceeded, 0 cracks; `Tests/Baselines/terrain-tiles-release.json`). Not don
 atlases, normals shared across tile borders, tile edits in the scene Undo history, impostors beyond the load radius; frame
 times are Mesa llvmpipe, not a physical GPU.
 
+Texture residency evidence (2026-12-02, [Rendering.md](Rendering.md#texture-residency)): textures with mipmaps load
+their minimum mip (levels of at most 64 px) first and stream finer levels by on-screen size - sprites / atlas frames /
+tilemap tiles from their projected quads, meshes from a per-mesh UV density, material tiling and the nearest point of
+their bounds, terrain layers from their metre tiling - with a 60-frame hysteresis for less detail and screen-coverage
+priorities aged by the frames since a texture was drawn. Each quality level has a `TextureBudgetMiB`; over it
+`TextureStreaming::FitBudget` drops one level at a time off the least-needed texture (unwanted detail first), never
+past the minimum mip, and gives freed room back. Transitions build a new GPU object (levels the old one has are copied
+with `glCopyImageSubData`, the rest read on job system workers) uploaded at most 4 MiB a frame and swapped when complete;
+a stream-in starts only when it fits next to everything resident and the transitions under way, so resident +
+transient bytes - exact per format, BC blocks rounded to 4x4 - stay within the budget. The export cooks every texture to
+a ZTEX 2 mip chain (level table, partial reads), BC1 / BC3 / BC4 by default through stb_dxt (public domain / MIT,
+already fetched with stb; BC5 on request, BC7 / ETC2 not produced), with the content-hash cook cache. Editor: the
+Texture Residency panel (budget bar, resident / wanted / target mip, exact bytes, filters, the budget editable), the
+viewport's mip debug view, per-texture Max size / Compression / Streaming / sRGB with Apply, Reimport and their own
+Undo / Redo (Ctrl+Z / Ctrl+Y while the panel has focus). Samples: `Projects/TextureResidency2D` (16 sprites and a
+tileset of 2048 px, 285 MB whole, budget 48 MiB) and `Projects/TextureResidency3D` (15 textures of 2048 px, 252 MB
+whole, budget 64 MiB), Visual Script camera / board motion, generated by `Tools/samples/gen_texture_residency.py`.
+Checks: 1520/1520 quick unit tests twice (11 new: sizes, BC round trips 36.5 - 51 dB, ZTEX 2 partial reads and damage,
+mip sources, budget fitting, hysteresis, screen-size math, the streamer against a fake GPU side, import keys and their
+history, quality budgets, the cook's formats and cache); ctest `TextureStreamingGPU` (175 checks on a real GL context:
+minimum mips first with exact bytes and pixels, streaming from workers only, drops by GPU copies, no hole, a BC1 chain
+uploaded as blocks, reloads, every allocation returned); ctest `TextureResidency` (both samples in the Player at High and
+Low, within the budget on every logged frame - 2D peak 46.2 of 48 MiB, 3D 63.6 of 64 - 0 holes, no residency update over
+24 ms in Debug; the 3D sample exported: 15 BC1 chains of 12 levels, 2 796 216 GPU bytes each, the exported game at 6.3 MiB
+within the Low level's 32); `Tests/texture_editor_test.py` (panel, debug view, Apply / Undo / Redo / Ctrl+Z, a budget
+cut to 16 MiB written to the .zproject and held); `ZaminBench --textures` Release baseline
+(`Tests/Baselines/textures-release.json`: minimum-mip load 175 ms vs 383 ms whole, update 0.2 ms average and 5 - 7 ms at
+most, `tight` peak 16.0 of 16 MiB while 128 MiB is wanted whole); ZaminRenderTests 15/15 unchanged. Not done: the
+textures of the samples are generated, not authored art; no sparse / virtual textures (a transition re-creates the
+texture's object); the editor streams uncompressed sources; textures of world streaming's stager, embedded model images
+and version 1 cooked files are pinned; frame times are Mesa llvmpipe, not a physical GPU.
+
 ### Criteria for reaching Unity / Unreal / Godot quality
 
 Parity with these engines is not decided by a single feature or by the amount of code. For every area the work a user can do, a repeatable test and the open limits are shown; no unconfirmed percentage is given.
 
 | Area | State in Zamin | The next evidence for acceptance |
 |---|---|---|
-| 2D | Tilemaps, sprites, animation, Box2D, UI, large-map visibility, sprite atlases and alpha slicing exist | A finished 2D game; texture residency, input/UI and a stress profile |
+| 2D | Tilemaps, sprites, animation, Box2D, UI, large-map visibility, sprite atlases and alpha slicing exist; texture residency within a budget (v1) | A finished 2D game with authored art; input/UI and a stress profile |
 | 3D maps | Heightfield authoring, collision, patch LOD, GPU PBR layers, tiled terrain streaming with stitched LOD borders | A map with real assets and a physical GPU frame-time budget |
 | Gameplay authoring | A C++ code editor with clangd (completion, go-to-definition, rename, live errors; [CodeEditor.md](CodeEditor.md)) and a typed visual graph with functions, arrays, enums, structs, inline macros, curves, inheritance, native C++ method calls, a bytecode cook for export, a VM profiler with a heat overlay for large graphs, breakpoints, networking and world streaming nodes; tested in the real editor and the Player (see the Visual Script and code editor evidence above) | Native code generation from graphs, graph diff/merge for teams, a debugger that steps from a graph into C++ |
 | World | World partition v2 (2026-11-29): cells streamed from disk around streaming sources (camera, players, a server's clients) by a distance / weight / view-direction priority, async reads and budgeted main-thread builds, cancellation, measured CPU/GPU budgets with eviction by priority, always-loaded layers, cell-state persistence, physics and navigation for loaded cells only, graph events; the editor authors the grid (split, load/unload/save cells atomically, overlay, runtime view); a 32 x 32 world (~35 000 entities) flown out and back under a CPU-time hitch gate | Floating origin, HLOD / impostors for unloaded cells, cell state on disk without an explicit checkpoint and spatial migration of entities between cells, physical VRAM measurement on real GPUs, async edit-mode cell loads for very large worlds |
@@ -1071,7 +1104,7 @@ The official sources for the comparison criteria: [Unity Terrain Layer](https://
 
 ### The work needed for P2–P8
 
-**2D:** a tile render cache and dirty regions, large atlases and texture residency, animated tile updates,
+**2D:** a tile render cache and dirty regions, large atlases (texture residency v1 is done), animated tile updates,
 terrain/auto-tile borders, collision chunk rebake, navigation, sprite/animation/UI profiling. The existing culling,
 layers, auto-tiles, Box2D, UI and animation are not rewritten; their weaknesses are strengthened with evidence.
 

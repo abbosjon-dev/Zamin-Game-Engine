@@ -129,7 +129,14 @@ namespace Zamin {
                                              FoliageHLODInstances, FoliageHLODCells, FoliageHLODFadingCells, FoliageCullCPUMilliseconds,
                                              FoliageCullGPUMilliseconds)
                                : std::string()) +
-               (WorldHLODProxies ? std::format(" | world HLOD: {} proxies, {} triangles, {} calls", WorldHLODProxies, WorldHLODTriangles, WorldHLODDraws) : std::string());
+               (WorldHLODProxies ? std::format(" | world HLOD: {} proxies, {} triangles, {} calls", WorldHLODProxies, WorldHLODTriangles, WorldHLODDraws) : std::string()) +
+               (LocalLights ? std::format(" | lights: {} local, {} clustered, {} references (max {} per cluster, {} dropped), {:.2f} ms", LocalLights,
+                                          ClusteredLights, LightClusterReferences, LightClusterMax, LightClusterOverflow, LightClusterMilliseconds)
+                            : std::string()) +
+               (OcclusionCandidates ? std::format(" | occlusion: {} candidates, {} occluders, {} tested, {} culled, {} proxies culled, {:.2f} ms",
+                                                  OcclusionCandidates, OcclusionOccluders, OcclusionTested, OcclusionCulled, OcclusionCulledProxies,
+                                                  OcclusionMilliseconds)
+                                    : std::string());
     }
 
     std::filesystem::path Renderer::GetResourcesDirectory()

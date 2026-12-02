@@ -41,6 +41,8 @@ namespace Zamin {
         }
 
         static void BindTextureUnit(uint32_t unit, uint32_t id) { s_API->BindTextureUnit(unit, id); }
+        static void BindBufferTexture(uint32_t unit, uint32_t id) { s_API->BindBufferTexture(unit, id); }
+        static uint32_t GetMaxBufferTextureTexels() { return s_API ? s_API->GetMaxBufferTextureTexels() : 65536u; }
         static void SaveRenderTarget() { s_API->SaveRenderTarget(); }
         static void RestoreRenderTarget() { s_API->RestoreRenderTarget(); }
         static bool IsDrawingToWindow() { return s_API->IsDrawingToWindow(); }

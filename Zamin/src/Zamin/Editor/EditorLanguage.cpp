@@ -5844,6 +5844,25 @@ namespace Zamin {
             { "Kattalashtirish", "Upscaling" },
             { "Vaqtli (TAA) - render masshtabidan ko'rinish o'lchamiga", "Temporal (TAA) - from the render scale to the view's size" },
             { "Kerak emas (render masshtabi 1 yoki undan katta)", "Not needed (render scale 1 or above)" },
+            // ---- clustered lights and occlusion culling (the Render Graph window, the Statistics window)
+            { "bufer", "buffer" },
+            { "Bu bufer (rasm emas): uni o'qigan o'tishlar ro'yxatda; yorug'lik klasterlarini \"Light cluster heatmap\" nishoni ko'rsatadi", "A buffer (not a picture): the passes that read it are in the list; the \"Light cluster heatmap\" target shows the light clusters" },
+            { "Yorug'lik klasterlari va okklyuziya", "Light clusters and occlusion" },
+            { "Okklyuziya bo'yicha kesish", "Occlusion culling" },
+            { "Avval o'tgan kadrda ko'ringan obyektlar chiziladi, ularning chuqurlik piramidasi qolganlarini tekshiradi: hech bir piksel ko'rsata olmaydigan obyekt chizilmaydi", "What the last frame showed is drawn first; its depth pyramid tests the rest: an object no pixel can show is not drawn" },
+            { "Klasterlar issiqlik xaritasi", "Light cluster heatmap" },
+            { "Har piksel klasteridagi yorug'liklar soni: to'q ko'k - bitta, qizil - 32 va undan ko'p; qora - hech biri", "The lights in each pixel's cluster: dark blue one, red 32 or more; dark none" },
+            { "Okklyuziya qutilari", "Occlusion boxes" },
+            { "Tekshirilgan obyektlarning qutilari: qizil - yashirilgan (chizilmadi), yashil - ko'rindi", "The tested objects' boxes: red hidden (not drawn), green seen" },
+            { "Yorug'liklar: {} ta, {} tasi ko'rinishda; klasterda eng ko'pi {}, havolalar {}, tashlab ketilgan {}  |  {:.2f} ms", "Lights: {}, {} in view; at most {} in a cluster, {} references, {} dropped  |  {:.2f} ms" },
+            { "Okklyuziya: {} nomzod, {} to'suvchi, {} tekshirildi, {} yashirildi, {} proksi yashirildi  |  {:.2f} ms", "Occlusion: {} candidates, {} occluders, {} tested, {} hidden, {} proxies hidden  |  {:.2f} ms" },
+            { "Yorug'lik klasterlari", "Light clusters" },
+            { "Nuqtali va spot yorug'liklar ekran plitkasi x chuqurlik qatlami klasterlariga taqsimlanadi: piksel faqat o'z klasteridagi yorug'liklarni qo'shadi", "Point and spot lights are sorted into clusters (a screen tile x a depth slice): a pixel adds only the lights of its cluster" },
+            { "{} / {} ko'rinishda, klasterda eng ko'pi {}", "{} / {} in view, at most {} in a cluster" },
+            { "{} ta havola klaster limitidan oshdi: ba'zi yorug'liklar tushib qoldi", "{} references went past a cluster's limit: some lights are missing" },
+            { "Okklyuziya", "Occlusion" },
+            { "Avval o'tgan kadrda ko'ringanlar chiziladi; qolganlari ularning chuqurlik piramidasi bilan tekshiriladi va hech bir piksel ko'rsata olmaydiganlari chizilmaydi", "What the last frame showed is drawn first; the rest are tested against its depth pyramid, and those no pixel can show are not drawn" },
+            { "{} tekshirildi, {} yashirildi (+{} proksi), {:.2f} ms", "{} tested, {} hidden (+{} proxies), {:.2f} ms" },
         };
 
         struct Table

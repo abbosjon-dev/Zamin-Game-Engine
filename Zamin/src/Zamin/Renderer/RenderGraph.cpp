@@ -1125,6 +1125,17 @@ namespace Zamin {
             GL::DeleteBuffers(1, &Buffer);
     }
 
+    void RenderGraphBufferObject::Upload(const void* data, uint64_t bytes)
+    {
+        if (!Buffer || !data || bytes == 0)
+            return;
+        GLint previous = 0;
+        glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &previous);
+        glBindBuffer(GL_ARRAY_BUFFER, Buffer);
+        glBufferSubData(GL_ARRAY_BUFFER, 0, GLsizeiptr(std::min(bytes, Desc.Bytes)), data);
+        glBindBuffer(GL_ARRAY_BUFFER, GLuint(previous));
+    }
+
     namespace {
         struct BufferPoolEntry
         {
@@ -1252,7 +1263,7 @@ void main()
     gl_Position = vec4(pos * 2.0 - 1.0, 0.0, 1.0);
 }
 )";
-        // Mode: 0 colour (HDR: Reinhard after the exposure), 1 alpha, 2 motion (RG x 50 around grey), 3 depth.
+        // Mode: 0 colour (HDR: Reinhard after the exposure; RGBA8, exposure 0: as it is), 1 alpha, 2 motion (RG x 50 around grey), 3 depth.
         const char* s_ViewFloatFS = R"(#version 410 core
 in vec2 v_UV;
 layout(location = 0) out vec4 o_Color;
@@ -1266,6 +1277,8 @@ void main()
     if (u_Mode == 1) rgb = vec3(c.a);
     else if (u_Mode == 2) rgb = vec3(clamp(c.rg * 50.0 + 0.5, 0.0, 1.0), c.a > 0.5 ? 1.0 : 0.0);
     else if (u_Mode == 3) rgb = vec3(pow(clamp(1.0 - c.r, 0.0, 1.0), 0.25));
+    else if (u_Exposure <= 0.0)
+        rgb = clamp(c.rgb, 0.0, 1.0); // an 8-bit picture: as it is
     else
     {
         vec3 v = max(c.rgb * u_Exposure, vec3(0.0));
@@ -1400,7 +1413,7 @@ void main()
         if (!integer)
         {
             shader->SetInt("u_Mode", mode);
-            shader->SetFloat("u_Exposure", format == FramebufferTextureFormat::RGBA8 ? 1e6f : d.Exposure);
+            shader->SetFloat("u_Exposure", format == FramebufferTextureFormat::RGBA8 ? 0.0f : d.Exposure);
         }
         glBindTexture(GL_TEXTURE_2D, texture);
         GLint compare = GL_NONE;

@@ -500,6 +500,8 @@ namespace Zamin {
         RenderGraphBufferObject(const RenderGraphBufferObject&) = delete;
         RenderGraphBufferObject& operator=(const RenderGraphBufferObject&) = delete;
         ~RenderGraphBufferObject();
+        /// Writes `bytes` (at most Desc.Bytes) at the start of the buffer.
+        void Upload(const void* data, uint64_t bytes);
     };
 
     /// The GL buffers transient render graph buffers are made from, shared by every graph (as RenderTargetPool).

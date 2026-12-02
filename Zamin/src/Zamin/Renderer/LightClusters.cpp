@@ -14,6 +14,17 @@ namespace Zamin {
         m_Slices = std::clamp<uint32_t>(slices, 1, 64);
     }
 
+    namespace {
+        glm::uvec3 s_RendererDimensions{ LightClusterGrid::DefaultTilesX, LightClusterGrid::DefaultTilesY, LightClusterGrid::DefaultSlices };
+    }
+
+    void LightClusterGrid::SetRendererDimensions(uint32_t tilesX, uint32_t tilesY, uint32_t slices)
+    {
+        s_RendererDimensions = glm::clamp(glm::uvec3(tilesX, tilesY, slices), glm::uvec3(1u), glm::uvec3(64u));
+    }
+
+    glm::uvec3 LightClusterGrid::GetRendererDimensions() { return s_RendererDimensions; }
+
     int LightClusterGrid::GetSlice(float viewDepth) const
     {
         const float v = m_Logarithmic ? std::log(std::max(viewDepth, 1e-6f)) : viewDepth;
@@ -105,7 +116,7 @@ namespace Zamin {
             const double zc = double(projection[2][2]) * -depth + double(projection[3][2]);
             const double wc = double(projection[2][3]) * -depth + double(projection[3][3]);
             const glm::dvec4 v = inverse * glm::dvec4(ndcX, ndcY, zc / wc, 1.0);
-            return glm::vec3(glm::dvec3(v) / v.w);
+            return glm::dvec3(v) / v.w;
         };
         // A slice's depth range, widened: x 1.002 for logarithmic slices, a hundredth of a slice for even ones.
         const double thickness = (double(m_Far) - double(m_Near)) / m_Slices;
@@ -127,23 +138,30 @@ namespace Zamin {
         {
             const double d0 = lowDepth(z), d1 = highDepth(z);
             const float margin = float(std::max(std::abs(d0), std::abs(d1))) * 0.002f + 1e-4f;
+            // At a fixed depth the unprojection is affine in the NDC: three unprojections a depth, then plain sums.
+            glm::dvec3 base[2], ex[2], ey[2];
+            for (int k = 0; k < 2; k++)
+            {
+                const double d = k == 0 ? d0 : d1;
+                base[k] = glm::dvec3(unproject(0.0, 0.0, d));
+                ex[k] = glm::dvec3(unproject(1.0, 0.0, d)) - base[k];
+                ey[k] = glm::dvec3(unproject(0.0, 1.0, d)) - base[k];
+            }
             for (uint32_t y = 0; y < m_TilesY; y++)
                 for (uint32_t x = 0; x < m_TilesX; x++)
                 {
                     const double x0 = -1.0 + 2.0 * x / m_TilesX - 1e-3, x1 = -1.0 + 2.0 * (x + 1) / m_TilesX + 1e-3;
                     const double y0 = -1.0 + 2.0 * y / m_TilesY - 1e-3, y1 = -1.0 + 2.0 * (y + 1) / m_TilesY + 1e-3;
-                    AABB box = AABB::Empty();
-                    for (double d : { d0, d1 })
+                    glm::dvec3 lo(std::numeric_limits<double>::max()), hi(-std::numeric_limits<double>::max());
+                    for (int k = 0; k < 2; k++)
                         for (double nx : { x0, x1 })
                             for (double ny : { y0, y1 })
                             {
-                                const glm::vec3 p = unproject(nx, ny, d);
-                                box.Min = glm::min(box.Min, p);
-                                box.Max = glm::max(box.Max, p);
+                                const glm::dvec3 p = base[k] + ex[k] * nx + ey[k] * ny;
+                                lo = glm::min(lo, p);
+                                hi = glm::max(hi, p);
                             }
-                    box.Min -= glm::vec3(margin);
-                    box.Max += glm::vec3(margin);
-                    m_Bounds[GetClusterIndex(x, y, z)] = box;
+                    m_Bounds[GetClusterIndex(x, y, z)] = { glm::vec3(lo) - glm::vec3(margin), glm::vec3(hi) + glm::vec3(margin) };
                 }
         }
 
@@ -192,7 +210,7 @@ namespace Zamin {
                         const glm::vec3 d = c - glm::clamp(c, box.Min, box.Max);
                         if (glm::dot(d, d) > reachSquared)
                             continue;
-                        if (m_Counts[cluster] >= MaxLightsPerCluster || m_Pairs.size() >= MaxReferences)
+                        if (m_Counts[cluster] >= MaxLightsPerCluster || m_Pairs.size() >= m_MaxReferences)
                         {
                             m_Stats.Overflow++;
                             continue;

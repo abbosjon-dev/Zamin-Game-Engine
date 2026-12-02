@@ -178,6 +178,24 @@ namespace Zamin {
             glBindTexture(GL_TEXTURE_2D, rendererID);
         }
 
+        void BindBufferTexture(uint32_t unit, uint32_t rendererID) override
+        {
+            glActiveTexture(GL_TEXTURE0 + unit);
+            glBindTexture(GL_TEXTURE_BUFFER, rendererID);
+            glActiveTexture(GL_TEXTURE0);
+        }
+
+        uint32_t GetMaxBufferTextureTexels() const override
+        {
+            static GLint s_Max = 0;
+            if (s_Max == 0)
+            {
+                glGetIntegerv(GL_MAX_TEXTURE_BUFFER_SIZE, &s_Max);
+                s_Max = std::max(s_Max, 65536); // (the OpenGL 4.1 minimum)
+            }
+            return uint32_t(s_Max);
+        }
+
         void SaveRenderTarget() override
         {
             glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &m_SavedFramebuffer);

@@ -52,6 +52,9 @@ namespace Zamin {
         AABB GetBounds() const;
         // Renderer3D: the visible proxies inside the frustum (scene space), grouped by fade step.
         void Cull(const Frustum& frustum);
+        // Occlusion culling (Renderer3D's second phase): drops the culled-in proxies `hidden` says are hidden (called with
+        // each proxy's scene-space bounds and `context`) until the next Cull. Returns how many it dropped.
+        uint32_t RemoveHidden(bool (*hidden)(const AABB& bounds, const void* context), const void* context);
         uint32_t Draw(Shader& shader);
         const Material& GetMaterial() const { return m_Material; }
         const Stats& GetStats() const { return m_Stats; }
@@ -82,6 +85,7 @@ namespace Zamin {
             Allocator Vertices, Indices;
             std::vector<int> Counts[FadeLevels + 1];
             std::vector<const void*> Offsets[FadeLevels + 1];
+            std::vector<uint32_t> Entries[FadeLevels + 1]; // the entry of each draw
         };
         struct Entry
         {

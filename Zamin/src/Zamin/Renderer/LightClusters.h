@@ -9,6 +9,7 @@
 
 #include <glm/glm.hpp>
 
+#include <algorithm>
 #include <cstdint>
 #include <span>
 #include <vector>
@@ -55,10 +56,17 @@ namespace Zamin {
 
         /// The grid's shape (clamped to 1 .. 64 tiles per side, 1 .. 64 slices).
         void SetDimensions(uint32_t tilesX, uint32_t tilesY, uint32_t slices);
+        /// The shape the renderer's grids take (DefaultTilesX x DefaultTilesY x DefaultSlices unless changed; a 1 x 1 x 1
+        /// grid lists every light that touches the view in one cluster - the plain loop the render tests compare with).
+        static void SetRendererDimensions(uint32_t tilesX, uint32_t tilesY, uint32_t slices);
+        static glm::uvec3 GetRendererDimensions();
         uint32_t GetTilesX() const { return m_TilesX; }
         uint32_t GetTilesY() const { return m_TilesY; }
         uint32_t GetSlices() const { return m_Slices; }
         uint32_t GetClusterCount() const { return m_TilesX * m_TilesY * m_Slices; }
+        /// The most light indices a build stores (at most MaxReferences; the renderer lowers it to what its buffer
+        /// texture can hold).
+        void SetMaxReferences(uint32_t count) { m_MaxReferences = std::min(count, MaxReferences); }
 
         /// Lists the lights of every cluster for a camera (`projection` perspective or orthographic, OpenGL clip space,
         /// jitter allowed). Lights whose sphere misses the view volume are in no list.
@@ -92,6 +100,7 @@ namespace Zamin {
         uint32_t m_TilesX = DefaultTilesX, m_TilesY = DefaultTilesY, m_Slices = DefaultSlices;
         float m_SliceScale = 1.0f, m_SliceBias = 0.0f, m_Near = 0.1f, m_Far = 100.0f;
         bool m_Logarithmic = true;
+        uint32_t m_MaxReferences = MaxReferences;
         std::vector<AABB> m_Bounds;
         std::vector<uint32_t> m_Offsets, m_Counts, m_Indices;
         std::vector<uint64_t> m_Pairs; // (cluster << 32 | light), kept between builds

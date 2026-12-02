@@ -13080,8 +13080,15 @@ TEST(LocalLightSelection)
     picked = Renderer3D::SelectLights(inside, eye, 2);
     CHECK(picked.size() == 2 && picked[0] == 1 && picked[1] == 0);
 
-    // In a scene: point and spot lights share the 32 slots.
+    // In a scene: point and spot lights share the MaxLocalLights slots. All but 32 of them taken by strong lights that
+    // reach everywhere (the most important wherever the viewer is), the street's 40 lights compete for the last 32.
     auto scene = CreateRef<Scene>();
+    for (uint32_t i = 0; i < Renderer3D::MaxLocalLights - 32; i++)
+    {
+        auto& filler = scene->CreateEntity("Strong").AddComponent<PointLightComponent>();
+        filler.Radius = 100000.0f;
+        filler.Intensity = 1000.0f;
+    }
     std::vector<Entity> points, spots;
     for (int i = 0; i < 20; i++)
     {
@@ -13103,7 +13110,7 @@ TEST(LocalLightSelection)
     CHECK(set.GetLocalLightCount() == Renderer3D::MaxLocalLights && set.DroppedLocalLights == 8);
     // Spot lights are twice as strong (10 vs 5) with the same range: they get slots farther away
     // (the 18 nearest spots up to x = -175, the 14 nearest points only up to x = 130).
-    CHECK(set.PointLights.size() == 14 && set.SpotLights.size() == 18);
+    CHECK(set.PointLights.size() == Renderer3D::MaxLocalLights - 32 + 14 && set.SpotLights.size() == 18);
     CHECK(has(set.PointLights, points[0]) && has(set.PointLights, points[13]) && !has(set.PointLights, points[14]));
     CHECK(has(set.SpotLights, spots[0]) && has(set.SpotLights, spots[17]) && !has(set.SpotLights, spots[18]));
     // A dimmed light drops out first; color counts too (a black light lights nothing).

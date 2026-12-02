@@ -65,6 +65,10 @@ namespace Zamin {
         // Remember / restore the currently bound render target + viewport
         // (used by passes such as shadow mapping that render off-screen).
         virtual void BindTextureUnit(uint32_t unit, uint32_t rendererID) = 0;
+        // A buffer texture (samplerBuffer / usamplerBuffer) on a texture unit (0: none).
+        virtual void BindBufferTexture(uint32_t unit, uint32_t rendererID) = 0;
+        // The most texels a buffer texture may have (GL_MAX_TEXTURE_BUFFER_SIZE).
+        virtual uint32_t GetMaxBufferTextureTexels() const = 0;
         virtual void SaveRenderTarget() = 0;
         virtual void RestoreRenderTarget() = 0;
         // The draw target now is the window's own framebuffer (no framebuffer object bound).

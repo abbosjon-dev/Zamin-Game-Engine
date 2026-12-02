@@ -196,6 +196,7 @@ void main(){uint i=gl_GlobalInvocationID.x;
         std::vector<uint32_t> CellLevels;
         std::array<std::vector<GLsizei>, FoliageHLOD::FadeLevels + 1> LevelCounts;
         std::array<std::vector<const void*>, FoliageHLOD::FadeLevels + 1> LevelOffsets;
+        std::array<std::vector<uint32_t>, FoliageHLOD::FadeLevels + 1> LevelCells; // the cell of each entry
         ~Impl()
         {
             for (auto& r : Readbacks)
@@ -441,6 +442,7 @@ void main(){uint i=gl_GlobalInvocationID.x;
             Stats.HLODInstances = Stats.HLODCellsDrawn = Stats.HLODCellsFading = Stats.HLODTriangles = 0;
             for (auto& v : LevelCounts) v.clear();
             for (auto& v : LevelOffsets) v.clear();
+            for (auto& v : LevelCells) v.clear();
             if (!s.HLODEnabled() || !Bake.IsValid())
             {
                 CellLevels.clear();
@@ -459,6 +461,7 @@ void main(){uint i=gl_GlobalInvocationID.x;
                 if (distance - glm::length(extent) > s.CullDistance || (culling && !FoliageInsideFrustum(frustum, center, extent))) continue;
                 LevelCounts[level].push_back(GLsizei(cell.IndexCount));
                 LevelOffsets[level].push_back(reinterpret_cast<const void*>(uintptr_t(cell.FirstIndex) * sizeof(uint32_t)));
+                LevelCells[level].push_back(uint32_t(i));
                 Stats.HLODCellsDrawn++;
                 Stats.HLODCellsFading += level < FoliageHLOD::FadeLevels;
                 Stats.HLODTriangles += cell.IndexCount / 3;
@@ -795,6 +798,39 @@ void main(){uint i=gl_GlobalInvocationID.x;
         d.Stats.HLODDraws = draws;
         return draws;
     }
+    uint32_t FoliageBatch::RemoveHiddenHLODCells(bool (*hidden)(const AABB& bounds, const void* context), const void* context)
+    {
+        auto& d = *m_Impl;
+        uint32_t removed = 0;
+        for (uint32_t level = 1; level <= FoliageHLOD::FadeLevels; ++level)
+        {
+            auto& counts = d.LevelCounts[level];
+            auto& offsets = d.LevelOffsets[level];
+            auto& cells = d.LevelCells[level];
+            size_t kept = 0;
+            for (size_t k = 0; k < cells.size(); ++k)
+            {
+                const auto& cell = d.Bake.Cells[cells[k]];
+                if (hidden(cell.Bounds, context))
+                {
+                    ++removed;
+                    d.Stats.HLODCellsDrawn--;
+                    d.Stats.HLODCellsFading -= level < FoliageHLOD::FadeLevels;
+                    d.Stats.HLODTriangles -= cell.IndexCount / 3;
+                    continue;
+                }
+                counts[kept] = counts[k];
+                offsets[kept] = offsets[k];
+                cells[kept] = cells[k];
+                ++kept;
+            }
+            counts.resize(kept);
+            offsets.resize(kept);
+            cells.resize(kept);
+        }
+        return removed;
+    }
+
     std::array<uint32_t, 2> FoliageBatch::DebugVisibleCounts()
     {
         auto& d = *m_Impl;

@@ -212,8 +212,10 @@ namespace Zamin {
     class Renderer3D
     {
     public:
-        /// Point and spot lights the shader takes at once (together).
-        static constexpr uint32_t MaxLocalLights = 32;
+        /// Point and spot lights the renderer takes at once (together). They are clustered (LightClusterGrid): each
+        /// fragment adds only the lights listed in its cluster (a screen tile x a depth slice), so the cost follows the
+        /// lights that reach a pixel, not their number. Only the sun casts shadows.
+        static constexpr uint32_t MaxLocalLights = 4096;
         /// Directional lights the shader takes at once: the sun (SceneEnvironment::Sun) and up to
         /// three more without shadows (SceneEnvironment::ExtraSuns).
         static constexpr uint32_t MaxDirectionalLights = 4;
@@ -246,6 +248,28 @@ namespace Zamin {
         /// (lit, lighting only) or must be shown as it is (normals, albedo, roughness, metallic: the
         /// values themselves, see PostProcessSettings::Neutral).
         static bool DebugViewUsesPostProcessing(RenderDebugView view);
+
+        /// Occlusion culling (on by default; off to compare): in a view's frame graph with at least
+        /// MinOcclusionCandidates meshes in the frustum, the opaque pass runs in two phases. Phase one draws the meshes
+        /// the view's last depth pyramid (OcclusionHistory) does not hide - the occluders; a depth pyramid of that
+        /// (HiZBuilder, "Occlusion pyramid" pass, a GPU readback) then tests the others, and phase two draws only those
+        /// a pixel can show. The test is conservative: a mesh is left out only when every pixel it can cover already
+        /// holds something nearer, so nothing visible is ever dropped (a camera cut or a fast move only makes phase one
+        /// bigger). HLOD proxies (WorldHLODBatch) and foliage HLOD cells are tested one by one in phase two; packed
+        /// foliage batches as a whole (their instances are culled by FoliageBatch). Shadow casters are not affected.
+        static void SetOcclusionCulling(bool enabled);
+        static bool IsOcclusionCullingEnabled();  ///< see SetOcclusionCulling
+        static constexpr uint32_t MinOcclusionCandidates = 48;
+
+        /// Editor debug overlays drawn over the 3D picture (the first scene of a view's frame graph): the light
+        /// clusters as a heatmap (the number of lights in each pixel's cluster: dark blue few .. red MaxHeatmapLights and
+        /// more), and the occlusion culling's boxes (red: culled, green: tested and drawn). Both are passes of the graph
+        /// ("Light cluster heatmap", "Occlusion overlay") whose targets the Render Graph window's viewer shows.
+        static void SetLightClusterOverlay(bool enabled);
+        static bool IsLightClusterOverlay();
+        static void SetOcclusionOverlay(bool enabled);
+        static bool IsOcclusionOverlay();
+        static constexpr uint32_t MaxHeatmapLights = 32;
 
         /// Frustum culling: meshes whose world bounds are outside the camera's view are not drawn,
         /// shadow casters outside a cascade's volume not into it; the scene's 2D sprites, circles,

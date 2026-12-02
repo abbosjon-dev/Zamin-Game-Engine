@@ -56,6 +56,20 @@ namespace Zamin {
         float FoliageCullGPUMilliseconds = 0; ///< GPU time of the compute passes (timestamp queries, a few frames late)
         /// A streamed world's HLOD proxies (WorldHLODBatch): proxies drawn, their triangles, multi-draw calls.
         uint32_t WorldHLODProxies = 0, WorldHLODTriangles = 0, WorldHLODDraws = 0;
+        /// Clustered lights (LightClusterGrid; summed over the 3D scenes drawn):
+        uint32_t LocalLights = 0;             ///< point + spot lights given to the renderer
+        uint32_t ClusteredLights = 0;         ///< of them in at least one cluster (their range touches the view)
+        uint32_t LightClusterReferences = 0;  ///< light indices in the clusters' lists
+        uint32_t LightClusterMax = 0;         ///< the longest list of one cluster
+        uint32_t LightClusterOverflow = 0;    ///< references dropped (a cluster past its limit; then some light is missing)
+        float LightClusterMilliseconds = 0;   ///< CPU time of the cluster builds
+        /// Occlusion culling (Renderer3D's two phases; meshes, HLOD proxies and foliage HLOD cells):
+        uint32_t OcclusionCandidates = 0;     ///< meshes inside the frustum when the two phases ran
+        uint32_t OcclusionOccluders = 0;      ///< of them drawn first, untested (visible in the last frame's pyramid)
+        uint32_t OcclusionTested = 0;         ///< of them tested against this frame's pyramid
+        uint32_t OcclusionCulled = 0;         ///< of those hidden: not drawn
+        uint32_t OcclusionCulledProxies = 0;  ///< HLOD proxies and foliage HLOD cells hidden
+        float OcclusionMilliseconds = 0;      ///< CPU time of the pyramid (the GPU wait for the readback included) and the tests
 
         /// One line for logs (ZAMIN_EDITOR_STATS / ZAMIN_PLAYER_STATS): what was drawn, culled
         /// and instanced.

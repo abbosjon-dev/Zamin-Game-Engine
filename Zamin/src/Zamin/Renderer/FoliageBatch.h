@@ -78,6 +78,9 @@ namespace Zamin {
         // The visible HLOD cells with the bound (non-instanced mesh) shader: one multi-draw per crossfade step.
         // Returns the draw calls made.
         uint32_t DrawHLOD(Shader& shader);
+        // Occlusion culling (Renderer3D's second phase): drops the visible HLOD cells `hidden` says are hidden (called with
+        // each cell's world bounds and `context`) until the next Cull. Returns how many it dropped.
+        uint32_t RemoveHiddenHLODCells(bool (*hidden)(const AABB& bounds, const void* context), const void* context);
         const Ref<Mesh>& GetHLODMesh() const;
         const Material& GetHLODMaterial() const;
         const FoliageHLODBake& GetHLODBake() const;

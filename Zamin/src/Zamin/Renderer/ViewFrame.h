@@ -8,6 +8,7 @@
 #include "Zamin/Renderer/Framebuffer.h"
 #include "Zamin/Renderer/PostProcess.h"
 #include "Zamin/Renderer/RenderGraph.h"
+#include "Zamin/Renderer/OcclusionCulling.h"
 #include "Zamin/Renderer/TemporalAA.h"
 
 #include <glm/glm.hpp>
@@ -24,6 +25,7 @@ namespace Zamin {
         RenderGraphResource SceneTarget;      ///< colour (0, linear HDR), entity IDs (1, when the view has them), depth
         RenderGraphResource Velocity;         ///< motion vectors of moved meshes (invalid without temporal AA)
         TemporalAAState* Temporal = nullptr;  ///< the view's camera and motion history (motion vectors; null: none)
+        OcclusionHistory* Occlusion = nullptr; ///< the view's last depth pyramid (occlusion culling's first phase)
         bool Jitter = false;                  ///< temporal AA this frame: the projection is jittered
         glm::uvec2 RenderSize{ 0 }, OutputSize{ 0 };
         uint32_t Scenes = 0;                  ///< 3D scenes recorded (additive scenes, previews)
@@ -89,6 +91,7 @@ namespace Zamin {
 
         PostProcessHistory& GetPostHistory() { return m_PostHistory; }
         TemporalAAState& GetTemporal() { return m_Temporal; }
+        OcclusionHistory& GetOcclusion() { return m_Occlusion; }
         /// Both histories start over (a scene switch, a camera cut the view knows about).
         void ResetHistory();
 
@@ -98,6 +101,7 @@ namespace Zamin {
         Ref<Framebuffer> m_SceneFramebuffer;
         FrameRecording m_Record;
         TemporalAAState m_Temporal;
+        OcclusionHistory m_Occlusion;
         PostProcessHistory m_PostHistory;
         glm::uvec2 m_OutputSize{ 0 };
         bool m_Recording = false, m_TemporalRequested = false;

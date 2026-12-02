@@ -10,10 +10,15 @@
 #include "Zamin/Renderer/WorldHLODBatch.h"
 #include "Zamin/Renderer/Buffer.h"
 #include "Zamin/Renderer/ViewFrame.h"
+#include "Zamin/Renderer/LightClusters.h"
+#include "Zamin/Renderer/OcclusionCulling.h"
+#include "Zamin/Renderer/RenderGraph.h"
+#include "Zamin/Renderer/Renderer2D.h"
 
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cmath>
 #include <functional>
@@ -101,7 +106,10 @@ uniform int u_EntityID;
 #define ENTITY_ID u_EntityID
 #endif
 
-#define MAX_LOCAL_LIGHTS 32
+// The local lights, clustered (LightClusterGrid): texels 0 .. 3 x lights the lights (position + range, radiance + cos inner,
+// direction + cos outer, as float bits), then one record per cluster (first index, count), then the light indices, four
+// to a texel.
+uniform usamplerBuffer u_LightClusters;
 
 uniform vec4 u_Albedo;
 #ifndef TERRAIN
@@ -496,18 +504,32 @@ void main()
     }
     for (int i = 0; i < u_ExtraSunCount; i++)
         AddLight(N, V, normalize(-u_ExtraSunDirection[i].xyz), u_ExtraSunRadiance[i].rgb, albedo, metallic, roughness, F0, diffuse, specular);
-    for (int i = 0; i < u_LocalLightCount; i++)
+    if (u_LocalLightCount > 0)
     {
-        vec3 toLight = u_LightPosRange[i].xyz - v_WorldPos;
-        float dist = length(toLight);
-        float falloff = clamp(1.0 - pow(dist / max(u_LightPosRange[i].w, 0.001), 4.0), 0.0, 1.0);
-        float attenuation = falloff * falloff / (dist * dist + 1.0);
-        vec3 L = toLight / max(dist, 1e-4);
-        // spot cone: smooth from the outer angle (0) to the inner one (1)
-        attenuation *= smoothstep(u_LightDirCos[i].w, u_LightRadiance[i].w, dot(-L, u_LightDirCos[i].xyz));
-        if (attenuation <= 0.0)
-            continue;
-        AddLight(N, V, L, u_LightRadiance[i].rgb * attenuation, albedo, metallic, roughness, F0, diffuse, specular);
+        // This fragment's cluster: its screen tile and its depth slice.
+        vec2 screen = (gl_FragCoord.xy - zf_ClusterViewport.xy) * zf_ClusterViewport.zw;
+        ivec2 tile = clamp(ivec2(floor(screen * vec2(zf_Clusters.xy))), ivec2(0), zf_Clusters.xy - 1);
+        float sliceDepth = zf_ClusterSlices.z > 0.5 ? log(max(v_ViewDepth, 1e-6)) : v_ViewDepth;
+        int slice = clamp(int(floor(sliceDepth * zf_ClusterSlices.x + zf_ClusterSlices.y)), 0, zf_Clusters.z - 1);
+        uvec4 cluster = texelFetch(u_LightClusters, zf_ClusterBase.x + (slice * zf_Clusters.y + tile.y) * zf_Clusters.x + tile.x);
+        for (uint k = 0u; k < cluster.y; k++)
+        {
+            uint at = cluster.x + k;
+            int i = int(texelFetch(u_LightClusters, zf_ClusterBase.y + int(at >> 2u))[int(at & 3u)]) * 3;
+            vec4 posRange = uintBitsToFloat(texelFetch(u_LightClusters, i));
+            vec4 radiance = uintBitsToFloat(texelFetch(u_LightClusters, i + 1));
+            vec4 dirCos = uintBitsToFloat(texelFetch(u_LightClusters, i + 2));
+            vec3 toLight = posRange.xyz - v_WorldPos;
+            float dist = length(toLight);
+            float falloff = clamp(1.0 - pow(dist / max(posRange.w, 0.001), 4.0), 0.0, 1.0);
+            float attenuation = falloff * falloff / (dist * dist + 1.0);
+            vec3 L = toLight / max(dist, 1e-4);
+            // spot cone: smooth from the outer angle (0) to the inner one (1)
+            attenuation *= smoothstep(dirCos.w, radiance.w, dot(-L, dirCos.xyz));
+            if (attenuation <= 0.0)
+                continue;
+            AddLight(N, V, L, radiance.rgb * attenuation, albedo, metallic, roughness, F0, diffuse, specular);
+        }
     }
 
     // Image-based-ish ambient: hemisphere irradiance + sky reflection.
@@ -659,9 +681,10 @@ layout(std140) uniform ZaminFrame
     vec4 u_SH[9];             // irradiance (xyz)
     vec4 u_ExtraSunDirection[3]; // more directional lights (no shadows): the direction they travel
     vec4 u_ExtraSunRadiance[3];
-    vec4 u_LightPosRange[32]; // xyz position, w range
-    vec4 u_LightRadiance[32]; // rgb color x intensity, w cos(inner angle)
-    vec4 u_LightDirCos[32];   // xyz direction the light travels, w cos(outer angle)
+    ivec4 zf_Clusters;        // x tiles across, y tiles up, z depth slices, w local (point + spot) lights (0: none)
+    ivec4 zf_ClusterBase;     // texels of u_LightClusters: x the first cluster record, y the first light index
+    vec4 zf_ClusterSlices;    // x slice scale, y slice bias, z 1 logarithmic (perspective) / 0 even (orthographic)
+    vec4 zf_ClusterViewport;  // xy the viewport's origin, zw 1 / its size (gl_FragCoord -> 0..1)
 };
 #define u_CameraPos zf_Camera.xyz
 #define u_CascadeCount zf_Shadow.x
@@ -673,7 +696,7 @@ layout(std140) uniform ZaminFrame
 #define u_ShadowTexel zf_ShadowParams.z
 #define u_HasSun zf_Lights.x
 #define u_ExtraSunCount zf_Lights.y
-#define u_LocalLightCount zf_Lights.z
+#define u_LocalLightCount zf_Clusters.w
 #define u_SunDirection zf_SunDirection.xyz
 #define u_SunRadiance zf_SunRadiance.xyz
 #define u_FogEnabled zf_Flags.x
@@ -717,13 +740,14 @@ layout(std140) uniform ZaminFrame
             glm::vec4 SH[9]{};
             glm::vec4 ExtraSunDirection[Renderer3D::MaxDirectionalLights - 1]{};
             glm::vec4 ExtraSunRadiance[Renderer3D::MaxDirectionalLights - 1]{};
-            glm::vec4 LightPosRange[Renderer3D::MaxLocalLights]{};
-            glm::vec4 LightRadiance[Renderer3D::MaxLocalLights]{};
-            glm::vec4 LightDirCos[Renderer3D::MaxLocalLights]{};
+            glm::ivec4 Clusters{ 0 };
+            glm::ivec4 ClusterBase{ 0 };
+            glm::vec4 ClusterSlices{ 0.0f };
+            glm::vec4 ClusterViewport{ 0.0f };
         };
-        static_assert(ShadowSettings::MaxCascades == 4 && Renderer3D::MaxDirectionalLights - 1 == 3 && Renderer3D::MaxLocalLights == 32,
-                      "s_FrameBlockGLSL has these sizes");
-        static_assert(sizeof(FrameUniforms) == 64 * 6 + 16 * (15 + 9 + 3 + 3 + 32 * 3), "std140: vec4 / mat4 members only, no padding");
+        static_assert(ShadowSettings::MaxCascades == 4 && Renderer3D::MaxDirectionalLights - 1 == 3, "s_FrameBlockGLSL has these sizes");
+        static_assert(sizeof(FrameUniforms) == 64 * 6 + 16 * (15 + 9 + 3 + 3 + 4), "std140: vec4 / mat4 members only, no padding");
+        constexpr uint32_t LightClusterUnit = 15; // the texture unit of u_LightClusters (the terrain shader uses 0 .. 14)
         constexpr uint32_t FrameBlockBinding = 0;
 
         // `src` with the frame block after its #version line.
@@ -907,6 +931,60 @@ void main()
 }
 )";
 
+        const char* s_FullscreenVS = R"(#version 410 core
+void main()
+{
+    vec2 pos = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+    gl_Position = vec4(pos * 2.0 - 1.0, 0.0, 1.0);
+}
+)";
+        // The light cluster heatmap: each pixel's cluster (from the depth buffer, as the mesh shader finds it) coloured by
+        // how many lights it lists - dark blue for one, through cyan, green and yellow, to red at u_MaxLights and more.
+        const char* s_HeatmapFS = R"(#version 410 core
+layout(location = 0) out vec4 o_Color;
+uniform sampler2D u_Depth;
+uniform usamplerBuffer u_LightClusters;
+uniform vec4 u_Clusters;      // tiles across, tiles up, slices, the first cluster record (whole numbers)
+uniform vec3 u_Slices;        // scale, bias, 1 logarithmic
+uniform vec3 u_Projection;    // projection[2][2], projection[3][2], 1 perspective
+uniform vec2 u_InverseSize;
+uniform float u_MaxLights;
+vec3 Ramp(float t)
+{
+    vec3 c = vec3(0.05, 0.1, 0.6);
+    c = mix(c, vec3(0.0, 0.8, 1.0), smoothstep(0.0, 0.25, t));
+    c = mix(c, vec3(0.1, 0.9, 0.2), smoothstep(0.25, 0.5, t));
+    c = mix(c, vec3(1.0, 0.9, 0.1), smoothstep(0.5, 0.75, t));
+    return mix(c, vec3(1.0, 0.1, 0.05), smoothstep(0.75, 1.0, t));
+}
+void main()
+{
+    float d = texelFetch(u_Depth, ivec2(gl_FragCoord.xy), 0).r;
+    if (d >= 1.0)
+    {
+        o_Color = vec4(0.0);
+        return;
+    }
+    float ndc = d * 2.0 - 1.0;
+    float depth = u_Projection.z > 0.5 ? u_Projection.y / (ndc + u_Projection.x) : -(ndc - u_Projection.y) / u_Projection.x;
+    ivec4 dims = ivec4(u_Clusters + 0.5);
+    ivec2 tile = clamp(ivec2(floor(gl_FragCoord.xy * u_InverseSize * vec2(dims.xy))), ivec2(0), dims.xy - 1);
+    float sliceDepth = u_Slices.z > 0.5 ? log(max(depth, 1e-6)) : depth;
+    int slice = clamp(int(floor(sliceDepth * u_Slices.x + u_Slices.y)), 0, dims.z - 1);
+    float count = float(texelFetch(u_LightClusters, dims.w + (slice * dims.y + tile.y) * dims.x + tile.x).y);
+    o_Color = count < 0.5 ? vec4(0.0, 0.0, 0.0, 0.45) : vec4(Ramp(clamp((count - 1.0) / max(u_MaxLights - 1.0, 1.0), 0.0, 1.0)), 0.7);
+}
+)";
+        // A picture blended over the bound target pixel for pixel (its alpha).
+        const char* s_OverlayCompositeFS = R"(#version 410 core
+layout(location = 0) out vec4 o_Color;
+uniform sampler2D u_Overlay;
+void main()
+{
+    o_Color = texelFetch(u_Overlay, ivec2(gl_FragCoord.xy), 0);
+}
+)";
+
         struct DrawItem
         {
             Ref<Mesh> MeshRef;
@@ -965,6 +1043,9 @@ void main()
             bool Capturing = false;
             std::unordered_set<int> CaptureIDs;
             std::vector<Renderer3D::CapturedDraw> Captured;
+
+            Ref<RenderGraphBufferObject> ImmediateClusters; // the light clusters of scenes drawn outside a frame graph
+            Ref<Shader> HeatmapShader, OverlayCompositeShader; // the editor's light cluster heatmap
         };
 
         Renderer3DData* s_Data = nullptr;
@@ -1005,6 +1086,7 @@ void main()
             shader->SetInt("u_MetalRoughMap", 3);
             shader->SetInt("u_EmissiveMap", 4);
             shader->SetInt("u_EnvMap", 5);
+            shader->SetInt("u_LightClusters", (int)LightClusterUnit);
         }
 
         TextureSpecification spec;
@@ -1034,6 +1116,9 @@ void main()
     {
         ReleaseScenePackets(); // (they hold textures and meshes of the last frame: freed while the context lives)
         WorldHLODBatch::OnRendererShutdown(); // a batch that outlives the renderer frees nothing of the GL context
+        HiZBuilder::Shutdown();
+        if (s_Data->ImmediateClusters)
+            RenderBufferPool::Release(s_Data->ImmediateClusters);
         delete s_Data;
         s_Data = nullptr;
     }
@@ -1176,6 +1261,14 @@ void main()
     }
 
     static bool s_ShadowReceiverCulling = true;
+    static bool s_OcclusionCulling = true, s_LightClusterOverlay = false, s_OcclusionOverlay = false;
+
+    void Renderer3D::SetOcclusionCulling(bool enabled) { s_OcclusionCulling = enabled; }
+    bool Renderer3D::IsOcclusionCullingEnabled() { return s_OcclusionCulling; }
+    void Renderer3D::SetLightClusterOverlay(bool enabled) { s_LightClusterOverlay = enabled; }
+    bool Renderer3D::IsLightClusterOverlay() { return s_LightClusterOverlay; }
+    void Renderer3D::SetOcclusionOverlay(bool enabled) { s_OcclusionOverlay = enabled; }
+    bool Renderer3D::IsOcclusionOverlay() { return s_OcclusionOverlay; }
 
     void Renderer3D::SetShadowReceiverCulling(bool enabled) { s_ShadowReceiverCulling = enabled; }
     bool Renderer3D::IsShadowReceiverCullingEnabled() { return s_ShadowReceiverCulling; }
@@ -1438,6 +1531,18 @@ void main()
             std::vector<SurfaceState> States;  // per queued mesh
             std::vector<uint8_t> Visible;      // per queued mesh: inside the camera's frustum
             std::vector<size_t> Transparent;   // the transparent meshes in drawing order
+            // Clustered lights: the grid of this camera, the buffer texture's contents (lights, cluster records, indices)
+            // and, while a pass draws, the buffer texture holding them.
+            LightClusterGrid Clusters;
+            std::vector<glm::uvec4> ClusterData;
+            uint32_t ClusterLights = 0, ClusterBase = 0, IndexBase = 0;
+            uint32_t ClusterTexture = 0;
+            // Occlusion culling: per queued mesh 0 = phase one (drawn untested), 1 = phase two (tested first).
+            bool Occlusion = false;
+            std::vector<uint8_t> Phase;
+            OcclusionHistory* History = nullptr; // the view's (the first scene of a frame graph)
+            HiZBuffer Pyramid;                    // this frame's (the first phase's depth)
+            std::vector<AABB> OverlayCulled, OverlayDrawn; // the occlusion overlay's boxes
         };
         StageState s_Stage;
 
@@ -1567,39 +1672,72 @@ void main()
         return c;
     }
 
-    // The point + spot lights as the shader's uniform arrays (point lights first, at most
-    // MaxLocalLights together).
-    struct LocalLightArrays
+    // The point + spot lights (point lights first, as the scene gave them) clustered for this camera, and the buffer
+    // texture's contents: 3 texels a light, one record per cluster (first index, count), the indices four to a texel.
+    static void PackLightClusters(StageState& st, const SceneEnvironment& env, const glm::mat4& view, const glm::mat4& projection)
     {
-        uint32_t Count = 0;
-        glm::vec4 PosRange[Renderer3D::MaxLocalLights];
-        glm::vec4 Radiance[Renderer3D::MaxLocalLights];
-        glm::vec4 DirCos[Renderer3D::MaxLocalLights];
-    };
-
-    static LocalLightArrays PackLocalLights(const SceneEnvironment& env)
-    {
-        LocalLightArrays out;
+        auto& stats = Renderer::GetStats();
+        st.ClusterData.clear();
+        st.ClusterLights = 0;
+        st.ClusterTexture = 0;
+        const size_t total = std::min<size_t>(env.PointLights.size() + env.SpotLights.size(), Renderer3D::MaxLocalLights);
+        if (total == 0)
+            return;
+        static std::vector<ClusterLight> spheres;
+        spheres.clear();
+        auto emit = [&](const glm::vec3& position, float range, const glm::vec4& radiance, const glm::vec4& dirCos) {
+            const glm::vec4 posRange(position, range);
+            for (const glm::vec4& v : { posRange, radiance, dirCos })
+                st.ClusterData.push_back(glm::floatBitsToUint(v));
+            spheres.push_back({ position, range });
+        };
         for (const PointLight& pl : env.PointLights)
         {
-            if (out.Count == Renderer3D::MaxLocalLights) break;
-            out.PosRange[out.Count] = glm::vec4(pl.Position, pl.Radius);
-            out.Radiance[out.Count] = glm::vec4(pl.Color * pl.Intensity, -1.0f);
-            out.DirCos[out.Count] = glm::vec4(0.0f, 0.0f, 0.0f, -2.0f); // no cone
-            out.Count++;
+            if (spheres.size() == total) break;
+            emit(pl.Position, pl.Radius, glm::vec4(pl.Color * pl.Intensity, -1.0f), glm::vec4(0.0f, 0.0f, 0.0f, -2.0f)); // no cone
         }
         for (const SpotLight& sl : env.SpotLights)
         {
-            if (out.Count == Renderer3D::MaxLocalLights) break;
-            glm::vec2 cosines = Renderer3D::GetSpotCosines(sl.InnerAngle, sl.OuterAngle);
-            float len = glm::length(sl.Direction);
-            glm::vec3 dir = len > 1e-6f ? sl.Direction / len : glm::vec3(0.0f, -1.0f, 0.0f);
-            out.PosRange[out.Count] = glm::vec4(sl.Position, sl.Range);
-            out.Radiance[out.Count] = glm::vec4(sl.Color * sl.Intensity, cosines.x);
-            out.DirCos[out.Count] = glm::vec4(dir, cosines.y);
-            out.Count++;
+            if (spheres.size() == total) break;
+            const glm::vec2 cosines = Renderer3D::GetSpotCosines(sl.InnerAngle, sl.OuterAngle);
+            const float len = glm::length(sl.Direction);
+            const glm::vec3 dir = len > 1e-6f ? sl.Direction / len : glm::vec3(0.0f, -1.0f, 0.0f);
+            emit(sl.Position, sl.Range, glm::vec4(sl.Color * sl.Intensity, cosines.x), glm::vec4(dir, cosines.y));
         }
-        return out;
+        // The indices take what the buffer texture has left after the lights and the cluster records.
+        LightClusterGrid& grid = st.Clusters;
+        const glm::uvec3 dimensions = LightClusterGrid::GetRendererDimensions();
+        grid.SetDimensions(dimensions.x, dimensions.y, dimensions.z);
+        const uint64_t fixedTexels = uint64_t(spheres.size()) * 3 + grid.GetClusterCount();
+        const uint64_t maxTexels = RenderCommand::GetMaxBufferTextureTexels();
+        grid.SetMaxReferences(uint32_t(std::min<uint64_t>(maxTexels > fixedTexels ? (maxTexels - fixedTexels) * 4 : 0, LightClusterGrid::MaxReferences)));
+        grid.Build(view, projection, spheres);
+        st.ClusterLights = uint32_t(spheres.size());
+        st.ClusterBase = uint32_t(st.ClusterData.size());
+        for (uint32_t k = 0; k < grid.GetClusterCount(); k++)
+            st.ClusterData.push_back({ grid.GetOffsets()[k], grid.GetCounts()[k], 0u, 0u });
+        st.IndexBase = uint32_t(st.ClusterData.size());
+        const std::vector<uint32_t>& indices = grid.GetIndices();
+        for (size_t i = 0; i < indices.size(); i += 4)
+        {
+            glm::uvec4 texel(0u);
+            for (size_t k = 0; k < 4 && i + k < indices.size(); k++)
+                texel[int(k)] = indices[i + k];
+            st.ClusterData.push_back(texel);
+        }
+        const LightClusterStats& cs = grid.GetStats();
+        stats.LocalLights += cs.Lights;
+        stats.ClusteredLights += cs.VisibleLights;
+        stats.LightClusterReferences += cs.References;
+        stats.LightClusterMax = std::max(stats.LightClusterMax, cs.MaxPerCluster);
+        stats.LightClusterOverflow += cs.Overflow;
+        stats.LightClusterMilliseconds += float(cs.CPUMilliseconds);
+    }
+
+    // The bytes of the clusters' buffer (a size that changes every frame keeps one description).
+    static RenderGraphBufferDesc LightClusterBufferDesc(const StageState& st)
+    {
+        return { RenderGraphBufferDesc::RoundUp(st.ClusterData.size() * sizeof(glm::uvec4)), RenderGraphBufferFormat::RGBA32UI };
     }
 
     // The directional lights besides the sun as the shader's uniform arrays (no shadows).
@@ -1809,7 +1947,7 @@ void main()
     // The frame's values for every mesh shader: one upload of the ZaminFrame block.
     static void UploadFrameUniforms(const SceneEnvironment& env, const glm::mat4& viewProj, const CascadeData& cascades,
                                     const ShadowSettings& shadowSettings, const SkySettings& skySettings, bool shadows,
-                                    const LocalLightArrays& localLights, const ExtraSunArrays& extraSuns, RenderStatistics& stats)
+                                    const StageState& st, const ExtraSunArrays& extraSuns, RenderStatistics& stats)
     {
         FrameUniforms& f = s_Data->Frame;
         f.ViewProjection = viewProj;
@@ -1821,7 +1959,7 @@ void main()
         f.Camera = glm::vec4(s_Data->CameraPosition, 0.0f);
         f.Shadow = { cascades.Count, cascades.AtlasTiles, (int)shadowSettings.Filter, shadows ? 1 : 0 };
         f.ShadowParams = { shadowSettings.DepthBias, shadowSettings.NormalBias, 1.0f / (float)s_Data->ShadowMapSize, 0.0f };
-        f.Lights = { env.HasSun ? 1 : 0, (int)extraSuns.Count, (int)localLights.Count, 0 };
+        f.Lights = { env.HasSun ? 1 : 0, (int)extraSuns.Count, (int)st.ClusterLights, 0 };
         f.SunDirection = glm::vec4(glm::normalize(env.Sun.Direction), 0.0f);
         f.SunRadiance = glm::vec4(env.Sun.Color * env.Sun.Intensity, 0.0f);
         f.Flags = { env.FogEnabled ? 1 : 0, env.EnvMap ? 1 : 0, 0, 0 };
@@ -1846,16 +1984,16 @@ void main()
             f.ExtraSunDirection[i] = extraSuns.Direction[i];
             f.ExtraSunRadiance[i] = extraSuns.Radiance[i];
         }
-        for (uint32_t i = 0; i < localLights.Count; i++)
-        {
-            f.LightPosRange[i] = localLights.PosRange[i];
-            f.LightRadiance[i] = localLights.Radiance[i];
-            f.LightDirCos[i] = localLights.DirCos[i];
-        }
-        // Uploaded as far as the lights in use go (the shader reads no slot past the counts): the
-        // position and radiance arrays whole, the cone array up to its last used slot.
-        const size_t used = localLights.Count > 0 ? offsetof(FrameUniforms, LightDirCos) + sizeof(glm::vec4) * localLights.Count
-                                                  : offsetof(FrameUniforms, LightPosRange);
+        // The clusters: the shader finds a fragment's from gl_FragCoord (relative to this viewport) and its view depth.
+        const LightClusterGrid& grid = st.Clusters;
+        const bool lights = st.ClusterLights > 0 && st.ClusterTexture != 0;
+        f.Clusters = { (int)grid.GetTilesX(), (int)grid.GetTilesY(), (int)grid.GetSlices(), lights ? (int)st.ClusterLights : 0 };
+        f.ClusterBase = { (int)st.ClusterBase, (int)st.IndexBase, 0, 0 };
+        f.ClusterSlices = glm::vec4(grid.GetSliceParameters(), 0.0f);
+        const glm::ivec4 viewport = RenderCommand::GetViewport();
+        f.ClusterViewport = { float(viewport.x), float(viewport.y), 1.0f / float(std::max(1, viewport.z)), 1.0f / float(std::max(1, viewport.w)) };
+        RenderCommand::BindBufferTexture(LightClusterUnit, lights ? st.ClusterTexture : 0);
+        const size_t used = sizeof(FrameUniforms);
         s_Data->FrameUniformBuffer->SetData(&f, (uint32_t)used);
         stats.UniformBufferUploads++;
         stats.UniformBufferBytes += (uint32_t)used;
@@ -1997,6 +2135,11 @@ void main()
 
         // Texture residency: the mip level the visible surfaces' textures need (TextureStreaming).
         NoteStreamedTextures(visible);
+
+        // The point and spot lights into this camera's clusters (uploaded by the "Light clusters" pass).
+        PackLightClusters(st, env, s_Data->View, s_Data->Projection);
+        st.Occlusion = false;
+        st.History = nullptr;
 
         // Transparent surfaces: the order they are drawn in (by priority, back to front), known before anything is drawn.
         std::vector<Renderer3D::TransparentSortItem> sortItems;
@@ -2201,7 +2344,14 @@ void main()
         }
     }
 
-    static void StageOpaque()
+    static void StageOpaqueMeshes(int phase);
+    static void StageOpaque() { StageOpaqueMeshes(-1); }
+    static void StageOpaqueOccluders() { StageOpaqueMeshes(0); }
+    static void StageOpaqueTested() { StageOpaqueMeshes(1); }
+
+    // The opaque and cutout surfaces: all of them (`phase` -1), or with occlusion culling the ones of one phase (0: drawn
+    // untested, 1: those of the tested ones the depth pyramid did not hide).
+    static void StageOpaqueMeshes(int phase)
     {
         StageState& st = s_Stage;
         [[maybe_unused]] auto& env = s_Data->Environment;
@@ -2221,15 +2371,14 @@ void main()
         // ---------------- main pass
         if (!s_Data->Queue.empty())
         {
-          ZM_PROFILE_SCOPE("Main pass (opaque)");
-          const LocalLightArrays localLights = PackLocalLights(env);
-          const ExtraSunArrays extraSuns = PackExtraSuns(env);
-          UploadFrameUniforms(env, viewProj, cascades, shadowSettings, skySettings, shadows, localLights, extraSuns, stats);
-          for (auto& shader : { s_Data->MeshShader, s_Data->SkinnedMeshShader, s_Data->InstancedMeshShader, s_Data->TerrainShader })
-          {
-              shader->Bind();
-              shader->SetInt("u_DebugView", (int)env.DebugView);
-          }
+            ZM_PROFILE_SCOPE("Main pass (opaque)");
+            const ExtraSunArrays extraSuns = PackExtraSuns(env);
+            UploadFrameUniforms(env, viewProj, cascades, shadowSettings, skySettings, shadows, st, extraSuns, stats);
+            for (auto& shader : { s_Data->MeshShader, s_Data->SkinnedMeshShader, s_Data->InstancedMeshShader, s_Data->TerrainShader })
+            {
+                shader->Bind();
+                shader->SetInt("u_DebugView", (int)env.DebugView);
+            }
             RenderCommand::BindTextureUnit(1, s_Data->ShadowMap->GetDepthAttachmentRendererID());
             (env.EnvMap ? env.EnvMap->GetTexture() : s_Data->WhiteTexture)->Bind(5);
 
@@ -2238,7 +2387,7 @@ void main()
             // filled pass first (colour masked, the cheap flat debug output; the same IDs as the
             // filled picture), its depth is cleared again (the edges stay see-through), and the ID
             // attachment is kept as it is while the edges, the sky and the grid are drawn.
-            if (wireOnly)
+            if (wireOnly && phase <= 0)
             {
                 for (auto& shader : { s_Data->MeshShader, s_Data->SkinnedMeshShader, s_Data->TerrainShader, s_Data->InstancedMeshShader })
                 {
@@ -2275,9 +2424,10 @@ void main()
             {
                 passItems.clear();
                 candidates.clear();
+                const bool phased = phase >= 0 && st.Occlusion;
                 for (size_t i = 0; i < s_Data->Queue.size(); i++)
                 {
-                    if (!visible[i] || states[i].Queue != pass) continue;
+                    if (!visible[i] || states[i].Queue != pass || (phased && st.Phase[i] != uint8_t(phase))) continue;
                     const DrawItem& item = s_Data->Queue[i];
                     passItems.push_back(i);
                     candidates.push_back({ item.MeshRef.get(), &item.Mat, item.MeshRef->IsSkinned() || bool(item.Surface) || bool(item.Foliage) || bool(item.WorldHLOD), states[i].Mirrored });
@@ -2395,6 +2545,7 @@ void main()
         [[maybe_unused]] std::vector<uint8_t>& visible = st.Visible;
         ZM_PROFILE_SCOPE("Transparent surfaces");
         const std::vector<size_t>& transparent = st.Transparent;
+        RenderCommand::BindBufferTexture(LightClusterUnit, st.ClusterLights > 0 ? st.ClusterTexture : 0);
         if (!transparent.empty())
         {
             RenderCommand::SetBlendMode(BlendMode::Premultiplied);
@@ -2402,6 +2553,8 @@ void main()
             RenderCommand::SetWireframe(wireOnly);
             for (size_t index : transparent)
             {
+                if (!visible[index])
+                    continue; // hidden by occlusion culling
                 const DrawItem& item = s_Data->Queue[index];
                 const SurfaceState& state = states[index];
                 stats.TransparentCount++;
@@ -2564,8 +2717,212 @@ void main()
         RenderCommand::SetDepthWrite(true);
     }
 
-    // A view's frame graph is recording (ViewFrame): the scene's passes go into it - its shadows, opaque surfaces, motion
-    // vectors, sky, the editor grid and its transparent surfaces - and draw when the graph runs. False: draw now.
+    // Occlusion culling, at recording: whether this scene runs the two phases, and each queued mesh's phase - 0 drawn
+    // first without a test (the occluders: what the view's last depth pyramid shows, or without one the meshes that are
+    // big on the screen and terrain), 1 tested against this frame's pyramid first (foliage, HLOD proxies, transparent
+    // surfaces and what the last pyramid hid). Any split is correct (phase two's test decides); a good one culls more.
+    static void ClassifyOcclusion(StageState& st, OcclusionHistory* history)
+    {
+        st.Occlusion = false;
+        st.History = nullptr;
+        st.OverlayCulled.clear();
+        st.OverlayDrawn.clear();
+        if (!s_OcclusionCulling || !st.Culling || st.WireOnly)
+            return;
+        const auto& queue = s_Data->Queue;
+        uint32_t candidates = 0;
+        for (size_t i = 0; i < queue.size(); i++)
+            candidates += st.Visible[i] ? 1 : 0;
+        if (candidates < Renderer3D::MinOcclusionCandidates)
+            return;
+        st.Occlusion = true;
+        st.History = history;
+        auto& stats = Renderer::GetStats();
+        stats.OcclusionCandidates += candidates;
+        const bool previous = history && history->Previous.IsValid();
+        const glm::mat4& projection = s_Data->Projection;
+        const bool perspective = projection[3][3] == 0.0f;
+        const float scaleY = std::abs(projection[1][1]);
+        const glm::vec3 eye = s_Data->CameraPosition;
+        st.Phase.assign(queue.size(), 1);
+        for (size_t i = 0; i < queue.size(); i++)
+        {
+            if (!st.Visible[i])
+                continue;
+            const DrawItem& item = queue[i];
+            if (item.Foliage || item.WorldHLOD || st.States[i].Queue == SurfaceState::Pass::Transparent)
+                continue; // tested (one proxy / cell at a time where it has them)
+            // The last pyramid's answer; where it has none (off its picture: after a turn, or none at all) the size on the screen.
+            const HiZBuffer::Result last = previous ? history->Previous.Test(item.WorldBounds, history->ViewProjection) : HiZBuffer::Result::Unknown;
+            bool occluder;
+            if (item.Surface)
+                occluder = true;
+            else if (last != HiZBuffer::Result::Unknown)
+                occluder = last == HiZBuffer::Result::Visible;
+            else
+            {
+                const glm::vec3 center = item.WorldBounds.GetCenter();
+                const float radius = glm::length(item.WorldBounds.GetExtents());
+                const float distance = glm::length(center - eye);
+                occluder = distance < radius * 1.5f || radius * scaleY / (perspective ? distance : 1.0f) > 0.1f;
+            }
+            st.Phase[i] = occluder ? 0 : 1;
+            stats.OcclusionOccluders += occluder ? 1 : 0;
+        }
+    }
+
+    // Phase two's test, after the depth pyramid of phase one was made (`pyramid`: it could be).
+    static void TestOcclusion(StageState& st, bool pyramid)
+    {
+        auto& stats = Renderer::GetStats();
+        const auto& queue = s_Data->Queue;
+        const bool overlay = s_OcclusionOverlay;
+        struct Context
+        {
+            const HiZBuffer* Pyramid;
+            const glm::mat4* ViewProjection;
+            std::vector<AABB>* Culled;
+        };
+        const Context context{ &st.Pyramid, &st.ViewProj, overlay ? &st.OverlayCulled : nullptr };
+        auto hidden = [](const AABB& box, const void* data) {
+            const Context& c = *static_cast<const Context*>(data);
+            const bool occluded = c.Pyramid->IsOccluded(box, *c.ViewProjection);
+            if (occluded && c.Culled)
+                c.Culled->push_back(box);
+            return occluded;
+        };
+        for (size_t i = 0; i < queue.size(); i++)
+        {
+            if (!st.Visible[i] || st.Phase[i] != 1)
+                continue;
+            const DrawItem& item = queue[i];
+            if (!pyramid)
+                continue; // no pyramid this frame: everything is drawn
+            if (item.WorldHLOD)
+            {
+                stats.OcclusionCulledProxies += item.WorldHLOD->RemoveHidden(hidden, &context);
+                if (item.WorldHLOD->GetStats().Drawn == 0)
+                    st.Visible[i] = 0;
+                continue;
+            }
+            if (item.Foliage && item.FoliageLOD == 2)
+            {
+                stats.OcclusionCulledProxies += item.Foliage->RemoveHiddenHLODCells(hidden, &context);
+                continue;
+            }
+            stats.OcclusionTested++;
+            if (st.Pyramid.IsOccluded(item.WorldBounds, st.ViewProj))
+            {
+                st.Visible[i] = 0;
+                stats.OcclusionCulled++;
+                if (overlay)
+                    st.OverlayCulled.push_back(item.WorldBounds);
+            }
+            else if (overlay)
+                st.OverlayDrawn.push_back(item.WorldBounds);
+        }
+        // The next frame's first phase uses this pyramid.
+        if (pyramid && st.History)
+        {
+            std::swap(st.History->Previous, st.Pyramid);
+            st.History->ViewProjection = st.ViewProj;
+            st.History->Frame++;
+        }
+    }
+
+    // The "Occlusion pyramid" pass: phase one's depth into the pyramid (GPU, read back), then phase two's test.
+    static void RunOcclusionPyramid(RenderGraphContext& ctx, RenderGraphResource scene, RenderGraphResource target)
+    {
+        ZM_PROFILE_SCOPE("Occlusion culling");
+        const auto start = std::chrono::steady_clock::now();
+        StageState& st = s_Stage;
+        Framebuffer* pyramidTarget = ctx.GetFramebuffer(target);
+        const bool built = pyramidTarget &&
+                           HiZBuilder::Build(ctx.GetDepthTexture(scene), ctx.GetWidth(scene), ctx.GetHeight(scene), *pyramidTarget, st.Pyramid);
+        TestOcclusion(st, built);
+        Renderer::GetStats().OcclusionMilliseconds += float(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+    }
+
+    // The editor's occlusion overlay: the tested boxes, red where culled, green where drawn (no depth test).
+    static void DrawOcclusionOverlay(const StageState& st)
+    {
+        RenderCommand::SetColorWrite(1, false);
+        RenderCommand::SetDepthTest(false);
+        Renderer2D::BeginScene(st.ViewProj);
+        auto box = [](const AABB& b, const glm::vec4& color) {
+            for (int k = 0; k < 8; k++)
+                for (int axis : { 1, 2, 4 })
+                    if (!(k & axis))
+                        Renderer2D::DrawLine(b.GetCorner(k), b.GetCorner(k | axis), color);
+        };
+        for (const AABB& b : st.OverlayDrawn)
+            box(b, { 0.1f, 1.0f, 0.2f, 1.0f });
+        for (const AABB& b : st.OverlayCulled)
+            box(b, { 1.0f, 0.1f, 0.05f, 1.0f });
+        Renderer2D::EndScene();
+        RenderCommand::SetDepthTest(true);
+        RenderCommand::SetColorWrite(1, true);
+    }
+
+    // What the heatmap pass needs (copied: it may run after the scene's packet went back).
+    struct HeatmapData
+    {
+        RenderGraphResource Scene, Clusters, Target;
+        glm::ivec4 Dimensions;     // tiles across, up, slices, the first cluster record
+        glm::vec3 Slices, Projection;
+    };
+
+    static void DrawHeatmap(RenderGraphContext& ctx, const HeatmapData& d)
+    {
+        if (!s_Data->HeatmapShader)
+            s_Data->HeatmapShader = Shader::Create("Renderer3D_LightClusterHeatmap", s_FullscreenVS, s_HeatmapFS);
+        const Ref<Shader>& shader = s_Data->HeatmapShader;
+        if (!shader || !shader->IsValid())
+            return;
+        ctx.BindTarget(d.Target);
+        RenderCommand::SetBlendMode(BlendMode::None);
+        RenderCommand::SetDepthTest(false);
+        RenderCommand::SetCullMode(CullMode::None);
+        shader->Bind();
+        shader->SetInt("u_Depth", 0);
+        shader->SetInt("u_LightClusters", (int)LightClusterUnit);
+        shader->SetFloat2("u_InverseSize", { 1.0f / float(std::max(1u, ctx.GetWidth(d.Target))), 1.0f / float(std::max(1u, ctx.GetHeight(d.Target))) });
+        shader->SetFloat3("u_Slices", d.Slices);
+        shader->SetFloat3("u_Projection", d.Projection);
+        shader->SetFloat("u_MaxLights", float(Renderer3D::MaxHeatmapLights));
+        shader->SetFloat4("u_Clusters", glm::vec4(d.Dimensions));
+        RenderCommand::BindTextureUnit(0, ctx.GetDepthTexture(d.Scene));
+        RenderCommand::BindBufferTexture(LightClusterUnit, ctx.GetBufferTexture(d.Clusters));
+        RenderCommand::DrawArrays(3);
+        RenderCommand::SetDepthTest(true);
+        RenderCommand::SetBlendMode(BlendMode::Alpha);
+    }
+
+    // The heatmap blended over the scene's colour (the entity IDs untouched).
+    static void CompositeOverlay(RenderGraphContext& ctx, RenderGraphResource scene, RenderGraphResource overlay)
+    {
+        if (!s_Data->OverlayCompositeShader)
+            s_Data->OverlayCompositeShader = Shader::Create("Renderer3D_OverlayComposite", s_FullscreenVS, s_OverlayCompositeFS);
+        const Ref<Shader>& shader = s_Data->OverlayCompositeShader;
+        if (!shader || !shader->IsValid())
+            return;
+        ctx.BindTarget(scene);
+        RenderCommand::SetColorWrite(1, false);
+        RenderCommand::SetBlendMode(BlendMode::Alpha);
+        RenderCommand::SetDepthTest(false);
+        RenderCommand::SetDepthWrite(false);
+        shader->Bind();
+        shader->SetInt("u_Overlay", 0);
+        RenderCommand::BindTextureUnit(0, ctx.GetTexture(overlay));
+        RenderCommand::DrawArrays(3);
+        RenderCommand::SetDepthWrite(true);
+        RenderCommand::SetDepthTest(true);
+        RenderCommand::SetColorWrite(1, true);
+    }
+
+    // A view's frame graph is recording (ViewFrame): the scene's passes go into it - its light clusters, shadows, opaque
+    // surfaces (in two phases around the occlusion pyramid when occlusion culling runs), motion vectors, sky, the editor
+    // grid, its transparent surfaces and the editor's debug overlays - and draw when the graph runs. False: draw now.
     static bool RecordScenePasses()
     {
         FrameRecording* rec = FrameRecording::GetActive();
@@ -2594,6 +2951,9 @@ void main()
             packet->Velocity.clear();
             packet->VelocityJoints.clear();
         }
+        if (hasQueue)
+            ClassifyOcclusion(s_Stage, sceneIndex == 0 ? rec->Occlusion : nullptr);
+        const bool occlusion = hasQueue && st.Occlusion;
         RenderGraphResource atlas;
         if (shadows)
         {
@@ -2607,33 +2967,68 @@ void main()
             }
             atlas = graph.Import(sceneIndex == 0 ? std::string_view("Shadow atlas") : std::string_view("Shadow atlas (more scenes)"), s_Data->ShadowMap);
         }
+        const bool more = sceneIndex > 0;
+        // The light clusters: a buffer the opaque and transparent passes (and the heatmap) read.
+        RenderGraphResource clusters;
+        HeatmapData heatmap{};
+        if (hasQueue && st.ClusterLights > 0)
+        {
+            clusters = graph.CreateBuffer(more ? "Light clusters (more scenes)" : "Light clusters", LightClusterBufferDesc(st));
+            const LightClusterGrid& g = st.Clusters;
+            heatmap.Dimensions = { (int)g.GetTilesX(), (int)g.GetTilesY(), (int)g.GetSlices(), (int)st.ClusterBase };
+            heatmap.Slices = g.GetSliceParameters();
+            heatmap.Projection = { s_Data->Projection[2][2], s_Data->Projection[3][2], s_Data->Projection[3][3] == 0.0f ? 1.0f : 0.0f };
+        }
+        const bool clusterOverlay = clusters.IsValid() && !more && s_LightClusterOverlay;
+        const bool occlusionOverlay = occlusion && !more && s_OcclusionOverlay;
         SwapPacket(*packet); // the scene moves into the packet; the renderer is free for the next one
         const RenderGraphResource scene = rec->SceneTarget;
-        const bool more = sceneIndex > 0;
+        if (clusters.IsValid())
+        {
+            struct UploadData
+            {
+                ScenePacket* Packet;
+                RenderGraphResource Buffer;
+            };
+            const UploadData d{ packet, clusters };
+            graph.AddPass(
+                more ? "Light clusters (more scenes)" : "Light clusters", [&](RenderGraphBuilder& b) { b.Write(d.Buffer); },
+                [d](RenderGraphContext& ctx) {
+                const std::vector<glm::uvec4>& data = d.Packet->Stage.ClusterData;
+                ctx.UploadBuffer(d.Buffer, data.data(), data.size() * sizeof(glm::uvec4));
+            });
+        }
         struct Stage
         {
             ScenePacket* Packet;
             void (*Run)();
+            RenderGraphResource Clusters;
         };
-        auto stagePass = [&](const char* name, const char* moreName, void (*run)(), bool readsAtlas) {
-            const Stage d{ packet, run };
+        auto stagePass = [&](const char* name, const char* moreName, void (*run)(), bool readsAtlas, bool readsClusters,
+                             RenderGraphResource after = {}) {
+            const Stage d{ packet, run, readsClusters ? clusters : RenderGraphResource{} };
             graph.AddPass(
                 more ? moreName : name,
                 [&](RenderGraphBuilder& b) {
                 if (readsAtlas && atlas.IsValid())
                     b.Read(atlas);
+                if (d.Clusters.IsValid())
+                    b.Read(d.Clusters);
+                if (after.IsValid())
+                    b.Read(after);
                 b.ReadWrite(scene);
             },
                 [d, scene](RenderGraphContext& ctx) {
                 ctx.BindTarget(scene);
                 SwapPacket(*d.Packet);
+                s_Stage.ClusterTexture = d.Clusters.IsValid() ? ctx.GetBufferTexture(d.Clusters) : 0;
                 d.Run();
                 SwapPacket(*d.Packet);
             });
         };
         if (shadows)
         {
-            const Stage d{ packet, &StageShadows };
+            const Stage d{ packet, &StageShadows, {} };
             graph.AddPass(
                 more ? "Shadows (more scenes)" : "Shadows", [&](RenderGraphBuilder& b) { b.Write(atlas); },
                 [d](RenderGraphContext&) {
@@ -2643,8 +3038,35 @@ void main()
                 SwapPacket(*d.Packet);
             });
         }
-        if (hasQueue)
-            stagePass("Opaque", "Opaque (more scenes)", &StageOpaque, true);
+        if (occlusion)
+        {
+            // Phase one, the depth pyramid of what it drew (and phase two's test), phase two.
+            stagePass("Opaque", "Opaque (more scenes)", &StageOpaqueOccluders, true, true);
+            const RenderGraphTargetDesc& sceneDesc = graph.GetDesc(scene);
+            const glm::uvec2 size = HiZBuffer::GetBaseSize(sceneDesc.Width, sceneDesc.Height);
+            const RenderGraphResource pyramid = graph.CreateTarget(more ? "Occlusion pyramid (more scenes)" : "Occlusion pyramid",
+                                                                   RenderGraphTargetDesc::Color(std::max(1u, size.x), std::max(1u, size.y), FramebufferTextureFormat::R32F));
+            struct PyramidData
+            {
+                ScenePacket* Packet;
+                RenderGraphResource Scene, Target;
+            };
+            const PyramidData d{ packet, scene, pyramid };
+            graph.AddPass(
+                more ? "Occlusion pyramid (more scenes)" : "Occlusion pyramid",
+                [&](RenderGraphBuilder& b) {
+                b.Read(d.Scene);
+                b.Write(d.Target);
+            },
+                [d](RenderGraphContext& ctx) {
+                SwapPacket(*d.Packet);
+                RunOcclusionPyramid(ctx, d.Scene, d.Target);
+                SwapPacket(*d.Packet);
+            });
+            stagePass("Opaque (occlusion tested)", "Opaque (occlusion tested, more scenes)", &StageOpaqueTested, true, true, pyramid);
+        }
+        else if (hasQueue)
+            stagePass("Opaque", "Opaque (more scenes)", &StageOpaque, true, true);
         if (velocity)
         {
             struct VelocityData
@@ -2668,26 +3090,77 @@ void main()
             rec->VelocityWritten = true;
         }
         if (sky)
-            stagePass("Sky", "Sky (more scenes)", &StageSky, false);
+            stagePass("Sky", "Sky (more scenes)", &StageSky, false, false);
         if (grid)
-            stagePass("Editor grid", "Editor grid (more scenes)", &StageGrid, false);
-        // The last pass of the scene also hands the packet back.
-        const Stage last{ packet, &StageTransparent };
+            stagePass("Editor grid", "Editor grid (more scenes)", &StageGrid, false, false);
+        // The transparent pass also hands the packet back (unless the occlusion overlay, which reads it, comes after).
+        struct Last
+        {
+            ScenePacket* Packet;
+            RenderGraphResource Clusters;
+            bool Release;
+        };
+        const Last last{ packet, clusters, !occlusionOverlay };
         graph.AddPass(
             more ? "Transparent (more scenes)" : "Transparent",
             [&](RenderGraphBuilder& b) {
             if (atlas.IsValid())
                 b.Read(atlas);
+            if (last.Clusters.IsValid())
+                b.Read(last.Clusters);
             b.ReadWrite(scene);
         },
             [last, scene](RenderGraphContext& ctx) {
             ctx.BindTarget(scene);
             SwapPacket(*last.Packet);
-            last.Run();
+            s_Stage.ClusterTexture = last.Clusters.IsValid() ? ctx.GetBufferTexture(last.Clusters) : 0;
+            StageTransparent();
             FinishStages();
             SwapPacket(*last.Packet);
-            last.Packet->InUse = false;
+            if (last.Release)
+                last.Packet->InUse = false;
         });
+        // The editor's debug views (the first scene only): the light cluster heatmap - a target of its own, there while the
+        // overlay is on or the Render Graph window's viewer shows it - and the occlusion overlay.
+        const bool heatmapViewed = RenderGraphDebug::HasView() && RenderGraphDebug::GetViewResource() == "Light cluster heatmap";
+        if (clusters.IsValid() && !more && (clusterOverlay || heatmapViewed))
+        {
+            heatmap.Scene = scene;
+            heatmap.Clusters = clusters;
+            const RenderGraphTargetDesc& sceneDesc = graph.GetDesc(scene);
+            heatmap.Target = graph.CreateTarget("Light cluster heatmap", RenderGraphTargetDesc::Color(std::max(1u, sceneDesc.Width), std::max(1u, sceneDesc.Height),
+                                                                                                      FramebufferTextureFormat::RGBA8));
+            graph.AddPass(
+                "Light cluster heatmap",
+                [&](RenderGraphBuilder& b) {
+                b.Read(heatmap.Scene);
+                b.Read(heatmap.Clusters);
+                b.Write(heatmap.Target);
+            },
+                [heatmap](RenderGraphContext& ctx) { DrawHeatmap(ctx, heatmap); });
+            if (clusterOverlay)
+            {
+                const RenderGraphResource overlay = heatmap.Target;
+                graph.AddPass(
+                    "Light cluster overlay",
+                    [&](RenderGraphBuilder& b) {
+                    b.Read(overlay);
+                    b.ReadWrite(scene);
+                },
+                    [scene, overlay](RenderGraphContext& ctx) { CompositeOverlay(ctx, scene, overlay); });
+            }
+        }
+        if (occlusionOverlay)
+        {
+            ScenePacket* p = packet;
+            graph.AddPass(
+                "Occlusion overlay", [&](RenderGraphBuilder& b) { b.ReadWrite(scene); },
+                [p, scene](RenderGraphContext& ctx) {
+                ctx.BindTarget(scene);
+                DrawOcclusionOverlay(p->Stage);
+                p->InUse = false;
+            });
+        }
         return true;
     }
 
@@ -2696,6 +3169,20 @@ void main()
         PrepareStages();
         if (RecordScenePasses())
             return; // a view's frame graph draws it (ViewFrame)
+        // Drawn at once (no frame graph): the light clusters into the renderer's own buffer.
+        StageState& st = s_Stage;
+        if (st.ClusterLights > 0)
+        {
+            const RenderGraphBufferDesc desc = LightClusterBufferDesc(st);
+            if (!s_Data->ImmediateClusters || !(s_Data->ImmediateClusters->Desc == desc))
+            {
+                if (s_Data->ImmediateClusters)
+                    RenderBufferPool::Release(s_Data->ImmediateClusters);
+                s_Data->ImmediateClusters = RenderBufferPool::Acquire(desc);
+            }
+            s_Data->ImmediateClusters->Upload(st.ClusterData.data(), st.ClusterData.size() * sizeof(glm::uvec4));
+            st.ClusterTexture = s_Data->ImmediateClusters->Texture;
+        }
         StageShadows();
         StageOpaque();
         StageSky();

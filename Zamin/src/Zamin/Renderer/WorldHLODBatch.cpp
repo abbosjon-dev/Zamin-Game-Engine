@@ -241,20 +241,56 @@ namespace Zamin {
             {
                 page.Counts[level].clear();
                 page.Offsets[level].clear();
+                page.Entries[level].clear();
             }
         m_Stats.Visible = m_Stats.Drawn = m_Stats.Triangles = 0;
-        for (const auto& e : m_Entries)
+        for (size_t index = 0; index < m_Entries.size(); index++)
         {
+            const auto& e = m_Entries[index];
             if (!e.Used || !e.Fade) continue;
             ++m_Stats.Visible;
             if (!frustum.Intersects(AABB{ e.Bounds.Min + shift, e.Bounds.Max + shift })) continue;
             auto& page = m_Pages[e.Page];
             page.Counts[e.Fade].push_back(int(e.Indices.Count));
             page.Offsets[e.Fade].push_back((const void*)(uintptr_t(e.Indices.First) * 4));
+            page.Entries[e.Fade].push_back(uint32_t(index));
             ++m_Stats.Drawn;
             m_Stats.Triangles += e.Indices.Count / 3;
         }
     }
+    uint32_t WorldHLODBatch::RemoveHidden(bool (*hidden)(const AABB& bounds, const void* context), const void* context)
+    {
+        const glm::vec3 shift(m_Anchor - m_Origin);
+        uint32_t removed = 0;
+        for (auto& page : m_Pages)
+            for (uint32_t level = 0; level <= FadeLevels; ++level)
+            {
+                auto& counts = page.Counts[level];
+                auto& offsets = page.Offsets[level];
+                auto& entries = page.Entries[level];
+                size_t kept = 0;
+                for (size_t k = 0; k < entries.size(); ++k)
+                {
+                    const Entry& e = m_Entries[entries[k]];
+                    if (hidden(AABB{ e.Bounds.Min + shift, e.Bounds.Max + shift }, context))
+                    {
+                        ++removed;
+                        --m_Stats.Drawn;
+                        m_Stats.Triangles -= e.Indices.Count / 3;
+                        continue;
+                    }
+                    counts[kept] = counts[k];
+                    offsets[kept] = offsets[k];
+                    entries[kept] = entries[k];
+                    ++kept;
+                }
+                counts.resize(kept);
+                offsets.resize(kept);
+                entries.resize(kept);
+            }
+        return removed;
+    }
+
     uint32_t WorldHLODBatch::Draw(Shader& shader)
     {
         uint32_t draws = 0;

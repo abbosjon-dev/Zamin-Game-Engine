@@ -54,6 +54,7 @@ namespace Zamin {
         m_Record.SceneTarget = m_SceneTarget;
         m_Record.Velocity = m_Velocity;
         m_Record.Temporal = m_Velocity.IsValid() ? &m_Temporal : nullptr;
+        m_Record.Occlusion = &m_Occlusion;
         m_Record.Jitter = m_TemporalRequested;
         m_Record.RenderSize = renderSize;
         m_Record.OutputSize = m_OutputSize;
@@ -151,6 +152,7 @@ namespace Zamin {
     void ViewFrame::ResetHistory()
     {
         m_Temporal.Reset();
+        m_Occlusion.Reset();
         m_PostHistory.Reset();
     }
 

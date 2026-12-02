@@ -94,10 +94,10 @@ namespace Zamin {
         }
     }
 
-    bool HiZBuffer::IsOccluded(const AABB& box, const glm::mat4& viewProjection) const
+    HiZBuffer::Result HiZBuffer::Test(const AABB& box, const glm::mat4& viewProjection) const
     {
         if (m_Levels.empty() || !box.IsValid())
-            return false;
+            return Result::Unknown;
         // The box's corners on the screen (double: the corners of a far box differ in the 7th digit of their depth).
         const glm::dmat4 m(viewProjection);
         glm::dvec2 lo(std::numeric_limits<double>::max()), hi(-std::numeric_limits<double>::max());
@@ -107,14 +107,14 @@ namespace Zamin {
             const glm::dvec4 clip = m * glm::dvec4(glm::dvec3(box.GetCorner(k)), 1.0);
             // At or behind the near plane: the box reaches the camera, nothing can be said.
             if (!(clip.w > 1e-6) || clip.z < -clip.w)
-                return false;
+                return Result::Unknown;
             const glm::dvec3 ndc = glm::dvec3(clip) / clip.w;
             lo = glm::min(lo, glm::dvec2(ndc));
             hi = glm::max(hi, glm::dvec2(ndc));
             nearest = std::min(nearest, ndc.z * 0.5 + 0.5);
         }
         if (hi.x < -1.0 || hi.y < -1.0 || lo.x > 1.0 || lo.y > 1.0)
-            return false; // off the picture: the frustum test's business
+            return Result::Unknown; // off the picture: the frustum test's business
         // The pixels whose centres the box can cover, one more on every side.
         const double w = m_PixelWidth, h = m_PixelHeight;
         const int px0 = std::max(0, int(std::floor((lo.x * 0.5 + 0.5) * w)) - 1);
@@ -122,7 +122,7 @@ namespace Zamin {
         const int px1 = std::min(int(m_PixelWidth) - 1, int(std::ceil((hi.x * 0.5 + 0.5) * w)) + 1);
         const int py1 = std::min(int(m_PixelHeight) - 1, int(std::ceil((hi.y * 0.5 + 0.5) * h)) + 1);
         if (px1 < px0 || py1 < py0)
-            return false;
+            return Result::Unknown;
         // The level where the rectangle spans at most 4 x 4 texels.
         uint32_t x0 = uint32_t(px0) / Downsample, x1 = uint32_t(px1) / Downsample;
         uint32_t y0 = uint32_t(py0) / Downsample, y1 = uint32_t(py1) / Downsample;
@@ -139,7 +139,7 @@ namespace Zamin {
         for (uint32_t y = y0; y <= std::min(y1, size.y - 1); y++)
             for (uint32_t x = x0; x <= std::min(x1, size.x - 1); x++)
                 farthest = std::max(farthest, texels[size_t(y) * size.x + x]);
-        return nearest > double(farthest) + DepthEpsilon;
+        return nearest > double(farthest) + DepthEpsilon ? Result::Occluded : Result::Visible;
     }
 
     // ------------------------------------------------------------------ level 0 on the GPU

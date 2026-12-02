@@ -42,7 +42,14 @@ namespace Zamin {
         /// True only when every pixel the box can cover already holds something nearer than the box's nearest point:
         /// the box (and whatever is inside it) cannot be seen. A box crossing the near plane or behind the camera, or
         /// outside the picture, is never occluded. `viewProjection` must be the camera the depth was drawn with.
-        bool IsOccluded(const AABB& box, const glm::mat4& viewProjection) const;
+        bool IsOccluded(const AABB& box, const glm::mat4& viewProjection) const { return Test(box, viewProjection) == Result::Occluded; }
+        enum class Result : uint8_t
+        {
+            Unknown,  ///< the box crosses the near plane, is behind the camera or off the picture (no pyramid, an invalid box)
+            Visible,  ///< some pixel it can cover holds something farther
+            Occluded, ///< every pixel it can cover holds something nearer
+        };
+        Result Test(const AABB& box, const glm::mat4& viewProjection) const;
 
         uint32_t GetPixelWidth() const { return m_PixelWidth; }
         uint32_t GetPixelHeight() const { return m_PixelHeight; }

@@ -928,6 +928,8 @@ namespace Zamin {
             }
             if (m_Pending && m_FromFile)
                 TextureStreaming::NoteHole();
+            else if (m_StreamIndex >= 0)
+                TextureStreaming::NoteBound(this);
             glBindTexture(GL_TEXTURE_2D, m_Pending ? PlaceholderTexture() : (m_RendererID ? m_RendererID : MissingTexture()));
         }
 

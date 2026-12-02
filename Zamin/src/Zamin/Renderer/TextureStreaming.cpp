@@ -201,7 +201,7 @@ namespace Zamin {
             uint32_t Held = 0;
             float FrameCoverage = 0.0f, Coverage = 0.0f, Priority = 0.0f;
             uint64_t LastSeen = 0;
-            bool Pinned = false, InFlight = false, Failed = false, Live = false, Finer = false;
+            bool Pinned = false, InFlight = false, Failed = false, Live = false, Finer = false, Bound = false;
         };
 
         struct State
@@ -368,6 +368,12 @@ namespace Zamin {
         e.FrameCoverage += std::max(0.0f, coverage);
     }
 
+    void TextureStreaming::NoteBound(const Texture2D* texture)
+    {
+        if (texture && texture->m_StreamIndex >= 0)
+            S().Entries[size_t(texture->m_StreamIndex)].Bound = true;
+    }
+
     void TextureStreaming::NoteQuad(const Texture2D* texture, const glm::mat4& transform, const glm::mat4& viewProjection, const glm::vec2& viewportSize,
                                     const glm::vec2& uvSpan)
     {
@@ -416,9 +422,12 @@ namespace Zamin {
             live.push_back(i);
             if (!consumeNotes)
                 continue;
-            const bool seen = e.FrameWanted != 255;
-            // (levels the quality level skips are never sampled: never wanted either)
-            const uint8_t frameWanted = seen ? std::clamp(std::max(e.FrameWanted, skipped), e.Top, e.Min) : e.Min;
+            // Drawn with a size: the level it asked for; drawn without one (bound only): its finest; not drawn: its
+            // minimum. (Levels the quality level skips are never sampled: never wanted either.)
+            const bool seen = e.FrameWanted != 255 || e.Bound;
+            const uint8_t asked = e.FrameWanted != 255 ? e.FrameWanted : e.Top;
+            const uint8_t frameWanted = seen ? std::clamp(std::max(asked, skipped), e.Top, e.Min) : e.Min;
+            e.Bound = false;
             e.LastFrameWanted = frameWanted;
             if (seen)
             {

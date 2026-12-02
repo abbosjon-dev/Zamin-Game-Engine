@@ -2,6 +2,7 @@
 #include "AssetInspectorPanel.h"
 #include "TextureResidencyPanel.h"
 #include <Zamin/Asset/ImportSettingsHistory.h>
+#include <Zamin/Renderer/TextureStreaming.h>
 #include "ContentBrowserPanel.h"
 #include "SceneHierarchyPanel.h"
 #include "../AssetUsageCache.h"
@@ -945,6 +946,9 @@ namespace Zamin {
                                       dark ? IM_COL32(60, 62, 68, 255) : IM_COL32(85, 88, 95, 255));
                 }
         }
+        // (a streamed texture: the preview asks for the mip its size on screen needs)
+        TextureStreaming::NoteTexelRatio(shown.get(), std::max(float(shown->GetWidth()) / std::max(1.0f, size.x), float(shown->GetHeight()) / std::max(1.0f, size.y)),
+                                         0.05f);
         ImGui::Image((ImTextureID)(uintptr_t)shown->GetRendererID(), size, ImVec2(0, 1), ImVec2(1, 0));
         // The texel under the mouse.
         // (Decoded on the first hover only for images up to 2048 x 2048: a bigger one would stall.)

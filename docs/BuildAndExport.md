@@ -330,35 +330,58 @@ After the assets are copied the export **cooks** the textures the game takes (`E
 the `.zproject` `"Export"` → `"Cook"` section, defaults shown):
 
 ```json
-"Cook": { "Enabled": true, "Compress": true, "MaxTextureSize": 0, "MatchQuality": true, "Always": false }
+"Cook": { "Enabled": true, "Compress": true, "MaxTextureSize": 0, "MatchQuality": true, "Always": false, "GPUCompression": true }
 ```
 
 1. **Sprite atlases** (`.zatlas`) whose sources changed since the page was built are packed again into the export's
    copy of the page (the project is not touched); `cook-manifest.json` gets every atlas page with its sprites'
    rectangles and UVs (the UV remap table).
-2. Every 8-bit image (`.png .jpg .jpeg .tga .bmp`; HDR stays as it is) is decoded and written as **ZTEX**
-   (`Asset/TextureCook.h`): rows already in OpenGL order, per-row prediction (none / left / up / average) and deflate.
-   Textures sampled by UV alone (mip-mapped, linear, without sprite frames - frames and 9-slice borders are pixel
-   rectangles) are halved down to `MaxTextureSize`, and with `MatchQuality` by the mip levels **every** quality level
-   skips (Project settings > Quality, texture quality): those levels are never shown, so they are baked out and the
-   cooked file says how many; the runtime then skips that many fewer, and the game looks the same.
-3. The cooked file **replaces the source at its asset path** when it is smaller, when it was resized, or always with
+2. Every 8-bit image (`.png .jpg .jpeg .tga .bmp`; HDR stays as it is) is decoded and written as a **ZTEX version 2
+   mip chain** (`Asset/TextureCook.h`): the whole chain of 2x2 box-filtered levels (one level for a texture without
+   mipmaps), each level stored on its own in the texture's GPU format and listed in a level table, so the runtime reads
+   exactly the levels it streams in (texture residency, [Rendering.md](Rendering.md#texture-residency)) without decoding
+   the rest. The **format** comes from the texture's import setting *Compression* (`.zmeta` `"Compression"`):
+   - `Auto` (the default): **BC1** for opaque colour (4 bits a texel: an eighth of RGBA8), **BC3** with alpha,
+     **BC4** for one channel - for mip-mapped, linearly filtered textures; pixel art (nearest filtering) and textures
+     without mipmaps stay lossless (R8 / RGB8 / RGBA8);
+   - `None`: lossless; `BC1` / `BC3` / `BC4` / `BC5` (two channels): that format whatever the texture is.
+
+   The blocks are encoded with [stb_dxt](https://github.com/nothings/stb) (public domain / MIT, already fetched with
+   stb; `Asset/TextureCompress.h`, its high-quality mode); uncompressed levels keep the per-row prediction and deflate of
+   version 1, block levels are deflated when that is smaller. `"GPUCompression": false` stores every texture lossless.
+   BC7 / ETC2 / ASTC are not produced (no encoder that is both fast enough and easy to vendor; desktop Linux GPUs and
+   Mesa all take S3TC / RGTC). A GPU without S3TC gets the blocks decoded to RGBA8 by the loader.
+3. **Size limits**: the levels larger than the texture's own *Max size* (`"MaxSize"`) are left out of the chain; for
+   textures sampled by UV alone (mip-mapped, linear, without sprite frames - frames and 9-slice borders are pixel
+   rectangles) also those above `MaxTextureSize` and, with `MatchQuality`, the levels **every** quality level skips
+   (Project settings > Quality, texture quality: never shown). The chain keeps the source's size as the texture's logical
+   size (mip 0) and says which level it starts at, so sprites, UVs and pixel sizes are the same in the editor and the
+   game.
+4. The cooked file **replaces the source at its asset path** when it is smaller, when it was resized, when it is
+   block-compressed (its GPU memory is a quarter to an eighth even when the file is not smaller) or always with
    `"Always": true`; otherwise the source stays (`"kept"`). Every reference, the asset registry and every file check of
-   the game stay valid; the texture loader, `Image::Load` and the streaming stager recognise the `ZTEX` header and read
-   the cooked pixels. The editor never sees cooked files - it works from the sources.
-4. **The cook cache** (`<project>/Build/CookCache/<key>.ztex`): the key is the source's content hash (FNV-1a 64 of its
-   bytes) with the settings that change the output and the format version. An unchanged texture is not cooked again on
-   the next export (`"CacheHit"`); a changed source, a changed setting or a damaged cache entry is cooked again.
-5. The **Export report** lists every texture (cooked / kept / failed, the sizes before and after, the pixel size and
+   the game stay valid; the texture loader, `Image::Load`, the streaming stager and texture residency recognise the
+   `ZTEX` header (version 1 files of older exports still load). The editor never sees cooked files - it works from the
+   sources.
+5. **The cook cache** (`<project>/Build/CookCache/<key>.ztex`): the key is the source's content hash (FNV-1a 64 of its
+   bytes) with every setting that changes the output (the project's cook settings, the texture's mipmaps, filter,
+   max size and compression) and the format version. An unchanged texture is not cooked again on the next export
+   (`"CacheHit"`); a changed source, a changed setting or a damaged cache entry (every level is read back) is cooked
+   again.
+6. The **Export report** lists every texture (cooked / kept / failed, the sizes before and after, the pixel size and
    where it came from, cache hits) and the time; `export-report.txt` has the same table, `Game/cook-manifest.json`
-   the cook settings, the textures and the atlas table.
+   the cook settings, the textures - each with its GPU `"Format"`, the `"Levels"` stored and its exact `"GPUBytes"` -
+   and the atlas table.
 
 `Tests/cook_export_test.sh` exports `Projects/StreamingWorkshop` (which sets `MaxTextureSize` 256 and `Always`), runs
 the exported Player through `Tests/export_test.sh` (benchmark frames, a screenshot, a move to another folder) and checks
 the cook: the 512 px terrain textures halved, the atlas page cooked, ZTEX files at their paths, the atlas's source
 sprites left out, the tiles exported, a second export served entirely from the cook cache, and the report window.
-V1 limits: lossless only (no GPU block compression such as BC/ASTC yet), one page per atlas, the cooked format is read
-by this engine version only (a format change cooks again).
+`Tests/texture_residency_test.py` (ctest `TextureResidency`) exports `Projects/TextureResidency3D`: all 15 textures of
+2048 px become BC1 chains of 12 levels, 2 796 216 GPU bytes each (16.8 MB as RGB8 in the editor), and the exported game
+stays within its Low level's 32 MiB texture budget. Limits: one page per atlas; the cooked format is read by this
+engine version only (a format change cooks again); BC encoding is single-threaded per texture (the cook runs four
+textures at once).
 
 ### Graph cook (Visual Script bytecode)
 

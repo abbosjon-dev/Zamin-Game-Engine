@@ -102,6 +102,9 @@ namespace Zamin {
         /// `texelsPerPixel` texels of `texture` (along its denser axis) fall on one screen pixel where it was drawn this
         /// frame; `coverage` is its share of the screen (priority). Nothing for a texture that does not stream.
         static void NoteTexelRatio(const Texture2D* texture, float texelsPerPixel, float coverage);
+        /// A streamed texture was bound for drawing (Texture2D::Bind): one no renderer gave a size for this frame
+        /// (particles, foliage, an HLOD proxy, a custom shader) wants its finest level - as it would without streaming.
+        static void NoteBound(const Texture2D* texture);
         /// The same for a quad (sprite, tile) drawn with `transform` (a unit quad) through `viewProjection` into a
         /// viewport of `viewportSize` pixels, showing `uvSpan` of the texture (its frame's share; x tiling).
         static void NoteQuad(const Texture2D* texture, const glm::mat4& transform, const glm::mat4& viewProjection, const glm::vec2& viewportSize,

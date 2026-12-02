@@ -16,6 +16,7 @@
 //   save                              the scene saved (Ctrl+S)
 //   hash <file.json>                  every file of the project (not the caches) hashed into a JSON object
 //   export <folder>                   the game exported there (the export thread awaited)
+//   remove <path>                     a file or folder of the project removed (a cache: Build/CookCache)
 //   history <file.json>               the Undo history's step names written there
 //   wait <frames> / quit
 #include "EditorLayer.h"
@@ -150,12 +151,12 @@ namespace Zamin {
                     bool ok = true;
                     switch (meta->Type)
                     {
-                        case AssetType::Texture: ok = TextureLibrary::Load(file) != nullptr; break;
-                        case AssetType::Model: ok = Model::Load(file) != nullptr; break;
-                        case AssetType::Material: ok = MaterialLibrary::Load(file) != nullptr; break;
-                        case AssetType::Audio: ok = AudioClip::GetInfo(file).Valid; break;
+                        case AssetType::Texture:         ok = TextureLibrary::Load(file) != nullptr; break;
+                        case AssetType::Model:           ok = Model::Load(file) != nullptr; break;
+                        case AssetType::Material:        ok = MaterialLibrary::Load(file) != nullptr; break;
+                        case AssetType::Audio:           ok = AudioClip::GetInfo(file).Valid; break;
                         case AssetType::SpriteAnimation: ok = SpriteClipLibrary::Load(file) != nullptr; break;
-                        case AssetType::VisualGraph: ok = Visual::ReadGraphJson(file).is_object(); break;
+                        case AssetType::VisualGraph:     ok = Visual::ReadGraphJson(file).is_object(); break;
                         case AssetType::Scene:
                         {
                             Ref<Scene> probe = CreateRef<Scene>();
@@ -286,7 +287,7 @@ namespace Zamin {
             if (!entity || !entity.HasComponent<TerrainComponent>() || m_SceneState != SceneState::Edit)
                 error = "no terrain entity named " + argument.substr(0, comma);
             else if (std::string why; !TerrainTools::ImportHeightmap(entity.GetComponent<TerrainComponent>(),
-                                                                    Project::GetAssetFileSystemPath(argument.substr(comma + 1)), why))
+                                                                     Project::GetAssetFileSystemPath(argument.substr(comma + 1)), why))
                 error = why;
             else
             {
@@ -346,6 +347,19 @@ namespace Zamin {
             if (!m_Exporting && !m_ExportThread.joinable())
                 error = "the export did not start";
             s.Wait = 2; // UpdateContentScript waits while m_Exporting
+        }
+        else if (command == "remove")
+        {
+            // A cache of the project (Build/CookCache ...) removed between steps: a path inside the project only.
+            const fs::path root = Project::GetProjectDirectory();
+            const fs::path target = FileSystem::SafeJoin(root, argument);
+            std::error_code ec;
+            if (target.empty() || argument.empty() || !FileSystem::IsSubPathOnDisk(target, root))
+                error = "not a path inside the project";
+            else
+                fs::remove_all(target, ec);
+            if (ec)
+                error = ec.message();
         }
         else if (command == "quit")
         {

@@ -71,6 +71,20 @@ milestone starts, add a section for it ([CONTRIBUTING.md](CONTRIBUTING.md#9-the-
   the plugin registered before its library closes. The editor's Plugins window (load, unload with keep / strip + undo,
   reload, enable / disable, import), the Plugins menu, the player's runtime plugins, the export of the enabled runtime
   plugins only; the PluginWorkshop sample (Spinner, SpinnerTools), ctest `PluginSystem` and `Tests/plugin_editor_test.py`.
+- **World HLOD and floating origin** (2026-12-02, [docs/Terrain.md](docs/Terrain.md#hlod-proxies-for-unloaded-cells)):
+  - **HLOD proxies**: one baked proxy per cell (terrain subsampled with matching borders, meshes simplified by
+    per-axis vertex clustering, foliage clumps, a colour palette), in versioned, content-hashed `<world>.hlod/*.zhlod`
+    files that report current / stale / missing. The runtime draws them for the cells not loaded within
+    `HLODDistance`, from a reader thread into one paged multi-draw batch with its own budget. A proxy hides only after
+    its cell's import, with a dither fade-out; the gaps are counted.
+  - **Editor and export**: the World panel bakes all / dirty / selected, shows the stats, an HLOD overlay and a preview
+    of the unloaded cells; the export cooks the proxies.
+  - **Floating origin** (`FloatingOriginDistance`): rebasing in whole cells moves every loaded scene's roots, the
+    Jolt / Box2D bodies, world particles, audio, navigation grids and agents, with the `WorldOriginShifted` event.
+  - **Formats**: `.zgraph` format 10 (`Event.WorldOriginShifted`, `World.GetOrigin`) and `.zworld` version 3.
+  - **Tests**: the flythrough now gates HLOD gaps and the rebases inside the streaming CPU time, including a world
+    50 km out; `Tests/WorldHLODTests.cpp` (precision at 50 km with and without rebasing); `Tests/world_editor_test.py`
+    covers the HLOD workflow.
 - **Key chords** read the modifiers held when their key went down (`Zamin/ImGui/KeyChordPress.h`): a Ctrl released in the
   same frame right after the S (xdotool, a quick chord) no longer loses Ctrl+S in the code editor or the other panels.
 

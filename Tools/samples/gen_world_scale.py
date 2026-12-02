@@ -95,9 +95,11 @@ def landmark_scene(cx, cz):
 
 
 def flythrough_graph(centre, radius, speed):
-    """Scripts/Flythrough.zgraph (format 9): the camera circles the world's centre at `speed` m/s facing its way, and
+    """Scripts/Flythrough.zgraph (format 10): the camera circles the world's centre at `speed` m/s facing its way, and
     counts the cells the world loads and unloads (Event.WorldCellLoaded / Unloaded) - World.IsCellLoaded tells whether
-    the cell under it is in."""
+    the cell under it is in. The path is in world coordinates: the scene position is the world position minus
+    World.GetOrigin (the floating origin moves the scene back every FloatingOriginDistance; Event.WorldOriginShifted
+    counts the moves)."""
     nodes, links = [], []
 
     def n(kind, x, y, **inputs):
@@ -126,9 +128,13 @@ def flythrough_graph(centre, radius, speed):
     px, pz = n("Add", 1300, 160, B=centre), n("Add", 1300, 300, B=centre)
     l(rx, "Value", px, "A")
     l(rz, "Value", pz, "A")
-    position = n("MakeVec3", 1560, 200, Y=50)
-    l(px, "Value", position, "X")
-    l(pz, "Value", position, "Z")
+    world = n("MakeVec3", 1560, 200, Y=50)
+    l(px, "Value", world, "X")
+    l(pz, "Value", world, "Z")
+    origin = n("World.GetOrigin", 1560, 330)
+    position = n("SubtractVec3", 1820, 260)
+    l(world, "Value", position, "A")
+    l(origin, "Value", position, "B")
     move = n("SetPosition", 1820, 0)
     l(set_t, "Then", move, "In")
     l(position, "Value", move, "Vector")
@@ -148,7 +154,8 @@ def flythrough_graph(centre, radius, speed):
     set_in = n("Set.Bool", 2340, 0, Name="UnderCellLoaded")
     l(turn, "Then", set_in, "In")
     l(inside, "Value", set_in, "Value")
-    for event, var, y in (("Event.WorldCellLoaded", "Loaded", 700), ("Event.WorldCellUnloaded", "Unloaded", 900)):
+    for event, var, y in (("Event.WorldCellLoaded", "Loaded", 700), ("Event.WorldCellUnloaded", "Unloaded", 900),
+                          ("Event.WorldOriginShifted", "Rebases", 1100)):
         e = n(event, 0, y)
         get = n("Get.Number", 260, y + 120, Name=var)
         inc = n("Add", 520, y + 120, B=1)
@@ -156,9 +163,10 @@ def flythrough_graph(centre, radius, speed):
         st = n("Set.Number", 780, y, Name=var)
         l(e, "Then", st, "In")
         l(inc, "Value", st, "Value")
-    return {"Format": "Zamin.VisualGraph", "Version": 9, "Nodes": nodes, "Links": links,
+    return {"Format": "Zamin.VisualGraph", "Version": 10, "Nodes": nodes, "Links": links,
             "Variables": {"T": {"Type": "Number", "Default": 0}, "Loaded": {"Type": "Number", "Default": 0},
-                          "Unloaded": {"Type": "Number", "Default": 0}, "UnderCellLoaded": {"Type": "Bool", "Default": False}}}
+                          "Unloaded": {"Type": "Number", "Default": 0}, "Rebases": {"Type": "Number", "Default": 0},
+                          "UnderCellLoaded": {"Type": "Bool", "Default": False}}}
 
 
 def write(path, text):
@@ -172,6 +180,8 @@ def main():
     ap.add_argument("--size", type=int, default=8, help="cells per side (default 8; 32 for the large world)")
     ap.add_argument("--props", type=int, default=32, help="props per cell (default 32)")
     ap.add_argument("--out", default=os.path.join(ROOT, "Projects"), help="the folder WorldScale/ is written into")
+    ap.add_argument("--origin", type=float, default=0.0,
+                    help="world X / Z of cell (0, 0) in metres (default 0; e.g. 50000: a world 50 km out - the floating origin's test)")
     args = ap.parse_args()
     n = max(2, min(args.size, 63))
     project = os.path.join(args.out, "WorldScale")
@@ -195,16 +205,21 @@ def main():
               "MaxActivationsPerFrame": 1, "MaxUnloadsPerFrame": 2, "MaxResolveEntitiesPerFrame": 48,
               "DeclaredCPUBytes": 24 * 1048576, "DeclaredGPUBytes": 16 * 1048576,
               "ViewDirectionWeight": 1.5, "AlwaysLoadedLayers": ["landmarks"], "PersistCellState": True, "MeasuredBudgets": True,
-              "MaxSources": 16}
-    world = {"Format": "ZaminWorld", "Version": 2, "Name": "WorldScale", "Origin": [0, -64, 0], "CellSize": [CELL, 256, CELL],
+              "MaxSources": 16,
+              # HLOD proxies for the cells not loaded out to 768 m (baked by the editor / ZaminBench --world --bake-hlod,
+              # not committed) and the floating origin every 1024 m (docs/Terrain.md).
+              "HLODDistance": 768, "HLODFadeSeconds": 0.3, "HLODMaxResidentBytes": 64 * 1048576, "HLODMaxUploadsPerFrame": 4,
+              "HLODMaxTriangles": 2048, "HLODClusterSize": 8, "FloatingOriginDistance": 1024}
+    o = args.origin
+    world = {"Format": "ZaminWorld", "Version": 3, "Name": "WorldScale", "Origin": [o, -64, o], "CellSize": [CELL, 256, CELL],
              "Cells": cells, "Streaming": policy}
     write(os.path.join(assets, "Worlds/Main.zworld"), json.dumps(world, indent=1) + "\n")
-    centre = n * CELL / 2
+    centre = o + n * CELL / 2
     write(os.path.join(assets, "Scripts/Flythrough.zgraph"), json.dumps(flythrough_graph(centre, centre * 0.6, 40.0), indent=1) + "\n")
     anchor = {"Scene": "Anchor", "Version": 5, "Entities": [
         {"Entity": 1001, "Tag": "Flythrough camera",
-         "Transform": {"Translation": [centre, height(centre, centre) + 40, centre], "Rotation": [-0.35, 0, 0], "Scale": [1, 1, 1]},
-         "Camera": {"ProjectionType": 0, "Primary": True, "PerspectiveFOV": 1.0, "PerspectiveNear": 0.1, "PerspectiveFar": 600,
+         "Transform": {"Translation": [centre, height(centre - o, centre - o) + 40, centre], "Rotation": [-0.35, 0, 0], "Scale": [1, 1, 1]},
+         "Camera": {"ProjectionType": 0, "Primary": True, "PerspectiveFOV": 1.0, "PerspectiveNear": 0.1, "PerspectiveFar": 1000,
                     "ClearColor": [0.5, 0.66, 0.85, 1]},
          "StreamingSource": {"Enabled": True, "RadiusScale": 1, "Weight": 1, "UseViewDirection": True},
          "NativeScript": {"Class": "Zamin.VisualGraph", "Enabled": True, "Fields": {"Graph": {"Type": "String", "Value": "Scripts/Flythrough.zgraph"}}}},

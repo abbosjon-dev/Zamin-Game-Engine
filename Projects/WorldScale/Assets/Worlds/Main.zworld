@@ -1,11 +1,11 @@
 {
  "Format": "ZaminWorld",
- "Version": 2,
+ "Version": 3,
  "Name": "WorldScale",
  "Origin": [
-  0,
+  0.0,
   -64,
-  0
+  0.0
  ],
  "CellSize": [
   64.0,
@@ -882,6 +882,13 @@
   ],
   "PersistCellState": true,
   "MeasuredBudgets": true,
-  "MaxSources": 16
+  "MaxSources": 16,
+  "HLODDistance": 768,
+  "HLODFadeSeconds": 0.3,
+  "HLODMaxResidentBytes": 67108864,
+  "HLODMaxUploadsPerFrame": 4,
+  "HLODMaxTriangles": 2048,
+  "HLODClusterSize": 8,
+  "FloatingOriginDistance": 1024
  }
 }

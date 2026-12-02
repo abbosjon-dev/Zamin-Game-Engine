@@ -366,7 +366,7 @@ TEST(WorldDefinitionVersion2PolicyRoundTripAndVersion1LoadsUnchanged)
     g.Save();
     const auto file = g.Assets / "Worlds/Main.zworld";
     auto j = nlohmann::json::parse(FileSystem::ReadTextFile(file));
-    CHECK(j["Version"] == 2 && j["Streaming"]["ViewDirectionWeight"] == 2.5);
+    CHECK(j["Version"] == WorldManifest::Version && j["Streaming"]["ViewDirectionWeight"] == 2.5);
     WorldManifest manifest;
     WorldStreaming::Policy policy;
     std::string error;
@@ -395,7 +395,7 @@ TEST(WorldGraphNodesNeedFormat9)
         node.Kind = kind;
         g.Nodes.push_back(node);
         auto j = g.Serialize();
-        CHECK(j["Version"] == 9 && IsVersion9Node(kind));
+        CHECK(j["Version"] == Graph::FormatVersion && IsVersion9Node(kind));
         CHECK(Graph::Parse(j).Nodes.size() == 1);
         j["Version"] = 8;
         bool refused = false;
@@ -413,7 +413,7 @@ TEST(WorldGraphNodesNeedFormat9)
     // The WorldScale sample's flythrough graph (Tools/samples/gen_world_scale.py) uses them and validates.
     const auto assets = std::filesystem::path(ZAMIN_SOURCE_DIR) / "Projects/WorldScale/Assets";
     const auto sample = Graph::Load(assets / "Scripts/Flythrough.zgraph", assets);
-    CHECK(sample.SourceVersion == 9 && sample.Validate().empty());
+    CHECK(sample.SourceVersion == Graph::FormatVersion && sample.Validate().empty());
     size_t world = 0;
     for (const auto& node : sample.Nodes) world += IsVersion9Node(node.Kind);
     CHECK(world == 3);

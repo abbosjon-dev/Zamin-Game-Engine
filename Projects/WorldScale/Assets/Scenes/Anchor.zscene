@@ -27,7 +27,7 @@
     "Primary": true,
     "PerspectiveFOV": 1.0,
     "PerspectiveNear": 0.1,
-    "PerspectiveFar": 600,
+    "PerspectiveFar": 1000,
     "ClearColor": [
      0.5,
      0.66,

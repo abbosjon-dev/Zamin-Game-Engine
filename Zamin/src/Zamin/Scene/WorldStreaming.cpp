@@ -827,6 +827,12 @@ namespace Zamin {
             Counters.BudgetOvershootFrames = previous.BudgetOvershootFrames;
             Counters.HeapBytes = previous.HeapBytes;
             Counters.PeakHeapBytes = previous.PeakHeapBytes;
+            Counters.HLOD = bool(HLOD);
+            if (HLOD) Counters.Proxies = HLOD->GetStats();
+            Counters.Origin = Origin;
+            Counters.Rebases = previous.Rebases;
+            Counters.LastRebaseMilliseconds = previous.LastRebaseMilliseconds;
+            Counters.PeakRebaseMilliseconds = previous.PeakRebaseMilliseconds;
             if (Stager)
             {
                 Counters.Assets = Stager->GetStats();

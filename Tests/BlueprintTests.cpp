@@ -556,7 +556,7 @@ TEST(BlueprintFormatVersion6AndOlderMigration)
 {
     auto g = FunctionGraph();
     auto json = g.Serialize();
-    CHECK(json.at("Version") == Graph::FormatVersion && Graph::FormatVersion == 9 && json.at("Enums").is_object() && json.at("Structs").is_object() && json.at("Macros").is_object());
+    CHECK(json.at("Version") == Graph::FormatVersion && Graph::FormatVersion == 10 && json.at("Enums").is_object() && json.at("Structs").is_object() && json.at("Macros").is_object());
     // A version 1 file (no Enums/Structs/Macros section): typed functions, locals and legacy names read unchanged.
     auto v1 = json;
     v1["Version"] = 1;

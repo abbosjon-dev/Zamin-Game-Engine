@@ -515,20 +515,27 @@ namespace Zamin {
             // ---- simplify to the budget: coarser clusters first, then the smallest meshes go
             std::vector<Part> result;
             uint64_t triangles = 0;
-            for (float scale = 1.0f, attempt = 0; attempt < 8; ++attempt, scale *= 1.5f)
+            uint32_t collapsed = 0;
+            for (float scale = 1.0f, attempt = 0; attempt < 6; ++attempt, scale *= 1.5f)
             {
                 result.clear();
                 triangles = 0;
+                collapsed = 0;
                 for (const auto& part : parts)
                 {
                     Part copy = part;
                     if (copy.Clustered) Cluster(copy.Vertices, copy.Indices, std::min(s.ClusterSize, copy.Size * s.RelativeDetail) * scale);
-                    if (copy.Indices.empty()) continue;
+                    if (copy.Indices.empty())
+                    {
+                        ++collapsed; // too small for the clusters: gone
+                        continue;
+                    }
                     triangles += copy.Indices.size() / 3;
                     result.push_back(std::move(copy));
                 }
                 if (triangles <= s.MaxTriangles) break;
             }
+            out.SkippedObjects += collapsed;
             if (triangles > s.MaxTriangles)
             {
                 std::vector<size_t> order(result.size());
@@ -537,7 +544,8 @@ namespace Zamin {
                 std::vector<bool> drop(result.size(), false);
                 for (size_t k : order)
                 {
-                    if (triangles <= s.MaxTriangles || !result[k].Clustered) break;
+                    if (triangles <= s.MaxTriangles) break;
+                    if (!result[k].Clustered) continue; // the terrain and the foliage stay
                     triangles -= result[k].Indices.size() / 3;
                     drop[k] = true;
                     ++out.SkippedObjects;

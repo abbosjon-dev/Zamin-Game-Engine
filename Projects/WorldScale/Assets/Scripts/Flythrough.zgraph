@@ -1,6 +1,6 @@
 {
  "Format": "Zamin.VisualGraph",
- "Version": 9,
+ "Version": 10,
  "Nodes": [
   {
    "ID": 1,
@@ -104,27 +104,41 @@
   },
   {
    "ID": 13,
+   "Kind": "World.GetOrigin",
+   "X": 1560,
+   "Y": 330,
+   "Inputs": {}
+  },
+  {
+   "ID": 14,
+   "Kind": "SubtractVec3",
+   "X": 1820,
+   "Y": 260,
+   "Inputs": {}
+  },
+  {
+   "ID": 15,
    "Kind": "SetPosition",
    "X": 1820,
    "Y": 0,
    "Inputs": {}
   },
   {
-   "ID": 14,
+   "ID": 16,
    "Kind": "Negate",
    "X": 1040,
    "Y": 440,
    "Inputs": {}
   },
   {
-   "ID": 15,
+   "ID": 17,
    "Kind": "Atan2",
    "X": 1300,
    "Y": 440,
    "Inputs": {}
   },
   {
-   "ID": 16,
+   "ID": 18,
    "Kind": "MakeVec3",
    "X": 1560,
    "Y": 440,
@@ -133,21 +147,21 @@
    }
   },
   {
-   "ID": 17,
+   "ID": 19,
    "Kind": "SetRotation",
    "X": 2080,
    "Y": 0,
    "Inputs": {}
   },
   {
-   "ID": 18,
+   "ID": 20,
    "Kind": "World.IsCellLoaded",
    "X": 1820,
    "Y": 440,
    "Inputs": {}
   },
   {
-   "ID": 19,
+   "ID": 21,
    "Kind": "Set.Bool",
    "X": 2340,
    "Y": 0,
@@ -156,14 +170,14 @@
    }
   },
   {
-   "ID": 20,
+   "ID": 22,
    "Kind": "Event.WorldCellLoaded",
    "X": 0,
    "Y": 700,
    "Inputs": {}
   },
   {
-   "ID": 21,
+   "ID": 23,
    "Kind": "Get.Number",
    "X": 260,
    "Y": 820,
@@ -172,7 +186,7 @@
    }
   },
   {
-   "ID": 22,
+   "ID": 24,
    "Kind": "Add",
    "X": 520,
    "Y": 820,
@@ -181,7 +195,7 @@
    }
   },
   {
-   "ID": 23,
+   "ID": 25,
    "Kind": "Set.Number",
    "X": 780,
    "Y": 700,
@@ -190,14 +204,14 @@
    }
   },
   {
-   "ID": 24,
+   "ID": 26,
    "Kind": "Event.WorldCellUnloaded",
    "X": 0,
    "Y": 900,
    "Inputs": {}
   },
   {
-   "ID": 25,
+   "ID": 27,
    "Kind": "Get.Number",
    "X": 260,
    "Y": 1020,
@@ -206,7 +220,7 @@
    }
   },
   {
-   "ID": 26,
+   "ID": 28,
    "Kind": "Add",
    "X": 520,
    "Y": 1020,
@@ -215,12 +229,46 @@
    }
   },
   {
-   "ID": 27,
+   "ID": 29,
    "Kind": "Set.Number",
    "X": 780,
    "Y": 900,
    "Inputs": {
     "Name": "Unloaded"
+   }
+  },
+  {
+   "ID": 30,
+   "Kind": "Event.WorldOriginShifted",
+   "X": 0,
+   "Y": 1100,
+   "Inputs": {}
+  },
+  {
+   "ID": 31,
+   "Kind": "Get.Number",
+   "X": 260,
+   "Y": 1220,
+   "Inputs": {
+    "Name": "Rebases"
+   }
+  },
+  {
+   "ID": 32,
+   "Kind": "Add",
+   "X": 520,
+   "Y": 1220,
+   "Inputs": {
+    "B": 1
+   }
+  },
+  {
+   "ID": 33,
+   "Kind": "Set.Number",
+   "X": 780,
+   "Y": 1100,
+   "Inputs": {
+    "Name": "Rebases"
    }
   }
  ],
@@ -304,61 +352,55 @@
    "Input": "Z"
   },
   {
-   "From": 4,
-   "Output": "Then",
-   "To": 13,
-   "Input": "In"
-  },
-  {
    "From": 12,
-   "Output": "Value",
-   "To": 13,
-   "Input": "Vector"
-  },
-  {
-   "From": 6,
    "Output": "Value",
    "To": 14,
    "Input": "A"
   },
   {
-   "From": 7,
+   "From": 13,
    "Output": "Value",
+   "To": 14,
+   "Input": "B"
+  },
+  {
+   "From": 4,
+   "Output": "Then",
    "To": 15,
-   "Input": "Y"
+   "Input": "In"
   },
   {
    "From": 14,
    "Output": "Value",
    "To": 15,
-   "Input": "X"
+   "Input": "Vector"
   },
   {
-   "From": 15,
+   "From": 6,
    "Output": "Value",
    "To": 16,
-   "Input": "Y"
+   "Input": "A"
   },
   {
-   "From": 13,
-   "Output": "Then",
+   "From": 7,
+   "Output": "Value",
    "To": 17,
-   "Input": "In"
+   "Input": "Y"
   },
   {
    "From": 16,
    "Output": "Value",
    "To": 17,
-   "Input": "Vector"
-  },
-  {
-   "From": 12,
-   "Output": "Value",
-   "To": 18,
-   "Input": "Position"
+   "Input": "X"
   },
   {
    "From": 17,
+   "Output": "Value",
+   "To": 18,
+   "Input": "Y"
+  },
+  {
+   "From": 15,
    "Output": "Then",
    "To": 19,
    "Input": "In"
@@ -367,42 +409,78 @@
    "From": 18,
    "Output": "Value",
    "To": 19,
-   "Input": "Value"
+   "Input": "Vector"
   },
   {
-   "From": 21,
+   "From": 14,
    "Output": "Value",
-   "To": 22,
-   "Input": "A"
+   "To": 20,
+   "Input": "Position"
+  },
+  {
+   "From": 19,
+   "Output": "Then",
+   "To": 21,
+   "Input": "In"
   },
   {
    "From": 20,
-   "Output": "Then",
-   "To": 23,
-   "Input": "In"
-  },
-  {
-   "From": 22,
    "Output": "Value",
-   "To": 23,
+   "To": 21,
    "Input": "Value"
   },
   {
-   "From": 25,
+   "From": 23,
    "Output": "Value",
-   "To": 26,
+   "To": 24,
    "Input": "A"
   },
   {
-   "From": 24,
+   "From": 22,
    "Output": "Then",
-   "To": 27,
+   "To": 25,
    "Input": "In"
   },
   {
-   "From": 26,
+   "From": 24,
    "Output": "Value",
-   "To": 27,
+   "To": 25,
+   "Input": "Value"
+  },
+  {
+   "From": 27,
+   "Output": "Value",
+   "To": 28,
+   "Input": "A"
+  },
+  {
+   "From": 26,
+   "Output": "Then",
+   "To": 29,
+   "Input": "In"
+  },
+  {
+   "From": 28,
+   "Output": "Value",
+   "To": 29,
+   "Input": "Value"
+  },
+  {
+   "From": 31,
+   "Output": "Value",
+   "To": 32,
+   "Input": "A"
+  },
+  {
+   "From": 30,
+   "Output": "Then",
+   "To": 33,
+   "Input": "In"
+  },
+  {
+   "From": 32,
+   "Output": "Value",
+   "To": 33,
    "Input": "Value"
   }
  ],
@@ -416,6 +494,10 @@
    "Default": 0
   },
   "Unloaded": {
+   "Type": "Number",
+   "Default": 0
+  },
+  "Rebases": {
    "Type": "Number",
    "Default": 0
   },

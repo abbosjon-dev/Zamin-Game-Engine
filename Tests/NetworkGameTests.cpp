@@ -588,7 +588,7 @@ TEST(NetGraphFormat8MigrationAndRefusal)
     connected.Kind = "Event.ClientConnected";
     plain.Nodes.push_back(connected);
     auto j = plain.Serialize();
-    CHECK(j["Version"] == Graph::FormatVersion && Graph::FormatVersion == 9);
+    CHECK(j["Version"] == Graph::FormatVersion && Graph::FormatVersion == 10);
     j["Version"] = 7;
     Graph loaded = Graph::Parse(j);
     CHECK(loaded.SourceVersion == 7 && loaded.Variables.at("Joins").Replicated && loaded.Nodes.size() == 1 && loaded.Serialize()["Version"] == Graph::FormatVersion);

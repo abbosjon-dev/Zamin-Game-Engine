@@ -176,7 +176,7 @@ try:
     press("rpcs/Wave/Add call node", "properties")
     press("header/Save")
     g = graph()
-    assert g["Version"] == 9, g["Version"]
+    assert g["Version"] == 10, g["Version"]
     wave = g["Rpcs"]["Wave"]
     assert wave["Kind"] == "Server" and [p["Name"] for p in wave["Params"]] == ["Value1"], wave
     assert any(n["Kind"] == "Event.Rpc" and n["Inputs"].get("Name") == "Wave" for n in g["Nodes"])

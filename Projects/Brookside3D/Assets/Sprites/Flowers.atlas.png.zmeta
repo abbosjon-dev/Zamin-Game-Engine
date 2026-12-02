@@ -1,0 +1,65 @@
+{
+    "UUID": "d2f1f63b8f544858",
+    "Type": "Texture",
+    "Import": {
+        "Atlas": "Sprites/Flowers.zatlas",
+        "Filter": "Linear",
+        "Mipmaps": true,
+        "Sprites": [
+            {
+                "Name": "bluebell",
+                "Rect": [
+                    8,
+                    8,
+                    32,
+                    32
+                ],
+                "Pivot": [
+                    0.5,
+                    0.5
+                ]
+            },
+            {
+                "Name": "buttercup",
+                "Rect": [
+                    56,
+                    8,
+                    32,
+                    32
+                ],
+                "Pivot": [
+                    0.5,
+                    0.5
+                ]
+            },
+            {
+                "Name": "daisy",
+                "Rect": [
+                    8,
+                    56,
+                    32,
+                    32
+                ],
+                "Pivot": [
+                    0.5,
+                    0.5
+                ]
+            },
+            {
+                "Name": "poppy",
+                "Rect": [
+                    56,
+                    56,
+                    32,
+                    32
+                ],
+                "Pivot": [
+                    0.5,
+                    0.5
+                ]
+            }
+        ],
+        "Wrap": "Clamp",
+        "sRGB": true
+    }
+}

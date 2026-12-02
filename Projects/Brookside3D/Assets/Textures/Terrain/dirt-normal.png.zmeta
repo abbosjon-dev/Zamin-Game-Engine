@@ -1,0 +1,10 @@
+{
+    "UUID": "991c47241c8456bb",
+    "Type": "Texture",
+    "Import": {
+        "Filter": "Linear",
+        "Wrap": "Repeat",
+        "Mipmaps": true,
+        "sRGB": false
+    }
+}

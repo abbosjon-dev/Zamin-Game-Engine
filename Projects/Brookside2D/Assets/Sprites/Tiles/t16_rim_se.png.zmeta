@@ -1,0 +1,10 @@
+{
+    "UUID": "11251dc14f1d7047",
+    "Type": "Texture",
+    "Import": {
+        "Filter": "Nearest",
+        "Wrap": "Clamp",
+        "Mipmaps": false,
+        "sRGB": true
+    }
+}

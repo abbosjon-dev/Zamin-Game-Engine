@@ -1,0 +1,47 @@
+{
+    "Version": 2,
+    "Project": {
+        "Name": "Brookside2D",
+        "StartScene": "Scenes/Brookside.zscene",
+        "AssetDirectory": "Assets",
+        "EngineVersion": "0.1.0",
+        "Description": "Authored 2D content: hand-drawn pixel-art tiles, props and a walking hero packed into atlases, PBR water and flagstones under the tilemap, a brook sound and a Visual Script walk.",
+        "Thumbnail": "Thumbnail.jpg"
+    },
+    "Player": {
+        "Product": "Zamin Brookside2D",
+        "Width": 1280,
+        "Height": 720,
+        "VSync": true
+    },
+    "Quality": {
+        "Default": "High",
+        "Levels": [
+            {
+                "Name": "Low",
+                "TextureBudgetMiB": 16
+            },
+            {
+                "Name": "Medium",
+                "TextureBudgetMiB": 24
+            },
+            {
+                "Name": "High",
+                "TextureBudgetMiB": 32
+            },
+            {
+                "Name": "Ultra",
+                "TextureBudgetMiB": 64
+            }
+        ]
+    },
+    "BuildScenes": [
+        {
+            "Path": "Scenes/Brookside.zscene",
+            "Enabled": true
+        }
+    ],
+    "Export": {
+        "ExcludeUnusedAssets": true
+    }
+}

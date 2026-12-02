@@ -1,0 +1,22 @@
+{
+    "Version": 1,
+    "Sources": "Sprites/Tiles",
+    "Output": "Sprites/Tiles.atlas.png",
+    "Recursive": false,
+    "PixelArt": true,
+    "Pivot": [
+        0.5,
+        0.5
+    ],
+    "Grid": true,
+    "Columns": 6,
+    "MaxPageSize": 1024,
+    "Padding": 0,
+    "MipLevels": 0,
+    "SourceHash": "6094eee7b4b91f3e",
+    "Sprites": 18,
+    "Page": [
+        96,
+        48
+    ]
+}

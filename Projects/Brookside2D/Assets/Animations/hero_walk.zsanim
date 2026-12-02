@@ -1,0 +1,12 @@
+{
+    "Version": 1,
+    "Texture": "Sprites/hero.png",
+    "FPS": 8.0,
+    "Loop": true,
+    "Frames": [
+        "hero_walk_0",
+        "hero_walk_1",
+        "hero_walk_2",
+        "hero_walk_3"
+    ]
+}

@@ -1,0 +1,33 @@
+{
+    "Version": 1,
+    "Shader": "Lit",
+    "BlendMode": "Opaque",
+    "AlphaCutoff": 0.5,
+    "DoubleSided": false,
+    "Albedo": [
+        1,
+        1,
+        1,
+        1
+    ],
+    "AlbedoMap": "Textures/Pond/water-albedo.png",
+    "NormalMap": "Textures/Pond/water-normal.png",
+    "NormalStrength": 1.0,
+    "MetalRoughMap": "Textures/Pond/water-roughness.png",
+    "Metallic": 1.0,
+    "Roughness": 1.0,
+    "Emission": [
+        0,
+        0,
+        0
+    ],
+    "EmissionStrength": 0.0,
+    "Tiling": [
+        1.75,
+        1.0
+    ],
+    "Offset": [
+        0,
+        0
+    ]
+}

@@ -1,0 +1,20 @@
+{
+    "Version": 1,
+    "Sources": "Sprites/Flowers",
+    "Output": "Sprites/Flowers.atlas.png",
+    "Recursive": false,
+    "PixelArt": false,
+    "Pivot": [
+        0.5,
+        0.5
+    ],
+    "MaxPageSize": 1024,
+    "Padding": 4,
+    "MipLevels": 3,
+    "SourceHash": "4fa4e9274c2eb7e1",
+    "Sprites": 4,
+    "Page": [
+        128,
+        128
+    ]
+}

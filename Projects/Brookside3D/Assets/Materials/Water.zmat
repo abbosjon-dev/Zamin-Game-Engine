@@ -1,0 +1,33 @@
+{
+    "Version": 1,
+    "Shader": "Lit",
+    "BlendMode": "Opaque",
+    "AlphaCutoff": 0.5,
+    "DoubleSided": false,
+    "Albedo": [
+        0.06,
+        0.16,
+        0.18,
+        1
+    ],
+    "AlbedoMap": "",
+    "NormalMap": "Textures/Terrain/grass-normal.png",
+    "NormalStrength": 0.3,
+    "MetalRoughMap": "",
+    "Metallic": 0.0,
+    "Roughness": 0.05,
+    "Emission": [
+        0,
+        0,
+        0
+    ],
+    "EmissionStrength": 0.0,
+    "Tiling": [
+        2,
+        2
+    ],
+    "Offset": [
+        0,
+        0
+    ]
+}

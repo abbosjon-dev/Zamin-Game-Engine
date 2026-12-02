@@ -1,0 +1,47 @@
+{
+    "Version": 2,
+    "Project": {
+        "Name": "Brookside3D",
+        "StartScene": "Scenes/Clearing.zscene",
+        "AssetDirectory": "Assets",
+        "EngineVersion": "0.1.0",
+        "Description": "Authored 3D content: a terrain with painted PBR layers, hand-built glTF / OBJ models with PBR materials, grass and bush foliage, flower sprites from an atlas and a wind sound, orbited by a Visual Script camera.",
+        "Thumbnail": "Thumbnail.jpg"
+    },
+    "Player": {
+        "Product": "Zamin Brookside3D",
+        "Width": 1280,
+        "Height": 720,
+        "VSync": true
+    },
+    "Quality": {
+        "Default": "High",
+        "Levels": [
+            {
+                "Name": "Low",
+                "TextureBudgetMiB": 24
+            },
+            {
+                "Name": "Medium",
+                "TextureBudgetMiB": 32
+            },
+            {
+                "Name": "High",
+                "TextureBudgetMiB": 48
+            },
+            {
+                "Name": "Ultra",
+                "TextureBudgetMiB": 96
+            }
+        ]
+    },
+    "BuildScenes": [
+        {
+            "Path": "Scenes/Clearing.zscene",
+            "Enabled": true
+        }
+    ],
+    "Export": {
+        "ExcludeUnusedAssets": true
+    }
+}

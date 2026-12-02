@@ -1,0 +1,33 @@
+{
+    "Version": 1,
+    "Shader": "Lit",
+    "BlendMode": "Opaque",
+    "AlphaCutoff": 0.5,
+    "DoubleSided": false,
+    "Albedo": [
+        1,
+        0.86,
+        0.6,
+        1
+    ],
+    "AlbedoMap": "",
+    "NormalMap": "",
+    "NormalStrength": 1.0,
+    "MetalRoughMap": "",
+    "Metallic": 0.0,
+    "Roughness": 0.2,
+    "Emission": [
+        1.0,
+        0.78,
+        0.45
+    ],
+    "EmissionStrength": 6.0,
+    "Tiling": [
+        1,
+        1
+    ],
+    "Offset": [
+        0,
+        0
+    ]
+}

@@ -1,0 +1,33 @@
+{
+    "Version": 1,
+    "Shader": "Lit",
+    "BlendMode": "Opaque",
+    "AlphaCutoff": 0.5,
+    "DoubleSided": false,
+    "Albedo": [
+        1,
+        1,
+        1,
+        1
+    ],
+    "AlbedoMap": "Textures/Props/stone-albedo.png",
+    "NormalMap": "Textures/Props/stone-normal.png",
+    "NormalStrength": 1.2,
+    "MetalRoughMap": "Textures/Props/stone-roughness.png",
+    "Metallic": 1.0,
+    "Roughness": 1.0,
+    "Emission": [
+        0,
+        0,
+        0
+    ],
+    "EmissionStrength": 0.0,
+    "Tiling": [
+        1,
+        1
+    ],
+    "Offset": [
+        0,
+        0
+    ]
+}

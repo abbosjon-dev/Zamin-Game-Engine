@@ -1,0 +1,2285 @@
+{
+  "Entities": [
+    {
+      "Camera": {
+        "ClearColor": [
+          0.1599999964237213,
+          0.30000001192092896,
+          0.20000000298023224,
+          1.0
+        ],
+        "FixedAspectRatio": false,
+        "OrthographicFar": 100.0,
+        "OrthographicNear": -100.0,
+        "OrthographicSize": 15.0,
+        "PerspectiveFOV": 0.7853999733924866,
+        "PerspectiveFar": 1000.0,
+        "PerspectiveNear": 0.10000000149011612,
+        "Primary": true,
+        "ProjectionType": 1
+      },
+      "Entity": 20001,
+      "Tag": "Main Camera",
+      "Transform": {
+        "Rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "Scale": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Translation": [
+          0.0,
+          0.0,
+          10.0
+        ]
+      }
+    },
+    {
+      "DirectionalLight": {
+        "CastShadows": false,
+        "Color": [
+          1.0,
+          0.949999988079071,
+          0.8600000143051147
+        ],
+        "Intensity": 2.4000000953674316
+      },
+      "Entity": 20002,
+      "Tag": "Sun",
+      "Transform": {
+        "Rotation": [
+          -0.3499999940395355,
+          0.44999998807907104,
+          0.0
+        ],
+        "Scale": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Translation": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      }
+    },
+    {
+      "Entity": 20003,
+      "Tag": "Ground",
+      "Tilemap": {
+        "Collision": false,
+        "Color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Friction": 0.0,
+        "Height": 16,
+        "Layers": [
+          {
+            "Collision": false,
+            "Name": "Ground",
+            "Opacity": 1.0,
+            "SortingOrder": 0,
+            "Tiles": [
+              0,
+              1,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1,
+              5,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              2,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              5,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              2,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              14,
+              10,
+              10,
+              10,
+              10,
+              10,
+              10,
+              15,
+              0,
+              0,
+              0,
+              0,
+              5,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              3,
+              3,
+              0,
+              0,
+              0,
+              2,
+              0,
+              0,
+              12,
+              -1,
+              -1,
+              -1,
+              -1,
+              -1,
+              -1,
+              13,
+              0,
+              0,
+              1,
+              0,
+              5,
+              0,
+              0,
+              1,
+              0,
+              0,
+              2,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              12,
+              -1,
+              -1,
+              -1,
+              -1,
+              -1,
+              -1,
+              13,
+              0,
+              0,
+              0,
+              0,
+              8,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              0,
+              12,
+              -1,
+              -1,
+              -1,
+              -1,
+              -1,
+              -1,
+              13,
+              2,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              3,
+              0,
+              0,
+              1,
+              0,
+              0,
+              3,
+              0,
+              0,
+              12,
+              -1,
+              -1,
+              -1,
+              -1,
+              -1,
+              -1,
+              13,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              16,
+              11,
+              11,
+              11,
+              11,
+              11,
+              11,
+              17,
+              0,
+              1,
+              0,
+              0,
+              0,
+              2,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              2,
+              0,
+              0,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              0,
+              2,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              2,
+              0,
+              0,
+              0,
+              0,
+              0,
+              3,
+              3,
+              0,
+              14,
+              10,
+              10,
+              10,
+              10,
+              10,
+              10,
+              10,
+              15,
+              0,
+              1,
+              0,
+              0,
+              0,
+              2,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              3,
+              0,
+              0,
+              12,
+              -1,
+              -1,
+              -1,
+              -1,
+              -1,
+              -1,
+              -1,
+              13,
+              2,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              4,
+              7,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              12,
+              -1,
+              -1,
+              -1,
+              -1,
+              -1,
+              -1,
+              -1,
+              13,
+              0,
+              0,
+              0,
+              3,
+              3,
+              0,
+              0,
+              1,
+              0,
+              0,
+              5,
+              0,
+              0,
+              2,
+              0,
+              0,
+              0,
+              0,
+              0,
+              12,
+              -1,
+              -1,
+              -1,
+              -1,
+              -1,
+              -1,
+              -1,
+              13,
+              0,
+              1,
+              0,
+              3,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1,
+              5,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              12,
+              -1,
+              -1,
+              -1,
+              -1,
+              -1,
+              -1,
+              -1,
+              13,
+              1,
+              0,
+              1,
+              0,
+              0,
+              2,
+              0,
+              1,
+              0,
+              0,
+              5,
+              0,
+              0,
+              1,
+              0,
+              0,
+              2,
+              0,
+              0,
+              16,
+              11,
+              11,
+              11,
+              11,
+              11,
+              11,
+              11,
+              17,
+              0
+            ],
+            "Visible": true
+          }
+        ],
+        "PixelArt": true,
+        "SortingOrder": -10,
+        "TileSize": 1.0,
+        "Tileset": "Sprites/Tiles.atlas.png",
+        "TilesetColumns": 6,
+        "TilesetRows": 3,
+        "TilesetUUID": "6cb38417173ec548",
+        "Width": 28
+      },
+      "Transform": {
+        "Rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "Scale": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Translation": [
+          -14.0,
+          -8.0,
+          0.0
+        ]
+      }
+    },
+    {
+      "Entity": 20004,
+      "MeshRenderer": {
+        "Albedo": [
+          0.800000011920929,
+          0.800000011920929,
+          0.800000011920929,
+          1.0
+        ],
+        "AlbedoMap": "",
+        "AlphaCutoff": 0.5,
+        "BlendMode": "Opaque",
+        "CastShadows": false,
+        "DoubleSided": false,
+        "Emission": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "EmissionStrength": 0.0,
+        "EmissiveMap": "",
+        "Material": "Materials/Pond.zmat",
+        "MaterialUUID": "a0e3b6d4ffd809f6",
+        "Mesh": "Plane",
+        "MetalRoughMap": "",
+        "Metallic": 1.0,
+        "Model": "",
+        "NormalMap": "",
+        "NormalStrength": 1.0,
+        "Offset": [
+          0.0,
+          0.0
+        ],
+        "PreserveSpecular": false,
+        "Roughness": 1.0,
+        "Shader": "Lit",
+        "SortPriority": 0,
+        "Tiling": 1.0
+      },
+      "Tag": "Pond",
+      "Transform": {
+        "Rotation": [
+          1.5707963705062866,
+          0.0,
+          0.0
+        ],
+        "Scale": [
+          7.0,
+          1.0,
+          4.0
+        ],
+        "Translation": [
+          8.5,
+          5.0,
+          -0.5
+        ]
+      }
+    },
+    {
+      "Entity": 20005,
+      "MeshRenderer": {
+        "Albedo": [
+          0.800000011920929,
+          0.800000011920929,
+          0.800000011920929,
+          1.0
+        ],
+        "AlbedoMap": "",
+        "AlphaCutoff": 0.5,
+        "BlendMode": "Opaque",
+        "CastShadows": false,
+        "DoubleSided": false,
+        "Emission": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "EmissionStrength": 0.0,
+        "EmissiveMap": "",
+        "Material": "Materials/Plaza.zmat",
+        "MaterialUUID": "f7ae81c663e7c4fb",
+        "Mesh": "Plane",
+        "MetalRoughMap": "",
+        "Metallic": 1.0,
+        "Model": "",
+        "NormalMap": "",
+        "NormalStrength": 1.0,
+        "Offset": [
+          0.0,
+          0.0
+        ],
+        "PreserveSpecular": false,
+        "Roughness": 1.0,
+        "Shader": "Lit",
+        "SortPriority": 0,
+        "Tiling": 1.0
+      },
+      "Tag": "Plaza",
+      "Transform": {
+        "Rotation": [
+          1.5707963705062866,
+          0.0,
+          0.0
+        ],
+        "Scale": [
+          6.0,
+          1.0,
+          4.0
+        ],
+        "Translation": [
+          -9.0,
+          -3.0,
+          -0.5
+        ]
+      }
+    },
+    {
+      "Entity": 20006,
+      "PointLight": {
+        "Color": [
+          1.0,
+          0.9200000166893005,
+          0.75
+        ],
+        "Intensity": 3.0,
+        "Radius": 5.0
+      },
+      "Tag": "Pond Glint",
+      "Transform": {
+        "Rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "Scale": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Translation": [
+          10.0,
+          6.199999809265137,
+          1.2000000476837158
+        ]
+      }
+    },
+    {
+      "Entity": 20007,
+      "PointLight": {
+        "Color": [
+          1.0,
+          0.800000011920929,
+          0.5
+        ],
+        "Intensity": 4.0,
+        "Radius": 5.5
+      },
+      "Tag": "Plaza Lamp",
+      "Transform": {
+        "Rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "Scale": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Translation": [
+          -4.400000095367432,
+          0.4000000059604645,
+          1.0
+        ]
+      }
+    },
+    {
+      "Entity": 20008,
+      "SpriteRenderer": {
+        "Color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "FlipX": false,
+        "FlipY": false,
+        "PixelArt": true,
+        "SortingOrder": 15,
+        "Sprite": "tree",
+        "Texture": "Sprites/Props.atlas.png",
+        "TextureUUID": "fe7757ff060da8d3",
+        "Tiling": 1.0
+      },
+      "Tag": "Tree 1",
+      "Transform": {
+        "Rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "Scale": [
+          2.0,
+          2.5,
+          1.0
+        ],
+        "Translation": [
+          -11.5,
+          6.650000095367432,
+          0.0
+        ]
+      }
+    },
+    {
+      "Entity": 20009,
+      "SpriteRenderer": {
+        "Color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "FlipX": false,
+        "FlipY": false,
+        "PixelArt": true,
+        "SortingOrder": 15,
+        "Sprite": "tree",
+        "Texture": "Sprites/Props.atlas.png",
+        "TextureUUID": "fe7757ff060da8d3",
+        "Tiling": 1.0
+      },
+      "Tag": "Tree 2",
+      "Transform": {
+        "Rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "Scale": [
+          2.0,
+          2.5,
+          1.0
+        ],
+        "Translation": [
+          -7.5,
+          6.849999904632568,
+          0.0
+        ]
+      }
+    },
+    {
+      "Entity": 20010,
+      "SpriteRenderer": {
+        "Color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "FlipX": false,
+        "FlipY": false,
+        "PixelArt": true,
+        "SortingOrder": 15,
+        "Sprite": "tree",
+        "Texture": "Sprites/Props.atlas.png",
+        "TextureUUID": "fe7757ff060da8d3",
+        "Tiling": 1.0
+      },
+      "Tag": "Tree 3",
+      "Transform": {
+        "Rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "Scale": [
+          2.0,
+          2.5,
+          1.0
+        ],
+        "Translation": [
+          -1.5,
+          6.75,
+          0.0
+        ]
+      }
+    },
+    {
+      "Entity": 20011,
+      "SpriteRenderer": {
+        "Color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "FlipX": false,
+        "FlipY": false,
+        "PixelArt": true,
+        "SortingOrder": 14,
+        "Sprite": "tree",
+        "Texture": "Sprites/Props.atlas.png",
+        "TextureUUID": "fe7757ff060da8d3",
+        "Tiling": 1.0
+      },
+      "Tag": "Tree 4",
+      "Transform": {
+        "Rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "Scale": [
+          2.0,
+          2.5,
+          1.0
+        ],
+        "Translation": [
+          2.5,
+          7.449999809265137,
+          0.0
+        ]
+      }
+    },
+    {
+      "Entity": 20012,
+      "SpriteRenderer": {
+        "Color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "FlipX": false,
+        "FlipY": false,
+        "PixelArt": true,
+        "SortingOrder": 19,
+        "Sprite": "tree",
+        "Texture": "Sprites/Props.atlas.png",
+        "TextureUUID": "fe7757ff060da8d3",
+        "Tiling": 1.0
+      },
+      "Tag": "Tree 5",
+      "Transform": {
+        "Rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "Scale": [
+          2.0,
+          2.5,
+          1.0
+        ],
+        "Translation": [
+          13.399999618530273,
+          2.6500000953674316,
+          0.0
+        ]
+      }
+    },
+    {
+      "Entity": 20013,
+      "SpriteRenderer": {
+        "Color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "FlipX": false,
+        "FlipY": false,
+        "PixelArt": true,
+        "SortingOrder": 27,
+        "Sprite": "tree",
+        "Texture": "Sprites/Props.atlas.png",
+        "TextureUUID": "fe7757ff060da8d3",
+        "Tiling": 1.0
+      },
+      "Tag": "Tree 6",
+      "Transform": {
+        "Rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "Scale": [
+          2.0,
+          2.5,
+          1.0
+        ],
+        "Translation": [
+          9.5,
+          -5.25,
+          0.0
+        ]
+      }
+    },
+    {
+      "Entity": 20014,
+      "SpriteRenderer": {
+        "Color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "FlipX": false,
+        "FlipY": false,
+        "PixelArt": true,
+        "SortingOrder": 27,
+        "Sprite": "tree",
+        "Texture": "Sprites/Props.atlas.png",
+        "TextureUUID": "fe7757ff060da8d3",
+        "Tiling": 1.0
+      },
+      "Tag": "Tree 7",
+      "Transform": {
+        "Rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "Scale": [
+          2.0,
+          2.5,
+          1.0
+        ],
+        "Translation": [
+          12.5,
+          -5.75,
+          0.0
+        ]
+      }
+    },
+    {
+      "Entity": 20015,
+      "SpriteRenderer": {
+        "Color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "FlipX": false,
+        "FlipY": false,
+        "PixelArt": true,
+        "SortingOrder": 28,
+        "Sprite": "tree",
+        "Texture": "Sprites/Props.atlas.png",
+        "TextureUUID": "fe7757ff060da8d3",
+        "Tiling": 1.0
+      },
+      "Tag": "Tree 8",
+      "Transform": {
+        "Rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "Scale": [
+          2.0,
+          2.5,
+          1.0
+        ],
+        "Translation": [
+          4.0,
+          -5.949999809265137,
+          0.0
+        ]
+      }
+    },
+    {
+      "Entity": 20016,
+      "SpriteRenderer": {
+        "Color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "FlipX": false,
+        "FlipY": false,
+        "PixelArt": true,
+        "SortingOrder": 28,
+        "Sprite": "tree",
+        "Texture": "Sprites/Props.atlas.png",
+        "TextureUUID": "fe7757ff060da8d3",
+        "Tiling": 1.0
+      },
+      "Tag": "Tree 9",
+      "Transform": {
+        "Rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "Scale": [
+          2.0,
+          2.5,
+          1.0
+        ],
+        "Translation": [
+          -3.5,
+          -6.150000095367432,
+          0.0
+        ]
+      }
+    },
+    {
+      "Entity": 20017,
+      "SpriteRenderer": {
+        "Color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "FlipX": false,
+        "FlipY": false,
+        "PixelArt": true,
+        "SortingOrder": 18,
+        "Sprite": "bush",
+        "Texture": "Sprites/Props.atlas.png",
+        "TextureUUID": "fe7757ff060da8d3",
+        "Tiling": 1.0
+      },
+      "Tag": "Bush 1",
+      "Transform": {
+        "Rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "Scale": [
+          1.125,
+          0.875,
+          1.0
+        ],
+        "Translation": [
+          -4.199999809265137,
+          2.637500047683716,
+          0.0
+        ]
+      }
+    },
+    {
+      "Entity": 20018,
+      "SpriteRenderer": {
+        "Color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "FlipX": true,
+        "FlipY": false,
+        "PixelArt": true,
+        "SortingOrder": 18,
+        "Sprite": "bush",
+        "Texture": "Sprites/Props.atlas.png",
+        "TextureUUID": "fe7757ff060da8d3",
+        "Tiling": 1.0
+      },
+      "Tag": "Bush 2",
+      "Transform": {
+        "Rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "Scale": [
+          1.125,
+          0.875,
+          1.0
+        ],
+        "Translation": [
+          3.200000047683716,
+          2.8375000953674316,
+          0.0
+        ]
+      }
+    },
+    {
+      "Entity": 20019,
+      "SpriteRenderer": {
+        "Color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "FlipX": false,
+        "FlipY": false,
+        "PixelArt": true,
+        "SortingOrder": 23,
+        "Sprite": "bush",
+        "Texture": "Sprites/Props.atlas.png",
+        "TextureUUID": "fe7757ff060da8d3",
+        "Tiling": 1.0
+      },
+      "Tag": "Bush 3",
+      "Transform": {
+        "Rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "Scale": [
+          1.125,
+          0.875,
+          1.0
+        ],
+        "Translation": [
+          6.0,
+          -1.7625000476837158,
+          0.0
+        ]
+      }
+    },
+    {
+      "Entity": 20020,
+      "SpriteRenderer": {
+        "Color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "FlipX": true,
+        "FlipY": false,
+        "PixelArt": true,
+        "SortingOrder": 26,
+        "Sprite": "bush",
+        "Texture": "Sprites/Props.atlas.png",
+        "TextureUUID": "fe7757ff060da8d3",
+        "Tiling": 1.0
+      },
+      "Tag": "Bush 4",
+      "Transform": {
+        "Rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "Scale": [
+          1.125,
+          0.875,
+          1.0
+        ],
+        "Translation": [
+          -1.7999999523162842,
+          -5.5625,
+          0.0
+        ]
+      }
+    },
+    {
+      "Entity": 20021,
+      "SpriteRenderer": {
+        "Color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "FlipX": false,
+        "FlipY": false,
+        "PixelArt": true,
+        "SortingOrder": 22,
+        "Sprite": "bush",
+        "Texture": "Sprites/Props.atlas.png",
+        "TextureUUID": "fe7757ff060da8d3",
+        "Tiling": 1.0
+      },
+      "Tag": "Bush 5",
+      "Transform": {
+        "Rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "Scale": [
+          1.125,
+          0.875,
+          1.0
+        ],
+        "Translation": [
+          11.5,
+          -1.162500023841858,
+          0.0
+        ]
+      }
+    },
+    {
+      "Entity": 20022,
+      "SpriteRenderer": {
+        "Color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "FlipX": false,
+        "FlipY": false,
+        "PixelArt": true,
+        "SortingOrder": 27,
+        "Sprite": "rock",
+        "Texture": "Sprites/Props.atlas.png",
+        "TextureUUID": "fe7757ff060da8d3",
+        "Tiling": 1.0
+      },
+      "Tag": "Rock 1",
+      "Transform": {
+        "Rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "Scale": [
+          1.0,
+          0.75,
+          1.0
+        ],
+        "Translation": [
+          -13.0,
+          -6.125,
+          0.0
+        ]
+      }
+    },
+    {
+      "Entity": 20023,
+      "SpriteRenderer": {
+        "Color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "FlipX": false,
+        "FlipY": false,
+        "PixelArt": true,
+        "SortingOrder": 19,
+        "Sprite": "rock",
+        "Texture": "Sprites/Props.atlas.png",
+        "TextureUUID": "fe7757ff060da8d3",
+        "Tiling": 1.0
+      },
+      "Tag": "Rock 2",
+      "Transform": {
+        "Rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "Scale": [
+          1.0,
+          0.75,
+          1.0
+        ],
+        "Translation": [
+          8.0,
+          1.774999976158142,
+          0.0
+        ]
+      }
+    },
+    {
+      "Entity": 20024,
+      "SpriteRenderer": {
+        "Color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "FlipX": false,
+        "FlipY": false,
+        "PixelArt": true,
+        "SortingOrder": 26,
+        "Sprite": "rock",
+        "Texture": "Sprites/Props.atlas.png",
+        "TextureUUID": "fe7757ff060da8d3",
+        "Tiling": 1.0
+      },
+      "Tag": "Rock 3",
+      "Transform": {
+        "Rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "Scale": [
+          1.0,
+          0.75,
+          1.0
+        ],
+        "Translation": [
+          13.0,
+          -5.224999904632568,
+          0.0
+        ]
+      }
+    },
+    {
+      "Entity": 20025,
+      "SpriteRenderer": {
+        "Color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "FlipX": false,
+        "FlipY": false,
+        "PixelArt": true,
+        "SortingOrder": 22,
+        "Sprite": "flowers",
+        "Texture": "Sprites/Props.atlas.png",
+        "TextureUUID": "fe7757ff060da8d3",
+        "Tiling": 1.0
+      },
+      "Tag": "Flowers 1",
+      "Transform": {
+        "Rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "Scale": [
+          1.0,
+          0.75,
+          1.0
+        ],
+        "Translation": [
+          -4.199999809265137,
+          -1.225000023841858,
+          0.0
+        ]
+      }
+    },
+    {
+      "Entity": 20026,
+      "SpriteRenderer": {
+        "Color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "FlipX": false,
+        "FlipY": false,
+        "PixelArt": true,
+        "SortingOrder": 26,
+        "Sprite": "flowers",
+        "Texture": "Sprites/Props.atlas.png",
+        "TextureUUID": "fe7757ff060da8d3",
+        "Tiling": 1.0
+      },
+      "Tag": "Flowers 2",
+      "Transform": {
+        "Rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "Scale": [
+          1.0,
+          0.75,
+          1.0
+        ],
+        "Translation": [
+          1.399999976158142,
+          -5.224999904632568,
+          0.0
+        ]
+      }
+    },
+    {
+      "Entity": 20027,
+      "SpriteRenderer": {
+        "Color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "FlipX": false,
+        "FlipY": false,
+        "PixelArt": true,
+        "SortingOrder": 21,
+        "Sprite": "flowers",
+        "Texture": "Sprites/Props.atlas.png",
+        "TextureUUID": "fe7757ff060da8d3",
+        "Tiling": 1.0
+      },
+      "Tag": "Flowers 3",
+      "Transform": {
+        "Rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "Scale": [
+          1.0,
+          0.75,
+          1.0
+        ],
+        "Translation": [
+          6.5,
+          -0.625,
+          0.0
+        ]
+      }
+    },
+    {
+      "Entity": 20028,
+      "SpriteRenderer": {
+        "Color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "FlipX": false,
+        "FlipY": false,
+        "PixelArt": true,
+        "SortingOrder": 14,
+        "Sprite": "flowers",
+        "Texture": "Sprites/Props.atlas.png",
+        "TextureUUID": "fe7757ff060da8d3",
+        "Tiling": 1.0
+      },
+      "Tag": "Flowers 4",
+      "Transform": {
+        "Rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "Scale": [
+          1.0,
+          0.75,
+          1.0
+        ],
+        "Translation": [
+          -9.600000381469727,
+          6.974999904632568,
+          0.0
+        ]
+      }
+    },
+    {
+      "Entity": 20029,
+      "SpriteRenderer": {
+        "Color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "FlipX": false,
+        "FlipY": false,
+        "PixelArt": true,
+        "SortingOrder": 16,
+        "Sprite": "flowers",
+        "Texture": "Sprites/Props.atlas.png",
+        "TextureUUID": "fe7757ff060da8d3",
+        "Tiling": 1.0
+      },
+      "Tag": "Flowers 5",
+      "Transform": {
+        "Rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "Scale": [
+          1.0,
+          0.75,
+          1.0
+        ],
+        "Translation": [
+          2.799999952316284,
+          4.775000095367432,
+          0.0
+        ]
+      }
+    },
+    {
+      "Entity": 20030,
+      "SpriteRenderer": {
+        "Color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "FlipX": false,
+        "FlipY": false,
+        "PixelArt": true,
+        "SortingOrder": 22,
+        "Sprite": "lantern",
+        "Texture": "Sprites/Props.atlas.png",
+        "TextureUUID": "fe7757ff060da8d3",
+        "Tiling": 1.0
+      },
+      "Tag": "Lantern 1",
+      "Transform": {
+        "Rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "Scale": [
+          0.625,
+          1.375,
+          1.0
+        ],
+        "Translation": [
+          -4.400000095367432,
+          -0.3125,
+          0.0
+        ]
+      }
+    },
+    {
+      "Entity": 20031,
+      "SpriteRenderer": {
+        "Color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "FlipX": false,
+        "FlipY": false,
+        "PixelArt": true,
+        "SortingOrder": 19,
+        "Sprite": "lantern",
+        "Texture": "Sprites/Props.atlas.png",
+        "TextureUUID": "fe7757ff060da8d3",
+        "Tiling": 1.0
+      },
+      "Tag": "Lantern 2",
+      "Transform": {
+        "Rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "Scale": [
+          0.625,
+          1.375,
+          1.0
+        ],
+        "Translation": [
+          3.5999999046325684,
+          1.837499976158142,
+          0.0
+        ]
+      }
+    },
+    {
+      "Entity": 20032,
+      "SpriteRenderer": {
+        "Color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "FlipX": false,
+        "FlipY": false,
+        "PixelArt": true,
+        "SortingOrder": 15,
+        "Sprite": "signpost",
+        "Texture": "Sprites/Props.atlas.png",
+        "TextureUUID": "fe7757ff060da8d3",
+        "Tiling": 1.0
+      },
+      "Tag": "Signpost",
+      "Transform": {
+        "Rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "Scale": [
+          1.0,
+          0.75,
+          1.0
+        ],
+        "Translation": [
+          -3.4000000953674316,
+          5.574999809265137,
+          0.0
+        ]
+      }
+    },
+    {
+      "Entity": 20033,
+      "SpriteRenderer": {
+        "Color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "FlipX": false,
+        "FlipY": false,
+        "PixelArt": true,
+        "SortingOrder": 18,
+        "Sprite": "log",
+        "Texture": "Sprites/Props.atlas.png",
+        "TextureUUID": "fe7757ff060da8d3",
+        "Tiling": 1.0
+      },
+      "Tag": "Log",
+      "Transform": {
+        "Rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "Scale": [
+          1.25,
+          0.4375,
+          1.0
+        ],
+        "Translation": [
+          1.0,
+          2.21875,
+          0.0
+        ]
+      }
+    },
+    {
+      "Entity": 20034,
+      "SpriteRenderer": {
+        "Color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "FlipX": false,
+        "FlipY": false,
+        "PixelArt": true,
+        "SortingOrder": 19,
+        "Sprite": "mushrooms",
+        "Texture": "Sprites/Props.atlas.png",
+        "TextureUUID": "fe7757ff060da8d3",
+        "Tiling": 1.0
+      },
+      "Tag": "Mushrooms",
+      "Transform": {
+        "Rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "Scale": [
+          0.875,
+          0.5,
+          1.0
+        ],
+        "Translation": [
+          2.0999999046325684,
+          2.1500000953674316,
+          0.0
+        ]
+      }
+    },
+    {
+      "Entity": 20035,
+      "SpriteRenderer": {
+        "Color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "FlipX": false,
+        "FlipY": false,
+        "PixelArt": true,
+        "SortingOrder": 22,
+        "Sprite": "fence",
+        "Texture": "Sprites/Props.atlas.png",
+        "TextureUUID": "fe7757ff060da8d3",
+        "Tiling": 1.0
+      },
+      "Tag": "Fence 1",
+      "Transform": {
+        "Rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "Scale": [
+          1.125,
+          0.8125,
+          1.0
+        ],
+        "Translation": [
+          -2.5999999046325684,
+          -1.993749976158142,
+          0.0
+        ]
+      }
+    },
+    {
+      "Entity": 20036,
+      "SpriteRenderer": {
+        "Color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "FlipX": false,
+        "FlipY": false,
+        "PixelArt": true,
+        "SortingOrder": 22,
+        "Sprite": "fence",
+        "Texture": "Sprites/Props.atlas.png",
+        "TextureUUID": "fe7757ff060da8d3",
+        "Tiling": 1.0
+      },
+      "Tag": "Fence 2",
+      "Transform": {
+        "Rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "Scale": [
+          1.125,
+          0.8125,
+          1.0
+        ],
+        "Translation": [
+          -1.5,
+          -1.993749976158142,
+          0.0
+        ]
+      }
+    },
+    {
+      "Entity": 20037,
+      "SpriteRenderer": {
+        "Color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "FlipX": false,
+        "FlipY": false,
+        "PixelArt": true,
+        "SortingOrder": 14,
+        "Sprite": "reeds",
+        "Texture": "Sprites/Props.atlas.png",
+        "TextureUUID": "fe7757ff060da8d3",
+        "Tiling": 1.0
+      },
+      "Tag": "Reeds 1",
+      "Transform": {
+        "Rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "Scale": [
+          0.75,
+          1.125,
+          1.0
+        ],
+        "Translation": [
+          5.400000095367432,
+          3.6624999046325684,
+          0.0
+        ]
+      }
+    },
+    {
+      "Entity": 20038,
+      "SpriteRenderer": {
+        "Color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "FlipX": false,
+        "FlipY": false,
+        "PixelArt": true,
+        "SortingOrder": 14,
+        "Sprite": "reeds",
+        "Texture": "Sprites/Props.atlas.png",
+        "TextureUUID": "fe7757ff060da8d3",
+        "Tiling": 1.0
+      },
+      "Tag": "Reeds 2",
+      "Transform": {
+        "Rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "Scale": [
+          0.75,
+          1.125,
+          1.0
+        ],
+        "Translation": [
+          11.600000381469727,
+          6.5625,
+          0.0
+        ]
+      }
+    },
+    {
+      "Entity": 20039,
+      "SpriteRenderer": {
+        "Color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "FlipX": false,
+        "FlipY": false,
+        "PixelArt": true,
+        "SortingOrder": 14,
+        "Sprite": "reeds",
+        "Texture": "Sprites/Props.atlas.png",
+        "TextureUUID": "fe7757ff060da8d3",
+        "Tiling": 1.0
+      },
+      "Tag": "Reeds 3",
+      "Transform": {
+        "Rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "Scale": [
+          0.75,
+          1.125,
+          1.0
+        ],
+        "Translation": [
+          11.300000190734863,
+          3.6624999046325684,
+          0.0
+        ]
+      }
+    },
+    {
+      "Entity": 20040,
+      "SpriteRenderer": {
+        "Color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "FlipX": false,
+        "FlipY": false,
+        "PixelArt": true,
+        "SortingOrder": 1,
+        "Sprite": "lily_pad",
+        "Texture": "Sprites/Props.atlas.png",
+        "TextureUUID": "fe7757ff060da8d3",
+        "Tiling": 1.0
+      },
+      "Tag": "Lily Pad 1",
+      "Transform": {
+        "Rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "Scale": [
+          0.75,
+          0.5,
+          1.0
+        ],
+        "Translation": [
+          7.0,
+          5.75,
+          0.0
+        ]
+      }
+    },
+    {
+      "Entity": 20041,
+      "SpriteRenderer": {
+        "Color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "FlipX": false,
+        "FlipY": false,
+        "PixelArt": true,
+        "SortingOrder": 1,
+        "Sprite": "lily_pad",
+        "Texture": "Sprites/Props.atlas.png",
+        "TextureUUID": "fe7757ff060da8d3",
+        "Tiling": 1.0
+      },
+      "Tag": "Lily Pad 2",
+      "Transform": {
+        "Rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "Scale": [
+          0.75,
+          0.5,
+          1.0
+        ],
+        "Translation": [
+          9.399999618530273,
+          4.449999809265137,
+          0.0
+        ]
+      }
+    },
+    {
+      "Entity": 20042,
+      "SpriteRenderer": {
+        "Color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "FlipX": false,
+        "FlipY": false,
+        "PixelArt": true,
+        "SortingOrder": 1,
+        "Sprite": "lily_pad",
+        "Texture": "Sprites/Props.atlas.png",
+        "TextureUUID": "fe7757ff060da8d3",
+        "Tiling": 1.0
+      },
+      "Tag": "Lily Pad 3",
+      "Transform": {
+        "Rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "Scale": [
+          0.75,
+          0.5,
+          1.0
+        ],
+        "Translation": [
+          10.600000381469727,
+          6.25,
+          0.0
+        ]
+      }
+    },
+    {
+      "Entity": 20043,
+      "NativeScript": {
+        "Class": "Zamin.VisualGraph",
+        "Fields": {
+          "Graph": {
+            "Type": "String",
+            "Value": "Scripts/HeroWalk.zgraph"
+          }
+        }
+      },
+      "SpriteAnimation": {
+        "Clips": [
+          {
+            "Path": "Animations/hero_walk.zsanim",
+            "PathUUID": "9ea2a3a2791b17dd"
+          }
+        ],
+        "Columns": 4,
+        "FPS": 8.0,
+        "FrameCount": 4,
+        "Frames": [
+          "hero_walk_0",
+          "hero_walk_1",
+          "hero_walk_2",
+          "hero_walk_3"
+        ],
+        "Loop": true,
+        "PlayOnStart": true,
+        "Playing": true,
+        "Rows": 1,
+        "StartFrame": 0
+      },
+      "SpriteRenderer": {
+        "Color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "FlipX": false,
+        "FlipY": false,
+        "PixelArt": true,
+        "SortingOrder": 30,
+        "Sprite": "hero_walk_0",
+        "Texture": "Sprites/hero.png",
+        "TextureUUID": "640f5a5b02ced057",
+        "Tiling": 1.0
+      },
+      "Tag": "Hero",
+      "Transform": {
+        "Rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "Scale": [
+          1.0,
+          1.5,
+          1.0
+        ],
+        "Translation": [
+          -10.0,
+          1.0,
+          0.0
+        ]
+      }
+    },
+    {
+      "AudioSource": {
+        "Loop": true,
+        "MaxDistance": 30.0,
+        "MinDistance": 1.0,
+        "Output": "Master",
+        "Path": "Audio/brook.wav",
+        "PathUUID": "3d9c7aab8c4eaf44",
+        "Pitch": 1.0,
+        "PlayOnStart": true,
+        "Spatial": false,
+        "Volume": 0.5
+      },
+      "Entity": 20044,
+      "Tag": "Brook Sound",
+      "Transform": {
+        "Rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "Scale": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Translation": [
+          8.5,
+          5.0,
+          0.0
+        ]
+      }
+    }
+  ],
+  "RootOrder": [
+    20001,
+    20002,
+    20003,
+    20004,
+    20005,
+    20006,
+    20007,
+    20008,
+    20009,
+    20010,
+    20011,
+    20012,
+    20013,
+    20014,
+    20015,
+    20016,
+    20017,
+    20018,
+    20019,
+    20020,
+    20021,
+    20022,
+    20023,
+    20024,
+    20025,
+    20026,
+    20027,
+    20028,
+    20029,
+    20030,
+    20031,
+    20032,
+    20033,
+    20034,
+    20035,
+    20036,
+    20037,
+    20038,
+    20039,
+    20040,
+    20041,
+    20042,
+    20043,
+    20044
+  ],
+  "Scene": "Brookside",
+  "Settings": {
+    "Ambient": 0.44999998807907104,
+    "DrawSky": false,
+    "Environment": {
+      "Intensity": 1.0,
+      "Map": "",
+      "Rotation": 0.0
+    },
+    "Exposure": 1.0,
+    "Fog": {
+      "Color": [
+        0.699999988079071,
+        0.7799999713897705,
+        0.8600000143051147
+      ],
+      "Density": 0.014999999664723873,
+      "Enabled": false,
+      "HeightFalloff": 0.05000000074505806
+    },
+    "Gravity": [
+      0.0,
+      0.0
+    ],
+    "Ground": [
+      0.36000001430511475,
+      0.33000001311302185,
+      0.30000001192092896
+    ],
+    "Post": {
+      "AutoExposure": false,
+      "AutoExposureCompensation": 0.0,
+      "AutoExposureMaxEV": 4.0,
+      "AutoExposureMinEV": -4.0,
+      "AutoExposureSpeed": 2.0,
+      "Bloom": true,
+      "BloomDirt": 0.0,
+      "BloomIntensity": 0.25,
+      "BloomKnee": 0.5,
+      "BloomRadius": 1.0,
+      "BloomThreshold": 1.100000023841858,
+      "BloomTint": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "Brightness": 0.0,
+      "ChromaticAberration": 0.0,
+      "Contrast": 1.0399999618530273,
+      "FXAA": false,
+      "FXAASubpixel": 0.75,
+      "FilmGrain": 0.0,
+      "FilmGrainSize": 1.0,
+      "SSAO": false,
+      "SSAOBias": 0.029999999329447746,
+      "SSAOIntensity": 1.0,
+      "SSAORadius": 0.6000000238418579,
+      "Saturation": 1.0499999523162842,
+      "Tint": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "Tonemap": 1,
+      "Vignette": 0.18000000715255737
+    },
+    "RenderScale": 1.0,
+    "ShadowDistance": 40.0,
+    "Shadows": {
+      "AtlasSize": 4096,
+      "CascadeSplit": 0.75,
+      "Cascades": 3,
+      "DepthBias": 0.0005000000237487257,
+      "Filter": 1,
+      "NormalBias": 1.0
+    },
+    "Sky": {
+      "Curve": 0.6000000238418579,
+      "GroundFade": 3.0,
+      "SunDisc": true,
+      "SunGlow": 0.18000000715255737,
+      "SunIntensity": 4.0,
+      "SunSize": 2.25
+    },
+    "SkyHorizon": [
+      0.7799999713897705,
+      0.8600000143051147,
+      0.949999988079071
+    ],
+    "SkyTop": [
+      0.3199999928474426,
+      0.5199999809265137,
+      0.8500000238418579
+    ]
+  },
+  "Version": 5
+}

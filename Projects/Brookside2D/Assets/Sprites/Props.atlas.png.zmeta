@@ -1,0 +1,156 @@
+{
+    "UUID": "fe7757ff060da8d3",
+    "Type": "Texture",
+    "Import": {
+        "Atlas": "Sprites/Props.zatlas",
+        "Filter": "Nearest",
+        "Mipmaps": false,
+        "Sprites": [
+            {
+                "Name": "bush",
+                "Rect": [
+                    16,
+                    46,
+                    18,
+                    14
+                ],
+                "Pivot": [
+                    0.5,
+                    0.5
+                ]
+            },
+            {
+                "Name": "fence",
+                "Rect": [
+                    2,
+                    94,
+                    18,
+                    13
+                ],
+                "Pivot": [
+                    0.5,
+                    0.5
+                ]
+            },
+            {
+                "Name": "flowers",
+                "Rect": [
+                    2,
+                    111,
+                    16,
+                    12
+                ],
+                "Pivot": [
+                    0.5,
+                    0.5
+                ]
+            },
+            {
+                "Name": "lantern",
+                "Rect": [
+                    2,
+                    46,
+                    10,
+                    22
+                ],
+                "Pivot": [
+                    0.5,
+                    0.5
+                ]
+            },
+            {
+                "Name": "lily_pad",
+                "Rect": [
+                    24,
+                    92,
+                    12,
+                    8
+                ],
+                "Pivot": [
+                    0.5,
+                    0.5
+                ]
+            },
+            {
+                "Name": "log",
+                "Rect": [
+                    36,
+                    80,
+                    20,
+                    7
+                ],
+                "Pivot": [
+                    0.5,
+                    0.5
+                ]
+            },
+            {
+                "Name": "mushrooms",
+                "Rect": [
+                    18,
+                    80,
+                    14,
+                    8
+                ],
+                "Pivot": [
+                    0.5,
+                    0.5
+                ]
+            },
+            {
+                "Name": "reeds",
+                "Rect": [
+                    2,
+                    72,
+                    12,
+                    18
+                ],
+                "Pivot": [
+                    0.5,
+                    0.5
+                ]
+            },
+            {
+                "Name": "rock",
+                "Rect": [
+                    22,
+                    111,
+                    16,
+                    12
+                ],
+                "Pivot": [
+                    0.5,
+                    0.5
+                ]
+            },
+            {
+                "Name": "signpost",
+                "Rect": [
+                    18,
+                    64,
+                    16,
+                    12
+                ],
+                "Pivot": [
+                    0.5,
+                    0.5
+                ]
+            },
+            {
+                "Name": "tree",
+                "Rect": [
+                    2,
+                    2,
+                    32,
+                    40
+                ],
+                "Pivot": [
+                    0.5,
+                    0.5
+                ]
+            }
+        ],
+        "Wrap": "Clamp",
+        "sRGB": true
+    }
+}

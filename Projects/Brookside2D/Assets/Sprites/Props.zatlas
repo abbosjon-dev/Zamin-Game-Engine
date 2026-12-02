@@ -1,0 +1,20 @@
+{
+    "Version": 1,
+    "Sources": "Sprites/Props",
+    "Output": "Sprites/Props.atlas.png",
+    "Recursive": false,
+    "PixelArt": true,
+    "Pivot": [
+        0.5,
+        0.5
+    ],
+    "MaxPageSize": 1024,
+    "Padding": 2,
+    "MipLevels": 0,
+    "SourceHash": "1418865bac7ffecd",
+    "Sprites": 11,
+    "Page": [
+        64,
+        128
+    ]
+}

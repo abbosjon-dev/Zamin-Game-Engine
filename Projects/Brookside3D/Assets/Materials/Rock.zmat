@@ -1,0 +1,33 @@
+{
+    "Version": 1,
+    "Shader": "Lit",
+    "BlendMode": "Opaque",
+    "AlphaCutoff": 0.5,
+    "DoubleSided": false,
+    "Albedo": [
+        1,
+        1,
+        1,
+        1
+    ],
+    "AlbedoMap": "Textures/Terrain/rock-albedo.png",
+    "NormalMap": "Textures/Terrain/rock-normal.png",
+    "NormalStrength": 1.0,
+    "MetalRoughMap": "",
+    "Metallic": 0.0,
+    "Roughness": 0.85,
+    "Emission": [
+        0,
+        0,
+        0
+    ],
+    "EmissionStrength": 0.0,
+    "Tiling": [
+        1.5,
+        1.5
+    ],
+    "Offset": [
+        0,
+        0
+    ]
+}

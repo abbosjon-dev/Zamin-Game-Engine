@@ -1,0 +1,150 @@
+{
+ "Format": "Zamin.VisualGraph",
+ "Version": 10,
+ "Nodes": [
+  {
+   "ID": 1,
+   "Kind": "Event.Update",
+   "X": 0,
+   "Y": 0,
+   "Inputs": {}
+  },
+  {
+   "ID": 2,
+   "Kind": "Get.Number",
+   "X": 0,
+   "Y": 200,
+   "Inputs": {
+    "Name": "T"
+   }
+  },
+  {
+   "ID": 3,
+   "Kind": "Add",
+   "X": 260,
+   "Y": 200,
+   "Inputs": {}
+  },
+  {
+   "ID": 4,
+   "Kind": "Set.Number",
+   "X": 260,
+   "Y": 0,
+   "Inputs": {
+    "Name": "T"
+   }
+  },
+  {
+   "ID": 5,
+   "Kind": "Multiply",
+   "X": 520,
+   "Y": 300,
+   "Inputs": {
+    "B": 1.6
+   }
+  },
+  {
+   "ID": 6,
+   "Kind": "Modulo",
+   "X": 720,
+   "Y": 300,
+   "Inputs": {
+    "B": 32.0
+   }
+  },
+  {
+   "ID": 7,
+   "Kind": "Subtract",
+   "X": 920,
+   "Y": 300,
+   "Inputs": {
+    "B": 16.0
+   }
+  },
+  {
+   "ID": 8,
+   "Kind": "MakeVec3",
+   "X": 1120,
+   "Y": 300,
+   "Inputs": {
+    "Y": 1.0,
+    "Z": 0.0
+   }
+  },
+  {
+   "ID": 9,
+   "Kind": "SetPosition",
+   "X": 1320,
+   "Y": 0,
+   "Inputs": {}
+  }
+ ],
+ "Links": [
+  {
+   "From": 2,
+   "Output": "Value",
+   "To": 3,
+   "Input": "A"
+  },
+  {
+   "From": 1,
+   "Output": "Delta",
+   "To": 3,
+   "Input": "B"
+  },
+  {
+   "From": 1,
+   "Output": "Then",
+   "To": 4,
+   "Input": "In"
+  },
+  {
+   "From": 3,
+   "Output": "Value",
+   "To": 4,
+   "Input": "Value"
+  },
+  {
+   "From": 3,
+   "Output": "Value",
+   "To": 5,
+   "Input": "A"
+  },
+  {
+   "From": 5,
+   "Output": "Value",
+   "To": 6,
+   "Input": "A"
+  },
+  {
+   "From": 6,
+   "Output": "Value",
+   "To": 7,
+   "Input": "A"
+  },
+  {
+   "From": 7,
+   "Output": "Value",
+   "To": 8,
+   "Input": "X"
+  },
+  {
+   "From": 4,
+   "Output": "Then",
+   "To": 9,
+   "Input": "In"
+  },
+  {
+   "From": 8,
+   "Output": "Value",
+   "To": 9,
+   "Input": "Vector"
+  }
+ ],
+ "Variables": {
+  "T": {
+   "Type": "Number",
+   "Default": 0
+  }
+ }
+}

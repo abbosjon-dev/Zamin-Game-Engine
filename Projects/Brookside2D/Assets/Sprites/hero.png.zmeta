@@ -1,0 +1,64 @@
+{
+    "UUID": "640f5a5b02ced057",
+    "Type": "Texture",
+    "Import": {
+        "Filter": "Nearest",
+        "Wrap": "Clamp",
+        "Mipmaps": false,
+        "sRGB": true,
+        "Sprites": [
+            {
+                "Name": "hero_walk_0",
+                "Rect": [
+                    0,
+                    0,
+                    16,
+                    24
+                ],
+                "Pivot": [
+                    0.5,
+                    0.5
+                ]
+            },
+            {
+                "Name": "hero_walk_1",
+                "Rect": [
+                    16,
+                    0,
+                    16,
+                    24
+                ],
+                "Pivot": [
+                    0.5,
+                    0.5
+                ]
+            },
+            {
+                "Name": "hero_walk_2",
+                "Rect": [
+                    32,
+                    0,
+                    16,
+                    24
+                ],
+                "Pivot": [
+                    0.5,
+                    0.5
+                ]
+            },
+            {
+                "Name": "hero_walk_3",
+                "Rect": [
+                    48,
+                    0,
+                    16,
+                    24
+                ],
+                "Pivot": [
+                    0.5,
+                    0.5
+                ]
+            }
+        ]
+    }
+}

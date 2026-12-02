@@ -217,7 +217,7 @@ namespace Zamin {
         }
         else
             ImGui::ProgressBar(0.0f, ImVec2(-FLT_MIN, 22), std::format("{} resident - no budget (textures load whole)", MiB(used)).c_str());
-        GraphLayout::RecordKey("residency/budget-bar");
+        GraphLayout::RecordKey("budget-bar");
         ImGui::TextDisabled("%s", std::format("wanted {}  |  peak {}  |  {} textures, {} streaming in, {} below wanted, {} at minimum",
                                               MiB(stats.WantedBytes), MiB(stats.PeakBytes), stats.Textures, stats.InFlight, stats.BelowWanted,
                                               stats.AtMinimum).c_str());
@@ -226,7 +226,8 @@ namespace Zamin {
                                               stats.LastUpdateMilliseconds, stats.MaxUpdateMilliseconds).c_str());
         if (stats.OverBudgetFrames)
             ImGui::TextColored(ImVec4(0.95f, 0.5f, 0.4f, 1.0f), "%s",
-                               std::format("{} frames over the budget (the minimum mips alone do not fit)", stats.OverBudgetFrames).c_str());
+                               std::format("{} frames ended over the budget (while mips were dropped after a budget cut, or the minimum mips alone do not fit)",
+                                           stats.OverBudgetFrames).c_str());
         GraphLayout::RecordValue("residency/resident-bytes", double(stats.ResidentBytes));
         GraphLayout::RecordValue("residency/transient-bytes", double(stats.TransientBytes));
         GraphLayout::RecordValue("residency/budget-bytes", double(stats.Budget));
@@ -246,17 +247,17 @@ namespace Zamin {
         ImGui::SeparatorText("Textures");
         ImGui::SetNextItemWidth(220);
         ImGui::InputTextWithHint("###filter", "Filter by name", &s.Filter);
-        GraphLayout::RecordKey("residency/filter");
+        GraphLayout::RecordKey("filter");
         ImGui::SameLine();
         const char* shows[] = { "All", "Streaming", "Below wanted", "Streaming in", "Pinned" };
         ImGui::SetNextItemWidth(140);
         ImGui::Combo("###show", &s.Show, shows, IM_ARRAYSIZE(shows));
-        GraphLayout::RecordKey("residency/show");
+        GraphLayout::RecordKey("show");
         ImGui::SameLine();
         const char* sorts[] = { "Largest first", "Name", "Priority", "Resident mip" };
         ImGui::SetNextItemWidth(140);
         ImGui::Combo("###sort", &s.Sort, sorts, IM_ARRAYSIZE(sorts));
-        GraphLayout::RecordKey("residency/sort");
+        GraphLayout::RecordKey("sort");
         std::string filter = s.Filter;
         std::transform(filter.begin(), filter.end(), filter.begin(), [](unsigned char c) { return char(std::tolower(c)); });
         std::vector<const TextureStreaming::TextureInfo*> rows;
@@ -307,7 +308,7 @@ namespace Zamin {
                 const std::string name = Relative(t->Name);
                 if (ImGui::Selectable(std::format("{}###row{}", name, t->Name).c_str(), s.Selected == t->Name, ImGuiSelectableFlags_SpanAllColumns))
                     s.Selected = t->Name;
-                GraphLayout::RecordKey("residency/row/" + fs::path(t->Name).filename().string());
+                GraphLayout::RecordKey("row/" + fs::path(t->Name).filename().string());
                 if (ImGui::IsItemHovered())
                     ImGui::SetTooltip("%s", t->Name.c_str());
                 auto mipText = [&](uint8_t mip) {
@@ -360,8 +361,16 @@ namespace Zamin {
             for (int i = 0; i < IM_ARRAYSIZE(sizes); i++)
                 if (sizes[i] == s.Edit.MaxSize) sizeIndex = i;
             ImGui::SetNextItemWidth(160);
-            if (ImGui::Combo("Max size###max-size", &sizeIndex, sizeNames, IM_ARRAYSIZE(sizeNames)))
-                s.Edit.MaxSize = sizes[sizeIndex];
+            // (combos of recorded items: the GUI tests click an entry by its key, e.g. residency/max-size/512)
+            if (ImGui::BeginCombo("Max size###max-size", sizeNames[sizeIndex]))
+            {
+                for (int i = 0; i < IM_ARRAYSIZE(sizes); i++)
+                {
+                    if (ImGui::Selectable(sizeNames[i], i == sizeIndex)) s.Edit.MaxSize = sizes[i];
+                    GraphLayout::RecordKey(std::string("max-size/") + sizeNames[i]);
+                }
+                ImGui::EndCombo();
+            }
             GraphLayout::Record("Max size###max-size");
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("The largest size it is ever resident and cooked at: larger mip levels are never loaded.");
@@ -371,8 +380,15 @@ namespace Zamin {
             const char* compressionNames[6];
             for (int i = 0; i < 6; i++) compressionNames[i] = AssetImporter::GetCompressionName(compressions[i]);
             ImGui::SetNextItemWidth(260);
-            if (ImGui::Combo("Compression (cook)###compression", &compression, compressionNames, 6))
-                s.Edit.Compression = compressions[compression];
+            if (ImGui::BeginCombo("Compression (cook)###compression", compressionNames[compression]))
+            {
+                for (int i = 0; i < 6; i++)
+                {
+                    if (ImGui::Selectable(compressionNames[i], i == compression)) s.Edit.Compression = compressions[i];
+                    GraphLayout::RecordKey(std::string("compression/") + AssetImporter::GetCompressionKey(compressions[i]));
+                }
+                ImGui::EndCombo();
+            }
             GraphLayout::Record("Compression (cook)###compression");
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("What the export cooks: Auto - BC1 opaque, BC3 with alpha, BC4 one channel for mip-mapped, linear textures; "

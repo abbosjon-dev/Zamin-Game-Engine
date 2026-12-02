@@ -382,7 +382,7 @@ TEST(TextureStreamingFramesStayWithinBudget)
     settings.UploadBytesPerFrame = 1 << 20;
     settings.DropDelayFrames = 10;
     settings.MaxTransitions = 3;
-    const uint64_t budget = 20ull << 20;
+    const uint64_t budget = 10ull << 20; // one view fits (about 7 MiB), two do not
     settings.BudgetBytes = budget;
     TextureStreaming::SetSettings(settings);
     TextureStreaming::ResetStats();

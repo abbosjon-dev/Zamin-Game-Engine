@@ -127,6 +127,31 @@ namespace Zamin {
                 if (targets[i] < e.MinMip)
                     heap.push(keyOf(i));
             }
+            // The room the last drops left (one large level off a needed texture can free more than the rest asked
+            // for): given back, most needed first, one level at a time toward what each wants.
+            std::vector<size_t> order;
+            for (size_t i = 0; i < entries.size(); i++)
+                if (!entries[i].Pinned && targets[i] > std::max(entries[i].Wanted, std::min(entries[i].TopMip, entries[i].MinMip)))
+                    order.push_back(i);
+            std::sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+                return entries[a].Priority != entries[b].Priority ? entries[a].Priority > entries[b].Priority : a < b;
+            });
+            for (bool grew = true; grew;)
+            {
+                grew = false;
+                for (size_t i : order)
+                {
+                    const PolicyEntry& e = entries[i];
+                    if (targets[i] <= std::max(e.Wanted, std::min(e.TopMip, e.MinMip)))
+                        continue;
+                    const uint64_t more = TextureBytes::Level(e.Format, e.Width, e.Height, targets[i] - 1u);
+                    if (total + more > budget)
+                        continue;
+                    targets[i]--;
+                    total += more;
+                    grew = true;
+                }
+            }
         }
         if (totalOut)
             *totalOut = total;

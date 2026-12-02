@@ -296,6 +296,11 @@ add("Event.WorldCellLoaded", "World streaming", {}, { E("Then"), S("Cell"), V("C
 add("Event.WorldCellUnloaded", "World streaming", {}, { E("Then"), S("Cell"), V("Coordinate"), S("Scene") });
 add("World.IsCellLoaded", "World streaming", { V("Position") }, { B("Value"), S("Cell") }, true);
 add("World.SetStreamingSource", "World streaming", { E("In"), EntityPin(), B("Enabled", true), N("RadiusScale", 1), N("Weight", 1) }, { E("Then"), B("Success") });
+// Format 10: the floating origin (WorldStreaming::Policy::FloatingOriginDistance). Event.WorldOriginShifted: the scene moved by
+// -Delta (positions a graph keeps in variables move with it: subtract Delta); World.GetOrigin: the world position of
+// the scene's (0, 0, 0) - a scene position + Origin is the world position (single precision here).
+add("Event.WorldOriginShifted", "World streaming", {}, { E("Then"), V("Delta"), V("Origin") });
+add("World.GetOrigin", "World streaming", {}, { V("Value") }, true);
 add("PlaySound","Audio",{E("In"),S("Path"),N("Volume",1),N("Pitch",1)},{E("Then")});
 
 add("Gameplay.Input", "Gameplay input", { EntityPin(), S("Move", "Move"), S("Jump", "Jump"), S("Sprint", "Sprint"), B("Enabled", true) }, { V("Move", 2), V("Look", 2), B("Jump"), B("JumpHeld"), B("Sprint"), B("Enabled") }, true);
@@ -1124,6 +1129,7 @@ return c; }();
         for (const auto& n : g.Nodes) Require(version >= 7 || !IsNetworkNode(n.Kind), "Networking nodes need graph format version 7");
         for (const auto& n : g.Nodes) Require(version >= 8 || !IsVersion8Node(n.Kind), "Scene change and lag compensation nodes need graph format version 8");
         for (const auto& n : g.Nodes) Require(version >= 9 || !IsVersion9Node(n.Kind), "World streaming nodes need graph format version 9");
+        for (const auto& n : g.Nodes) Require(version >= 10 || !IsVersion10Node(n.Kind), "Floating origin nodes need graph format version 10");
         if (j.contains("Parent"))
         {
             Require(version >= 5, "Graph inheritance needs graph format version 5");

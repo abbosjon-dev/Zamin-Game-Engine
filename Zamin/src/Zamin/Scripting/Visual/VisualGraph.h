@@ -114,6 +114,8 @@ namespace Zamin::Visual {
     bool IsVersion8Node(const std::string& kind);
     // The world streaming nodes of format 9: Event.WorldCellLoaded/Unloaded, World.IsCellLoaded, World.SetStreamingSource.
     bool IsVersion9Node(const std::string& kind);
+    // The floating origin nodes of format 10: Event.WorldOriginShifted, World.GetOrigin.
+    bool IsVersion10Node(const std::string& kind);
     // One named value of an enum. Values are integers within +-2^53 (exact in JSON); names and values are unique.
     struct EnumEntry
     {
@@ -295,7 +297,10 @@ namespace Zamin::Visual {
         // Version 9 added world streaming: the Event.WorldCellLoaded/Unloaded, World.IsCellLoaded and
         // World.SetStreamingSource nodes (Version9Node); version 1-8 files load unchanged and are written back as
         // version 9; a version 8 file with these nodes is refused.
-        static constexpr int FormatVersion = 9;
+        // Version 10 added the floating origin: the Event.WorldOriginShifted and World.GetOrigin nodes (Version10Node);
+        // version 1-9 files load unchanged and are written back as version 10; a version 9 file with these nodes is
+        // refused.
+        static constexpr int FormatVersion = 10;
         int SourceVersion = FormatVersion; // the version the graph was parsed from
         std::vector<Node> Nodes;
         std::vector<Link> Links;

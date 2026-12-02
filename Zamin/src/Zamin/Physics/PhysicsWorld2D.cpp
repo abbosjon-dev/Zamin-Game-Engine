@@ -854,6 +854,9 @@ namespace Zamin {
     }
 
     // ------------------------------------------------------------------ simulation
+    void PhysicsWorld2D::ShiftOrigin(const glm::vec2& delta) { m_Impl->World.ShiftOrigin(b2Vec2(delta.x, delta.y)); }
+    size_t PhysicsWorld2D::GetBodyCount() const { return size_t(m_Impl->World.GetBodyCount()); }
+
     void PhysicsWorld2D::Step(float dt, int velocityIterations, int positionIterations)
     {
         ContactListener2D& listener = m_Impl->Listener;

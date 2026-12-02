@@ -6,6 +6,7 @@
 #include "Zamin/Renderer/Framebuffer.h"
 #include "Zamin/Renderer/TerrainSurface.h"
 #include "Zamin/Renderer/FoliageBatch.h"
+#include "Zamin/Renderer/WorldHLODBatch.h"
 #include "Zamin/Renderer/Buffer.h"
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -861,6 +862,7 @@ void main()
             Ref<TerrainSurface> Surface;
             Ref<FoliageBatch> Foliage;
             uint32_t FoliageLOD=0;
+            Ref<WorldHLODBatch> WorldHLOD; // a world's HLOD proxies (one multi-draw per crossfade step)
         };
 
         // What an instanced draw takes per instance (the instance buffer's layout).
@@ -1074,6 +1076,27 @@ void main()
             DrawItem item{proxy,glm::mat4(1),debug(batch->GetHLODMaterial(),lodColors[2]),batch->EntityID,false,{},{}};
             item.WorldBounds=batch->Bounds;item.Foliage=batch;item.FoliageLOD=2;s_Data->Queue.push_back(std::move(item));
         }
+    }
+
+    void Renderer3D::SubmitWorldHLOD(const Ref<WorldHLODBatch>& batch)
+    {
+        if (!batch) return;
+        // The per-proxy frustum test now (the camera is BeginScene's); the batch as a whole is culled by its bounds.
+        batch->Cull(Frustum::FromViewProjection(s_Data->Projection * s_Data->View));
+        const AABB bounds = batch->GetBounds();
+        if (!bounds.IsValid() || !batch->GetStats().Drawn) return;
+        static Ref<Mesh> placeholder;
+        if (!placeholder) placeholder = MeshLibrary::GetPrimitive(PrimitiveMesh::Cube);
+        DrawItem item{ placeholder, batch->GetModel(), batch->GetMaterial(), batch->EntityID, false, {}, bounds };
+        if (s_FoliageLODDebug)
+        {
+            Material flat;
+            flat.Albedo = glm::vec4(.2f, .55f, .95f, 1);
+            flat.Roughness = .85f;
+            item.Mat = flat;
+        }
+        item.WorldHLOD = batch;
+        s_Data->Queue.push_back(std::move(item));
     }
 
     AABB Renderer3D::GetWorldBounds(const Mesh& mesh, const glm::mat4& transform, const std::vector<glm::mat4>* joints)
@@ -1547,6 +1570,26 @@ void main()
     static void DrawQueued(const DrawItem& item, bool mirrored, bool countMesh = true)
     {
         auto& stats = Renderer::GetStats();
+        if (item.WorldHLOD)
+        {
+            auto& proxyShader = s_Data->MeshShader;
+            proxyShader->Bind();
+            ApplyMaterial(*proxyShader, item.Mat, false);
+            proxyShader->SetMat4("u_Model", item.Transform);
+            proxyShader->SetMat3("u_NormalMatrix", glm::mat3(1));
+            proxyShader->SetInt("u_EntityID", item.EntityID);
+            const uint32_t draws = item.WorldHLOD->Draw(*proxyShader);
+            stats.DrawCalls += draws;
+            if (countMesh && draws)
+            {
+                stats.MeshCount += item.WorldHLOD->GetStats().Drawn;
+                stats.TriangleCount += item.WorldHLOD->GetStats().Triangles;
+                stats.WorldHLODProxies += item.WorldHLOD->GetStats().Drawn;
+                stats.WorldHLODTriangles += item.WorldHLOD->GetStats().Triangles;
+                stats.WorldHLODDraws += draws;
+            }
+            return;
+        }
         bool skinned = item.MeshRef->IsSkinned();
         auto& shader = item.Foliage ? s_Data->InstancedMeshShader : item.Surface ? s_Data->TerrainShader : (skinned ? s_Data->SkinnedMeshShader : s_Data->MeshShader);
         shader->Bind();
@@ -1960,7 +2003,7 @@ void main()
                     if (!visible[i] || states[i].Queue != pass) continue;
                     const DrawItem& item = s_Data->Queue[i];
                     passItems.push_back(i);
-                    candidates.push_back({ item.MeshRef.get(), &item.Mat, item.MeshRef->IsSkinned() || bool(item.Surface) || bool(item.Foliage), states[i].Mirrored });
+                    candidates.push_back({ item.MeshRef.get(), &item.Mat, item.MeshRef->IsSkinned() || bool(item.Surface) || bool(item.Foliage) || bool(item.WorldHLOD), states[i].Mirrored });
                 }
                 static FlatBatches batches;
                 BuildInstanceBatchesFlat(candidates, MaxInstancesPerDraw, batches);
@@ -2115,7 +2158,7 @@ void main()
                     continue;
                 // Visible packed selection comes from the exact entity-ID attachment. Avoid
                 // thousands of CPU-expanded silhouette draws; occluded packed outlines are omitted.
-                if(item.Foliage)continue;
+                if(item.Foliage||item.WorldHLOD)continue;
                 CapturedDraw draw;
                 draw.MeshRef = item.MeshRef;
                 draw.Transform = item.Transform;

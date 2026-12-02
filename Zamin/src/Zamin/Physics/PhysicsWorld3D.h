@@ -237,6 +237,9 @@ namespace Zamin {
         /// The bodies in this world now (static ones included): streamed worlds check that a cell's colliders came
         /// and went with it.
         uint32_t GetBodyCount() const;
+        /// Floating origin: every body and character moved by -delta (velocities and sleep kept, nothing woken). Joints
+        /// between two bodies follow them; a joint held to a world point keeps that point. Returns the bodies moved.
+        uint32_t ShiftOrigin(const glm::vec3& delta);
         /// Wakes the body / puts it to sleep at once (its velocities stop; it wakes again when hit).
         /// False for a static body or one not in this world.
         bool SetBodyAwake(uint32_t bodyID, bool awake);

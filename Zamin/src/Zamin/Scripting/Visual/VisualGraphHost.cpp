@@ -113,12 +113,21 @@ namespace Zamin {
     // events (WorldStreaming::CellEvent) as Cell (16 hex digits), Coordinate and Scene - only for a graph that has one.
     void VisualGraphHost::SubscribeWorldEvents()
     {
-        bool loaded = false, unloaded = false;
+        bool loaded = false, unloaded = false, shifted = false;
         for (const auto& node : VM.Loaded().Nodes)
         {
             loaded |= node.Kind == "Event.WorldCellLoaded";
             unloaded |= node.Kind == "Event.WorldCellUnloaded";
+            shifted |= node.Kind == "Event.WorldOriginShifted";
         }
+        // Event.WorldOriginShifted (format 10): the floating origin moved the scene by -Delta.
+        if (shifted)
+            Subscribe("WorldOriginShifted", [this](const ScriptMessage& m) {
+                const auto* shift = m.TryGet<WorldStreaming::OriginEvent>();
+                if (!shift) return;
+                const glm::vec3 delta(shift->Delta), origin(shift->Origin);
+                Emit("WorldOriginShifted", { { "Delta", { delta.x, delta.y, delta.z } }, { "Origin", { origin.x, origin.y, origin.z } } });
+            });
         auto forward = [this](const char* event) {
             return [this, event](const ScriptMessage& m) {
                 const auto* cell = m.TryGet<WorldStreaming::CellEvent>();
@@ -311,8 +320,14 @@ namespace Zamin {
         {
             auto* manager = GetScene().GetSceneManager();
             auto* world = manager ? manager->GetWorldStreaming() : nullptr;
-            const UUID cell = world ? world->CellAt(glm::dvec3(vec("Position"))) : UUID(0);
+            const UUID cell = world ? world->CellAt(world->ToWorld(glm::dvec3(vec("Position")))) : UUID(0); // (scene position -> world)
             return V{ { "Value", world && (uint64_t)cell && world->IsCellLoaded(cell) }, { "Cell", (uint64_t)cell ? cell.ToString() : std::string() } };
+        }
+        if (k == "World.GetOrigin")
+        {
+            auto* manager = GetScene().GetSceneManager();
+            auto* world = manager ? manager->GetWorldStreaming() : nullptr;
+            return value(world ? glm::vec3(world->GetOrigin()) : glm::vec3(0));
         }
         // Networking (Network/NetSession.h). Without a session the game is its own server.
         if (k.starts_with("Net."))

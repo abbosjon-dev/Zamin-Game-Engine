@@ -43,6 +43,7 @@ namespace Zamin::Visual {
     {
         return kind == "Event.WorldCellLoaded" || kind == "Event.WorldCellUnloaded" || kind == "World.IsCellLoaded" || kind == "World.SetStreamingSource";
     }
+    bool IsVersion10Node(const std::string& kind) { return kind == "Event.WorldOriginShifted" || kind == "World.GetOrigin"; }
     Definition Graph::DescribeRpc(const Node& n, Definition result) const
     {
         auto rpc = Rpcs.find(LiteralName(n));

@@ -7,6 +7,7 @@
 #include "Zamin/Asset/AssetResidency.h"
 #include "Zamin/Asset/AsyncLoader.h"
 #include "Zamin/Scene/WorldAssetStager.h"
+#include "Zamin/Scene/WorldHLOD.h"
 
 namespace Zamin {
     class Scene;
@@ -89,6 +90,21 @@ namespace Zamin {
             // does not fit evicts lower-priority cells instead of waiting (budget eviction by priority).
             bool MeasuredBudgets = false;
             uint32_t MaxSources = 16; // streaming sources considered (the highest weights first), 1 .. 256
+            // ---- HLOD and floating origin (.zworld version 3; a version 1 / 2 definition reads with both off).
+            // HLOD (Scene/WorldHLOD.h): the baked proxy of every cell of the streamed layers within HLODDistance of a
+            // source that is not active is drawn instead of it (0: no HLOD; at least LoadRadius). A proxy is hidden only
+            // after its cell was imported, dithered out over HLODFadeSeconds (0: at once). The proxies have their own
+            // budget (CPU copies + GPU buffers, the farthest go first) and upload limit; they are not charged to the
+            // cells' CPU / GPU budgets. HLODClusterSize / HLODMaxTriangles are the bake's settings (HLODSettings).
+            double HLODDistance = 0, HLODFadeSeconds = 0.25;
+            uint64_t HLODMaxResidentBytes = 64ull * 1024 * 1024;
+            uint32_t HLODMaxUploadsPerFrame = 4, HLODMaxTriangles = 4096;
+            double HLODClusterSize = 8;
+            // Floating origin: when the first streaming source is farther than this from the scene's (0, 0, 0) on the
+            // world's axes, everything is moved back by a whole number of cells (Rebase: Scene::ShiftOrigin, the
+            // WorldOriginShifted event) - a world tens of kilometres across keeps float precision near the camera.
+            // 0: off (the scene's coordinates are the world's, as before; cells must lie within +-1 000 000).
+            double FloatingOriginDistance = 0;
             bool Validate(std::string& error) const;
         };
         struct CellInfo
@@ -197,6 +213,17 @@ namespace Zamin {
             uint64_t AccountedCPU = 0, AccountedGPU = 0, PeakAccountedCPU = 0, PeakAccountedGPU = 0;
             uint64_t BudgetOvershootFrames = 0; // ticks that ended over a budget (a measurement grew a cell)
             uint64_t HeapBytes = 0, PeakHeapBytes = 0; // MemoryStats::GetHeapInUse, sampled every 30 ticks and at unloads
+            // ---- HLOD (Policy::HLODDistance) and the floating origin
+            bool HLOD = false;
+            WorldHLODRuntime::Stats Proxies;
+            glm::dvec3 Origin{ 0 };            // the world position of the scene's (0, 0, 0)
+            uint64_t Rebases = 0;
+            double LastRebaseMilliseconds = 0, PeakRebaseMilliseconds = 0; // wall time of Rebase (inside Update's)
+        };
+        // WorldOriginShifted on the bus (C++: Subscribe; graphs: Event.WorldOriginShifted): the scene moved by -Delta.
+        struct OriginEvent
+        {
+            glm::dvec3 Delta{ 0 }, Origin{ 0 };
         };
         static bool LoadDefinition(const std::filesystem::path& file, WorldManifest& manifest, Policy& policy, std::string& error);
         static bool SaveDefinition(const std::filesystem::path& file, const WorldManifest& manifest, const Policy& policy, std::string& error);
@@ -206,6 +233,16 @@ namespace Zamin {
         std::vector<CellInfo> GetCells() const;
         Stats GetStats() const;
         glm::dvec3 GetViewer() const;
+        // Floating origin: positions WorldStreaming takes and returns (sources, the viewer override, CellAt, the manifest)
+        // are world positions; the scenes' are local = world - GetOrigin(). Rebase moves the origin to `world` (snapped to
+        // whole cells on the world's axes) now - also what Policy::FloatingOriginDistance does by itself. Host between
+        // frames. Returns false when nothing moved.
+        glm::dvec3 GetOrigin() const;
+        glm::dvec3 ToLocal(const glm::dvec3& world) const { return world - GetOrigin(); }
+        glm::dvec3 ToWorld(const glm::dvec3& local) const { return local + GetOrigin(); }
+        bool Rebase(SceneManager& manager, const glm::dvec3& world);
+        // HLOD (Policy::HLODDistance): the proxies' runtime (null without HLOD).
+        const WorldHLODRuntime* GetHLOD() const;
         // Host between frames: a deterministic camera path / tool can override the render camera.
         void SetViewerOverride(const glm::dvec3& viewer);
         void ClearViewerOverride();
@@ -250,7 +287,8 @@ namespace Zamin {
         struct Data;
         explicit WorldStreaming(std::unique_ptr<Data> data);
         static std::unique_ptr<WorldStreaming> Create(SceneManager& manager, const WorldManifest& manifest,
-                                                      const Policy& policy, const std::filesystem::path& assets, std::string& error);
+                                                      const Policy& policy, const std::filesystem::path& assets, std::string& error,
+                                                      const std::filesystem::path& worldFile = {});
         void Update(SceneManager& manager);
         void Clear(SceneManager& manager);
         std::unique_ptr<Data> m_Data;

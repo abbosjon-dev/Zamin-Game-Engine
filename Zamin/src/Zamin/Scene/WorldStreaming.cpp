@@ -42,7 +42,10 @@ namespace Zamin {
                 links.push_back({ { "ID", l.ID }, { "From", { l.From.x, l.From.y } }, { "To", { l.To.x, l.To.y } }, { "Cost", l.Cost }, { "Bidirectional", l.Bidirectional }, { "Enabled", l.Enabled } });
             return { { "AsyncNavigation", p.AsyncNavigation }, { "NavigationQueryWorkers", p.NavigationQueryWorkers }, { "NavigationQueryCapacity", p.NavigationQueryCapacity }, { "NavigationQueryStarts", p.NavigationQueryStarts }, { "NavigationQueryResults", p.NavigationQueryResults }, { "NavigationLinks", links }, { "LoadRadius", p.LoadRadius }, { "UnloadRadius", p.UnloadRadius }, { "MainThreadMilliseconds", p.MainThreadMilliseconds }, { "AxisMask", p.AxisMask }, { "Layers", p.Layers }, { "MaxResidentCells", p.MaxResidentCells }, { "MaxResidentEntities", p.MaxResidentEntities }, { "MaxEntitiesPerCell", p.MaxEntitiesPerCell }, { "MaxBuildingCells", p.MaxBuildingCells }, { "MaxActivationsPerFrame", p.MaxActivationsPerFrame }, { "MaxUnloadsPerFrame", p.MaxUnloadsPerFrame }, { "MaxResolveEntitiesPerFrame", p.MaxResolveEntitiesPerFrame }, { "DeclaredCPUBytes", p.DeclaredCPUBytes }, { "DeclaredGPUBytes", p.DeclaredGPUBytes }, { "ObservedRSSLimitBytes", p.ObservedRSSLimitBytes }, { "RequestedGPULimitBytes", p.RequestedGPULimitBytes }, { "PressureResumeRatio", p.PressureResumeRatio }, { "EvictOnPressure", p.EvictOnPressure }, { "PressureCooldownFrames", p.PressureCooldownFrames }, { "CacheEntriesPerKind", p.CacheEntriesPerKind }, { "MaxCacheEvictionsPerFrame", p.MaxCacheEvictionsPerFrame }, { "AssetStreaming", p.AssetStreaming }, { "MaxAssetFilesPerCell", p.MaxAssetFilesPerCell }, { "MaxAssetUploadsPerFrame", p.MaxAssetUploadsPerFrame }, { "MaxAssetFileBytes", p.MaxAssetFileBytes }, { "MaxAssetBytesPerCell", p.MaxAssetBytesPerCell }, { "MaxStagedAssetBytes", p.MaxStagedAssetBytes }, { "MaxAssetUploadBytesPerFrame", p.MaxAssetUploadBytesPerFrame }, { "MaxAssetReleaseBytesPerFrame", p.MaxAssetReleaseBytesPerFrame }, { "NavigationMode", p.NavigationMode }, { "NavigationMaxCells", p.NavigationMaxCells },
                      { "ViewDirectionWeight", p.ViewDirectionWeight }, { "AlwaysLoadedLayers", p.AlwaysLoadedLayers }, { "PersistCellState", p.PersistCellState },
-                     { "MeasuredBudgets", p.MeasuredBudgets }, { "MaxSources", p.MaxSources } };
+                     { "MeasuredBudgets", p.MeasuredBudgets }, { "MaxSources", p.MaxSources },
+                     { "HLODDistance", p.HLODDistance }, { "HLODFadeSeconds", p.HLODFadeSeconds }, { "HLODMaxResidentBytes", p.HLODMaxResidentBytes },
+                     { "HLODMaxUploadsPerFrame", p.HLODMaxUploadsPerFrame }, { "HLODMaxTriangles", p.HLODMaxTriangles }, { "HLODClusterSize", p.HLODClusterSize },
+                     { "FloatingOriginDistance", p.FloatingOriginDistance } };
         }
         bool ReadPolicy(const json& j, WorldStreaming::Policy& p, std::string& error)
         {
@@ -122,6 +125,14 @@ namespace Zamin {
             flag("PersistCellState", p.PersistCellState);
             flag("MeasuredBudgets", p.MeasuredBudgets);
             if (j.contains("AlwaysLoadedLayers")) p.AlwaysLoadedLayers = j.at("AlwaysLoadedLayers").get<std::vector<std::string>>();
+            // HLOD and floating origin (definition version 3; absent in older files: off).
+            read("HLODDistance", p.HLODDistance);
+            read("HLODFadeSeconds", p.HLODFadeSeconds);
+            read("HLODMaxResidentBytes", p.HLODMaxResidentBytes);
+            read("HLODMaxUploadsPerFrame", p.HLODMaxUploadsPerFrame);
+            read("HLODMaxTriangles", p.HLODMaxTriangles);
+            read("HLODClusterSize", p.HLODClusterSize);
+            read("FloatingOriginDistance", p.FloatingOriginDistance);
             return p.Validate(error);
         }
     }
@@ -164,6 +175,16 @@ namespace Zamin {
         if (!std::isfinite(ViewDirectionWeight) || ViewDirectionWeight < 0 || ViewDirectionWeight > 8 || !MaxSources || MaxSources > 256 || AlwaysLoadedLayers.size() > 32)
         {
             error = "Invalid world partition policy";
+            return false;
+        }
+        if (!std::isfinite(HLODDistance) || HLODDistance < 0 || HLODDistance > 1e6 || (HLODDistance > 0 && HLODDistance < LoadRadius) ||
+            !std::isfinite(HLODFadeSeconds) || HLODFadeSeconds < 0 || HLODFadeSeconds > 10 || HLODMaxResidentBytes < (1u << 20) ||
+            HLODMaxResidentBytes > WorldManifest::MaxDeclaredBytesPerCell || !HLODMaxUploadsPerFrame || HLODMaxUploadsPerFrame > 64 ||
+            HLODMaxTriangles < 64 || HLODMaxTriangles > (1u << 20) || !std::isfinite(HLODClusterSize) || HLODClusterSize < 0.5 || HLODClusterSize > 256 ||
+            !std::isfinite(FloatingOriginDistance) || FloatingOriginDistance < 0 || (FloatingOriginDistance > 0 && FloatingOriginDistance < 64) ||
+            FloatingOriginDistance > 1e6)
+        {
+            error = "Invalid world HLOD / floating origin policy";
             return false;
         }
         for (const auto* list : { &Layers, &AlwaysLoadedLayers })
@@ -281,6 +302,11 @@ namespace Zamin {
         WorldManifest Manifest;
         Policy Rules;
         Ref<Scene> Anchor;
+        // Floating origin: the world position of the scenes' (0, 0, 0); HLOD: the proxies (null without HLOD).
+        glm::dvec3 Origin{ 0 };
+        std::unique_ptr<WorldHLODRuntime> HLOD;
+        Clock::time_point LastTick{};
+        glm::dvec3 CellOffset(size_t i) const { return Manifest.Bounds(Manifest.Cells[i]).first - Origin; }
         std::unique_ptr<WorldCellLoader> Loader;
         std::vector<Cell> Cells;
         std::unordered_map<uint64_t, size_t> Index;
@@ -374,7 +400,7 @@ namespace Zamin {
                 doc.erase("ZaminEntities");
                 doc.erase("Kind");
                 doc["Scene"] = Manifest.Cells[index].ScenePath;
-                const auto offset = Manifest.Bounds(Manifest.Cells[index]).first;
+                const auto offset = CellOffset(index); // the cell's corner in the scene (world - origin)
                 for (auto& entity : doc["Entities"])
                     if (!entity.contains("Parent") || entity["Parent"] == 0)
                     {
@@ -1015,7 +1041,8 @@ namespace Zamin {
     WorldStreaming::WorldStreaming(std::unique_ptr<Data> data) : m_Data(std::move(data)) {}
     WorldStreaming::~WorldStreaming() = default;
     std::unique_ptr<WorldStreaming> WorldStreaming::Create(SceneManager& manager, const WorldManifest& manifest,
-                                                           const Policy& policy, const std::filesystem::path& assets, std::string& error)
+                                                           const Policy& policy, const std::filesystem::path& assets, std::string& error,
+                                                           const std::filesystem::path& worldFile)
     {
         if (!manager.IsRunning() || !manager.GetActiveScene())
         {
@@ -1077,6 +1104,17 @@ namespace Zamin {
             mask[i / 64] |= uint64_t(1) << (i % 64);
             for (auto dependency : manifest.Cells[i].Dependencies)
                 for (size_t word = 0; word < mask.size(); ++word) mask[word] |= d->Closures[d->Index.at(dependency)][word];
+        }
+        if (policy.HLODDistance > 0 && !worldFile.empty())
+        {
+            WorldHLODRuntime::Settings hlod;
+            hlod.Distance = policy.HLODDistance;
+            hlod.FadeSeconds = policy.HLODFadeSeconds;
+            hlod.MaxBytes = policy.HLODMaxResidentBytes;
+            hlod.MaxUploadsPerFrame = policy.HLODMaxUploadsPerFrame;
+            d->HLOD = std::make_unique<WorldHLODRuntime>(worldFile, assets, manifest, hlod);
+            if (d->HLOD->GetBatch()) d->Anchor->SetWorldHLOD(d->HLOD->GetBatch());
+            d->Counters.HLOD = true;
         }
         return std::unique_ptr<WorldStreaming>(new WorldStreaming(std::move(d)));
     }
@@ -1175,7 +1213,7 @@ namespace Zamin {
                 const auto& component = entity.GetComponent<StreamingSourceComponent>();
                 if (!component.Enabled || !d.Anchor->IsActiveInHierarchy(entity)) continue;
                 const glm::mat4 world = d.Anchor->GetWorldTransform(entity);
-                d.Sources.push_back({ glm::dvec3(world[3]), component.UseViewDirection ? forwardOf(world) : glm::dvec3(0),
+                d.Sources.push_back({ glm::dvec3(world[3]) + d.Origin, component.UseViewDirection ? forwardOf(world) : glm::dvec3(0),
                                       std::clamp(double(component.RadiusScale), 0.1, 16.0), std::clamp(double(component.Weight), 0.01, 100.0), entity.GetUUID() });
             }
             d.Sources.insert(d.Sources.end(), d.HostSources.begin(), d.HostSources.end());
@@ -1184,7 +1222,7 @@ namespace Zamin {
                     if (auto camera = render->GetPrimaryCameraEntity())
                     {
                         const glm::mat4 world = render->GetWorldTransform(camera);
-                        d.Sources.push_back({ glm::dvec3(world[3]), forwardOf(world), 1, 1, UUID(0) });
+                        d.Sources.push_back({ glm::dvec3(world[3]) + d.Origin, forwardOf(world), 1, 1, UUID(0) });
                     }
             std::erase_if(d.Sources, [](const Source& source) {
                 return !std::isfinite(source.Position.x) || !std::isfinite(source.Position.y) || !std::isfinite(source.Position.z) ||
@@ -1195,6 +1233,15 @@ namespace Zamin {
             if (!d.Sources.empty()) d.Viewer = d.Sources.front().Position;
         }
         if (!std::isfinite(d.Viewer.x) || !std::isfinite(d.Viewer.y) || !std::isfinite(d.Viewer.z)) return;
+        // Floating origin: the first source too far from the scene's (0, 0, 0) moves everything back (whole cells).
+        if (d.Rules.FloatingOriginDistance > 0 && !d.Sources.empty() && !d.PendingState)
+        {
+            const glm::dvec3 local = d.Sources.front().Position - d.Origin;
+            double distance = 0;
+            for (int axis = 0; axis < 3; ++axis)
+                if (d.Rules.AxisMask & (1u << axis)) distance += local[axis] * local[axis];
+            if (std::sqrt(distance) > d.Rules.FloatingOriginDistance) Rebase(manager, d.Sources.front().Position);
+        }
         d.Select();
         if (d.PendingState)
             for (auto& cell : d.Cells) cell.Info.Desired = false;
@@ -1447,7 +1494,7 @@ namespace Zamin {
                     d.Fail(c, "Checkpoint scene contained invalid components or hierarchy");
                     continue;
                 }
-                const auto offset = d.Manifest.Bounds(source).first;
+                const auto offset = d.CellOffset(d.Index.at(id)); // its corner in the scene: world - origin
                 if (std::abs(offset.x) > 1e6 || std::abs(offset.y) > 1e6 || std::abs(offset.z) > 1e6)
                 {
                     d.Fail(c, "Floating origin is required outside +/-1000000 runtime units");
@@ -1552,6 +1599,27 @@ namespace Zamin {
         }
         d.UpdateNavigation();
         d.PumpQueries();
+        // HLOD: every cell of the streamed layers in reach of a source is drawn - for real once active, else its proxy.
+        if (d.HLOD)
+        {
+            const auto now = Clock::now();
+            const double dt = d.LastTick == Clock::time_point{} ? 0.0 : std::min(0.25, std::chrono::duration<double>(now - d.LastTick).count());
+            d.LastTick = now;
+            static thread_local std::vector<WorldHLODRuntime::CellView> views;
+            views.resize(d.Cells.size());
+            for (size_t i = 0; i < d.Cells.size(); ++i)
+            {
+                const auto& source = d.Manifest.Cells[i];
+                auto& v = views[i];
+                v.Min = d.Manifest.Bounds(source).first;
+                v.Distance = d.Cells[i].Distance;
+                v.Active = d.Cells[i].Info.Stage == WorldRuntimeStage::Active;
+                v.Selected = std::find(d.Rules.Layers.begin(), d.Rules.Layers.end(), source.Layer) != d.Rules.Layers.end();
+            }
+            d.HLOD->Update(views, dt, d.Origin);
+            d.Counters.Proxies = d.HLOD->GetStats();
+        }
+        d.Counters.Origin = d.Origin;
         d.Counters.LastMilliseconds = Elapsed(start);
         d.CountThreadTime(threadStart);
         d.Counters.PeakMilliseconds = std::max(d.Counters.PeakMilliseconds, d.Counters.LastMilliseconds);
@@ -1591,6 +1659,40 @@ namespace Zamin {
     }
     WorldStreaming::Stats WorldStreaming::GetStats() const { return m_Data->Counters; }
     glm::dvec3 WorldStreaming::GetViewer() const { return m_Data->Viewer; }
+    glm::dvec3 WorldStreaming::GetOrigin() const { return m_Data->Origin; }
+    const WorldHLODRuntime* WorldStreaming::GetHLOD() const { return m_Data->HLOD.get(); }
+    bool WorldStreaming::Rebase(SceneManager& manager, const glm::dvec3& world)
+    {
+        auto& d = *m_Data;
+        if (!std::isfinite(world.x) || !std::isfinite(world.y) || !std::isfinite(world.z) || d.PendingState) return false;
+        // Whole cells on the world's axes: cell corners stay exact in float and the other axes keep their values.
+        glm::dvec3 next = d.Origin;
+        for (int axis = 0; axis < 3; ++axis)
+            if (d.Rules.AxisMask & (1u << axis))
+            {
+                const double size = d.Manifest.CellSize[axis];
+                next[axis] = d.Manifest.Origin[axis] + std::round((world[axis] - d.Manifest.Origin[axis]) / size) * size;
+            }
+        const glm::dvec3 delta = next - d.Origin;
+        if (delta == glm::dvec3(0)) return false;
+        const auto start = Clock::now();
+        const glm::vec3 shift(delta);
+        // Every loaded scene (the anchor and its cells, additive scenes) and the cells staged but not imported yet.
+        const auto scenes = manager.GetLoadedScenes();
+        for (const auto& scene : scenes)
+            if (scene) scene->ShiftOrigin(shift);
+        if (std::find(scenes.begin(), scenes.end(), d.Anchor) == scenes.end()) d.Anchor->ShiftOrigin(shift);
+        for (auto& c : d.Cells)
+            if (c.SceneRef && (c.Info.Stage == WorldRuntimeStage::Staging || c.Info.Stage == WorldRuntimeStage::Resolving)) c.SceneRef->ShiftOrigin(shift);
+        d.Origin = next;
+        d.NavigationDirty = true; // the mosaic and the atlas are made again from the moved grids
+        ++d.Counters.Rebases;
+        d.Counters.Origin = next;
+        d.Counters.LastRebaseMilliseconds = Elapsed(start);
+        d.Counters.PeakRebaseMilliseconds = std::max(d.Counters.PeakRebaseMilliseconds, d.Counters.LastRebaseMilliseconds);
+        manager.GetEventBus().Emit("WorldOriginShifted", OriginEvent{ delta, next });
+        return true;
+    }
     void WorldStreaming::SetViewerOverride(const glm::dvec3& viewer)
     {
         m_Data->Viewer = viewer;

@@ -129,6 +129,14 @@ namespace Zamin {
         // Changes when the grid is made anew (Reset / Clear): carves made before are gone with it.
         uint32_t GetSerial() const { return m_Serial; }
 
+        // Floating origin: the grid moved by `planar` on its plane and its floors by `height` (cells, costs and carves
+        // stay; the revision is bumped, so agents find their paths again).
+        void Translate(const glm::vec2& planar, float height)
+        {
+            m_Origin += planar;
+            for (auto& h : m_Heights) h += height;
+            Touch();
+        }
         // Bumped by every change (agents find their paths again when their grid changed).
         uint32_t GetRevision() const { return m_Revision; }
         size_t GetMemoryBytes() const;

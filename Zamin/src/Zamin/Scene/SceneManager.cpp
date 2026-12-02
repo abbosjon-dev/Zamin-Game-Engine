@@ -1138,7 +1138,7 @@ namespace Zamin {
         WorldManifest world;
         WorldStreaming::Policy policy;
         if (!WorldStreaming::LoadDefinition(file, world, policy, error)) return false;
-        auto next = WorldStreaming::Create(*this, world, policy, Project::GetAssetDirectory(), error);
+        auto next = WorldStreaming::Create(*this, world, policy, Project::GetAssetDirectory(), error, file);
         if (!next) return false;
         ClearStreamingWorld();
         m_WorldStreaming = std::move(next);

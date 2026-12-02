@@ -123,7 +123,8 @@ namespace Zamin {
                                              FoliageBatches, FoliageGPUBatches, FoliageInstances, FoliageNear, FoliageFar, FoliageShadowInstances,
                                              FoliageHLODInstances, FoliageHLODCells, FoliageHLODFadingCells, FoliageCullCPUMilliseconds,
                                              FoliageCullGPUMilliseconds)
-                               : std::string());
+                               : std::string()) +
+               (WorldHLODProxies ? std::format(" | world HLOD: {} proxies, {} triangles, {} calls", WorldHLODProxies, WorldHLODTriangles, WorldHLODDraws) : std::string());
     }
 
     std::filesystem::path Renderer::GetResourcesDirectory()

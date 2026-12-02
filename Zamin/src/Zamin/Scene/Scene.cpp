@@ -2,6 +2,7 @@
 #include "Zamin/Scene/TerrainStreaming.h"
 #include "Zamin/Asset/AsyncLoader.h"
 #include "Zamin/Scene/Scene.h"
+#include "Zamin/Renderer/WorldHLODBatch.h"
 #include "Zamin/Network/NetSession.h"
 #include "Zamin/Plugin/PluginAPI.h"
 #include "Zamin/Scene/SceneLoadTiming.h"
@@ -8163,6 +8164,8 @@ namespace Zamin {
                     if (auto batch = FoliageTools::Prepare(*tile.Foliage, tileWorld, (int)(uint32_t)e)) Renderer3D::SubmitFoliage(batch);
             }
         }
+        if (m_WorldHLOD)
+            Renderer3D::SubmitWorldHLOD(m_WorldHLOD); // a streamed world's proxies for the cells not loaded
         if (options.ShowGrid)
             Renderer3D::SubmitGrid(options.GridPlane, options.Grid); // under the transparent surfaces
         {

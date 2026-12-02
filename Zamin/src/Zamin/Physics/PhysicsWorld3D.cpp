@@ -1355,6 +1355,19 @@ namespace Zamin {
     float PhysicsWorld3D::GetTimeToSleep() const { return m_Impl->System->GetPhysicsSettings().mTimeBeforeSleep; }
 
     uint32_t PhysicsWorld3D::GetBodyCount() const { return m_Impl->System ? m_Impl->System->GetNumBodies() : 0; }
+    uint32_t PhysicsWorld3D::ShiftOrigin(const glm::vec3& delta)
+    {
+        if (!m_Impl->System) return 0;
+        JPH::BodyIDVector bodies;
+        m_Impl->System->GetBodies(bodies);
+        auto& bi = m_Impl->BI();
+        const JPH::Vec3 shift = ToJolt(delta);
+        for (const JPH::BodyID& id : bodies)
+            bi.SetPosition(id, bi.GetPosition(id) - shift, JPH::EActivation::DontActivate);
+        for (auto& slot : m_Impl->Characters)
+            if (slot.Character) slot.Character->SetPosition(slot.Character->GetPosition() - shift);
+        return uint32_t(bodies.size());
+    }
 
     bool PhysicsWorld3D::IsBodySleeping(uint32_t bodyID) const
     {

@@ -19,6 +19,7 @@ namespace Zamin {
 
     struct TerrainSurface;
     class FoliageBatch;
+    class WorldHLODBatch;
     struct DirectionalLight
     {
         glm::vec3 Direction{ -0.4f, -1.0f, -0.3f }; ///< direction the light travels
@@ -325,6 +326,9 @@ namespace Zamin {
         /// Packed foliage: each LOD part as an instanced (CPU) or indirect (GPU-culled) draw of its camera set, the
         /// shadow set into the cascades, and the batch's visible HLOD cell proxies.
         static void SubmitFoliage(const Ref<FoliageBatch>& batch);
+        /// A streamed world's HLOD proxies (Scene/WorldHLOD.h): the visible ones inside the camera's frustum, drawn in the
+        /// opaque pass with the lit mesh shader - one multi-draw per crossfade step, no shadow. Call after BeginScene.
+        static void SubmitWorldHLOD(const Ref<WorldHLODBatch>& batch);
         /// Debug view of packed foliage: near LOD green, far LOD yellow, HLOD proxies magenta (the crossfade shows as
         /// the dither between them).
         static void SetFoliageLODDebugView(bool enabled);

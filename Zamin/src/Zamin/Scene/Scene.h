@@ -1319,6 +1319,21 @@ namespace Zamin {
         /// All entities exist before runtime effects start; they share this scene's physics worlds.
         /// UUID conflicts are rejected before mutation. Failed imports roll back imported entities.
         std::vector<UUID> ImportStagedCell(Scene& source, std::string& error);
+        /// Floating origin (docs/Terrain.md#floating-origin): everything in the scene moved by -delta at once - the root
+        /// entities' transforms (UI canvases stay), the 2D / 3D physics bodies and characters (velocities, contacts and
+        /// sleep kept), world-space particles and their trails, the audio sources' / listeners' last positions (no
+        /// Doppler jump), the runtime navigation grids, obstacles' carved shapes, agents' paths / destinations and patrol
+        /// targets, a 2D camera follow's last target and bounds. Host between frames (WorldStreaming::Rebase does it and
+        /// tells the scripts: the WorldOriginShifted event).
+        struct OriginShiftStats
+        {
+            size_t Roots = 0, Bodies3D = 0, Bodies2D = 0, Particles = 0, NavGrids = 0, Agents = 0;
+        };
+        OriginShiftStats ShiftOrigin(const glm::vec3& delta);
+        /// A streamed world's HLOD proxies drawn with this scene's 3D pass (WorldStreaming sets it on its anchor; the
+        /// editor on the edit scene for the cells that are not loaded). Null: none.
+        void SetWorldHLOD(Ref<class WorldHLODBatch> batch) { m_WorldHLOD = std::move(batch); }
+        const Ref<class WorldHLODBatch>& GetWorldHLOD() const { return m_WorldHLOD; }
         /// The audio clips set to Preload that this scene's sources and zones play (SceneManager keeps
         /// the clips of every loaded scene preloaded).
         std::vector<std::filesystem::path> CollectAudioPreloads();
@@ -2029,6 +2044,7 @@ namespace Zamin {
         std::unique_ptr<PhysicsWorld2D> m_PhysicsWorld;
         std::unique_ptr<PhysicsWorld3D> m_PhysicsWorld3D;
         std::filesystem::path m_PendingSceneLoad;
+        Ref<class WorldHLODBatch> m_WorldHLOD;
         glm::vec2 m_MousePosition{ -1.0f };
         glm::mat4 m_LastProjection{ 1.0f };
         glm::mat4 m_LastView{ 1.0f };

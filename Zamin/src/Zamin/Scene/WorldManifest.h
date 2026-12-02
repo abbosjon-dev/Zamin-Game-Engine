@@ -30,7 +30,9 @@ namespace Zamin {
     public:
         // Version 2 (world partition v2): the same manifest; the definition's Streaming policy may carry the
         // partition keys (WorldStreaming::Policy). Version 1 files load unchanged and are written back as 2.
-        static constexpr uint32_t Version = 2, OldestVersion = 1;
+        // Version 3 (HLOD and floating origin): the policy may carry the HLOD* and FloatingOriginDistance keys; versions
+        // 1 and 2 load unchanged (both off) and are written back as 3.
+        static constexpr uint32_t Version = 3, OldestVersion = 1;
         static constexpr size_t MaxCells = 4096, MaxDependencies = 64, MaxFileBytes = 8 * 1024 * 1024;
         static constexpr uint64_t MaxDeclaredBytesPerCell = uint64_t(1) << 40;
         std::string Name = "World";

@@ -54,6 +54,8 @@ namespace Zamin {
         uint32_t FoliageHLODCells = 0, FoliageHLODFadingCells = 0; ///< proxy cells drawn / of them in the crossfade
         float FoliageCullCPUMilliseconds = 0; ///< CPU time of the culling passes (the CPU path's loop, or issuing the GPU pass)
         float FoliageCullGPUMilliseconds = 0; ///< GPU time of the compute passes (timestamp queries, a few frames late)
+        /// A streamed world's HLOD proxies (WorldHLODBatch): proxies drawn, their triangles, multi-draw calls.
+        uint32_t WorldHLODProxies = 0, WorldHLODTriangles = 0, WorldHLODDraws = 0;
 
         /// One line for logs (ZAMIN_EDITOR_STATS / ZAMIN_PLAYER_STATS): what was drawn, culled
         /// and instanced.

@@ -232,6 +232,10 @@ namespace Zamin {
         /// @{
         /// One Box2D step of `dt` seconds (Scene: the fixed step / the sub-step count).
         void Step(float dt, int velocityIterations, int positionIterations);
+        /// Floating origin: every body, joint and contact moved by -delta (b2World::ShiftOrigin: velocities, sleep and
+        /// contacts kept). Not during Step.
+        void ShiftOrigin(const glm::vec2& delta);
+        size_t GetBodyCount() const;
         /// Collision begin/end events gathered since the last call.
         std::vector<ContactEvent> TakeEvents();
         /// `body` (of `entity`) falls through every one-way surface for `seconds` (and for as long as it

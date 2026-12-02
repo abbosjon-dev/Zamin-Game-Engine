@@ -1,0 +1,41 @@
+{
+  "Renderer": "llvmpipe (LLVM 20.1.2, 256 bits)",
+  "Build": "Release",
+  "Size": [1280, 720],
+  "Frames": 120,
+  "Blocks": 16,
+  "Cases": [
+    { "Name": "city", "Entities": 5544, "Lights": 1957, "CpuMs": { "Average": 114.015, "P95": 132.977 }, "FrameMs": { "Average": 120.384, "Median": 119.831, "P95": 139.466, "Max": 148.808 }, "DrawCalls": 16, "MeshesDrawn": 107.6, "ClusterMs": 1.467, "ClusterReferences": 28209, "ClusterMax": 159, "Dropped": 0, "OcclusionMs": 86.143, "Tested": 1538.2, "Culled": 1537.9 },
+    { "Name": "city-noocclusion", "Entities": 5544, "Lights": 1957, "CpuMs": { "Average": 152.979, "P95": 177.576 }, "FrameMs": { "Average": 159.209, "Median": 155.698, "P95": 184.029, "Max": 190.353 }, "DrawCalls": 26, "MeshesDrawn": 1645.5, "ClusterMs": 1.387, "ClusterReferences": 28209, "ClusterMax": 159, "Dropped": 0, "OcclusionMs": 0.000, "Tested": 0.0, "Culled": 0.0 },
+    { "Name": "city-256", "Entities": 3843, "Lights": 256, "CpuMs": { "Average": 79.932, "P95": 95.548 }, "FrameMs": { "Average": 86.244, "Median": 84.009, "P95": 103.381, "Max": 114.416 }, "DrawCalls": 16, "MeshesDrawn": 106.8, "ClusterMs": 0.216, "ClusterReferences": 576, "ClusterMax": 28, "Dropped": 0, "OcclusionMs": 53.097, "Tested": 1538.6, "Culled": 1538.4 },
+    { "Name": "city-256-oneloop", "Entities": 3843, "Lights": 256, "CpuMs": { "Average": 284.688, "P95": 372.247 }, "FrameMs": { "Average": 290.954, "Median": 283.471, "P95": 378.950, "Max": 487.478 }, "DrawCalls": 16, "MeshesDrawn": 106.8, "ClusterMs": 0.020, "ClusterReferences": 84, "ClusterMax": 84, "Dropped": 0, "OcclusionMs": 259.107, "Tested": 1538.6, "Culled": 1538.4 },
+    { "Name": "city-32", "Entities": 3619, "Lights": 32, "CpuMs": { "Average": 79.495, "P95": 88.725 }, "FrameMs": { "Average": 85.727, "Median": 84.998, "P95": 95.223, "Max": 102.240 }, "DrawCalls": 16, "MeshesDrawn": 99.2, "ClusterMs": 0.113, "ClusterReferences": 0, "ClusterMax": 0, "Dropped": 0, "OcclusionMs": 52.803, "Tested": 1546.2, "Culled": 1546.0 }
+  ],
+  "Results": {
+    "city frame": { "Ms": 120.384, "PerFrame": true },
+    "city frame p95": { "Ms": 139.466, "PerFrame": true },
+    "city CPU": { "Ms": 114.015, "PerFrame": true },
+    "city clusters": { "Ms": 1.467, "PerFrame": true },
+    "city occlusion": { "Ms": 86.143, "PerFrame": true },
+    "city-noocclusion frame": { "Ms": 159.209, "PerFrame": true },
+    "city-noocclusion frame p95": { "Ms": 184.029, "PerFrame": true },
+    "city-noocclusion CPU": { "Ms": 152.979, "PerFrame": true },
+    "city-noocclusion clusters": { "Ms": 1.387, "PerFrame": true },
+    "city-noocclusion occlusion": { "Ms": 0.000, "PerFrame": true },
+    "city-256 frame": { "Ms": 86.244, "PerFrame": true },
+    "city-256 frame p95": { "Ms": 103.381, "PerFrame": true },
+    "city-256 CPU": { "Ms": 79.932, "PerFrame": true },
+    "city-256 clusters": { "Ms": 0.216, "PerFrame": true },
+    "city-256 occlusion": { "Ms": 53.097, "PerFrame": true },
+    "city-256-oneloop frame": { "Ms": 290.954, "PerFrame": true },
+    "city-256-oneloop frame p95": { "Ms": 378.950, "PerFrame": true },
+    "city-256-oneloop CPU": { "Ms": 284.688, "PerFrame": true },
+    "city-256-oneloop clusters": { "Ms": 0.020, "PerFrame": true },
+    "city-256-oneloop occlusion": { "Ms": 259.107, "PerFrame": true },
+    "city-32 frame": { "Ms": 85.727, "PerFrame": true },
+    "city-32 frame p95": { "Ms": 95.223, "PerFrame": true },
+    "city-32 CPU": { "Ms": 79.495, "PerFrame": true },
+    "city-32 clusters": { "Ms": 0.113, "PerFrame": true },
+    "city-32 occlusion": { "Ms": 52.803, "PerFrame": true }
+  }
+}

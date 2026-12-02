@@ -2,7 +2,7 @@
 // a display; Tests/render_bench.sh). The scenes are drawn the way the player draws them: the primary camera, the
 // scene's frame (OnUpdateRuntime) into a linear HDR target, then post-processing onto the window.
 //
-//   ZaminBench --render [--sprites N] [--meshes N] [--frames N] [--case <part of a name>] [--size WxH] [--json <file>]
+//   ZaminBench --render [--sprites N] [--meshes N] [--frames N] [--case <part of a name>] [--size WxH] [--json <file>] [--no-occlusion]
 //                       [--shots <folder>]
 //
 // The cases (10 000 sprites and 1 000 meshes by default):
@@ -38,6 +38,7 @@
 #include <format>
 #include <fstream>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -376,6 +377,7 @@ int RunRenderBench(int argc, char** argv)
         else if (!std::strcmp(argv[i], "--meshes")) meshes = std::max(1, std::atoi(next()));
         else if (!std::strcmp(argv[i], "--frames")) frames = std::max(1, std::atoi(next()));
         else if (!std::strcmp(argv[i], "--case")) only = next();
+        else if (!std::strcmp(argv[i], "--no-occlusion")) Renderer3D::SetOcclusionCulling(false); // (to compare)
         else if (!std::strcmp(argv[i], "--json")) json = next();
         else if (!std::strcmp(argv[i], "--shots")) shots = next();
         else if (!std::strcmp(argv[i], "--size"))
@@ -418,13 +420,16 @@ int RunRenderBench(int argc, char** argv)
     targetSpec.Height = h;
     targetSpec.Attachments = { FramebufferTextureFormat::RGBA16F, FramebufferTextureFormat::Depth };
     Ref<Framebuffer> target = Framebuffer::Create(targetSpec);
-    ViewFrame viewFrame("Render benchmark");
+    // (Its history targets go before the window and its GL context: `delete app` below.)
+    auto viewFrameOwner = std::make_unique<ViewFrame>("Render benchmark");
+    ViewFrame& viewFrame = *viewFrameOwner;
 
     std::vector<RenderBenchResult> results;
     if (only == "loading")
     {
         RunLoadingBench(window);
         target.reset();
+        viewFrameOwner.reset();
         delete app;
         return 0;
     }
@@ -546,6 +551,7 @@ int RunRenderBench(int argc, char** argv)
     s_Textures.clear();
     s_MixedTextures.clear();
     target.reset();
+    viewFrameOwner.reset();
     delete app;
     return results.empty() ? 1 : 0;
 }

@@ -18,6 +18,7 @@ target, then post-processing to the window. Every case warms up for 20 frames, t
 | `meshes` | 1 000 primitives (cube, sphere, cylinder, cone; 8 materials) on the ground, a shadow-casting sun and a point light, a perspective camera; with GPU instancing (as usual) |
 | `meshes-noinst` | the same meshes without instancing (shows what instancing saves) |
 | `combined` | the sprites (on a wall at the back) and the meshes in one scene |
+| `meshes-taa`, `meshes-taa50` | the meshes with temporal AA, and with temporal upscaling from render scale 0.5 |
 
 **CPU** - from the start of the frame until every command is submitted; **Frame (with the GPU)** - until `glFinish`
 (the GPU has finished too). `--json` writes every case's numbers (`render-bench.json`), `--max-avg <ms>` fails the
@@ -48,6 +49,40 @@ How to read it:
 - In the `combined` case 1 500 sprites are outside the camera view (frustum culling): 8 500 quads were drawn.
 - The result depends on the machine: on another computer first take this table there again, then compare the change.
   Small differences (±5-10%) are noise; p95 and max fluctuate especially under xvfb.
+
+### The render graph and temporal AA (P4)
+
+2026-12-02, the same computer (4 vCPU, llvmpipe LLVM 20.1.2, xvfb, a 1280x720 window, GCC 13.3, **Release**, 120
+frames). Before: the frame drawn straight (`OnUpdateRuntime` into the HDR target, then `PostProcessor::Apply`); after: the
+same frame as a view's render graph (`ViewFrame`: the scene's passes recorded while it updates, then compiled and run with
+pooled transient targets and a GPU timer pair per pass). Two runs after the change; the baseline file is
+`Tests/Baselines/render-release.json` (the first run).
+
+| Case | Before: CPU ms (avg / median) | Frame ms (avg / median) | Allocations / frame | After (run 1): CPU | Frame | Allocations | After (run 2): CPU | Frame |
+|---|---|---|---:|---|---|---:|---|---|
+| sprites | 19.88 / 19.68 | 26.03 / 26.14 | 2 | 18.14 / 17.78 | 24.31 / 23.80 | 1 | 17.51 / 17.08 | 23.62 / 23.20 |
+| meshes | 65.06 / 63.94 | 71.31 / 70.11 | 6 | 63.77 / 62.98 | 70.11 / 69.14 | 5 | 64.00 / 62.97 | 70.19 / 69.10 |
+| meshes-noinst | 75.01 / 74.65 | 81.51 / 80.90 | 6 | 72.26 / 71.77 | 78.49 / 77.90 | 5 | 72.05 / 70.53 | 78.18 / 76.43 |
+| meshes-allshadow | 77.57 / 75.36 | 83.86 / 81.53 | 6 | 71.92 / 70.67 | 77.97 / 76.65 | 5 | 73.04 / 71.96 | 79.19 / 77.95 |
+| combined | 84.62 / 85.39 | 91.39 / 92.13 | 7 | 76.31 / 74.87 | 82.69 / 81.42 | 6 | 72.82 / 72.13 | 78.94 / 78.14 |
+| mixed2d | 8.39 / 8.12 | 14.03 / 13.73 | 2 | 8.27 / 7.86 | 13.98 / 13.47 | 1 | 8.55 / 8.24 | 14.46 / 14.33 |
+| mixed2d-sorted | 14.07 / 13.77 | 20.17 / 19.77 | 2 | 13.94 / 13.80 | 20.13 / 19.83 | 1 | 13.80 / 13.55 | 19.85 / 19.59 |
+| meshes-taa (new) | - | - | - | 92.36 / 90.89 | 98.42 / 97.09 | 5 | 93.72 / 91.34 | 99.99 / 97.74 |
+| meshes-taa50 (new) | - | - | - | 64.89 / 63.86 | 71.07 / 69.73 | 5 | 64.45 / 62.97 | 70.69 / 69.10 |
+
+How to read it:
+
+- **The graph costs nothing measurable**: every case is within the run-to-run noise or slightly faster (the 3D cases
+  bind fewer targets: the post chain's per-size caches became the shared pool; `combined` varies most between runs).
+  A frame of a warm graph makes **one allocation fewer** than before (the 2D part's `std::function` and the motion
+  history's sorts allocate nothing).
+- **Temporal AA** (`meshes-taa`) adds ~28 ms on llvmpipe at 1280x720: the resolve is a full-screen pass with 9 texel
+  fetches and a reprojection per pixel, rasterized on the CPU, and the motion history sorts 1 000 meshes' transforms each
+  frame (the velocity pass draws nothing here: nothing moves). On a GPU the resolve is well under a millisecond.
+- **Temporal upscaling** (`meshes-taa50`: render scale 0.5, TAA to 1280x720) costs the same as the full-resolution frame
+  without TAA here - the quarter of the pixels pays for the resolve; the picture is the TAA one
+  ([Rendering.md](Rendering.md#temporal-anti-aliasing-and-upscaling)).
+- llvmpipe only: no physical GPU was measured (the P4 gate's driver / GPU matrix is still open).
 
 ## Dense packed foliage (`ZaminBench --foliage`)
 

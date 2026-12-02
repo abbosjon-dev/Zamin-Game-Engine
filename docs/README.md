@@ -35,7 +35,8 @@ The home page is the [README](../README.md).
 |---|---|
 | [Scripting.md](Scripting.md) | C++ scripts: `ScriptableEntity`, `ZM_FIELD` fields, the life cycle, callbacks, the API reference, hot reload |
 | [Components.md](Components.md) | The reference of all components: purpose, menu path, scene key, field table |
-| [Rendering.md](Rendering.md) | Cameras, 2D (sprite, atlas, tilemap, 2D lighting), 3D (mesh, glTF, materials, lighting, shadows, sky), post-processing, particles |
+| [Rendering.md](Rendering.md) | Cameras, 2D (sprite, atlas, tilemap, 2D lighting), 3D (mesh, glTF, materials, lighting, shadows, sky), post-processing, particles, the render graph, temporal AA |
+| [VulkanBackend.md](VulkanBackend.md) | A design note: how a Vulkan backend would sit behind the render graph (not implemented) |
 | [Physics.md](Physics.md) | 2D (Box2D) and 3D (Jolt) physics: bodies, colliders, joints, effectors, the Character Controller, queries, layers |
 | [VerticalSlices.md](VerticalSlices.md) | The compiler-free vertical slices: Lantern Keeper (2D, two levels, menu, boss, transfer between levels, demo pilot, headless oracle) and Beacon Pass (3D, character controller, orbit camera, Animator locomotion, combat/AI/quests, shrine saves) |
 | [GameplayQuest.md](GameplayQuest.md) | Objective/prerequisite, atomic rewards/XP, quest HUD and v1/v2 saved progression |

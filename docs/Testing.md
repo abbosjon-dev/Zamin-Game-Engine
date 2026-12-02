@@ -26,6 +26,7 @@ scripts. Numbers and measured results: [Quality.md](Quality.md).
 | Long sessions (leaks, growth, crashes over time), saving, autosave, crash handling | `python3 Tests/soak.py` (ctest `Soak`; `--profile long` for 60 minutes a scenario), `python3 Tests/crash_recovery_test.py` (ctest `CrashRecovery`) | ~8 minutes, ~5 minutes |
 | Documentation, a component, the script API or a player option | `Tests/docs_check.py` (after a component change first `Tests/docs_components.py --update docs/Components.md`), `Tests/docs_snippets.py` | ~1 s, ~5 s |
 | Content authoring: import settings, materials, atlases, the cook, asset undo | `ctest --test-dir build -R ContentRoundtrip` (`python3 Tests/content_roundtrip_test.py --sample Brookside3D`), `xvfb-run -a -s '-screen 0 1600x1000x24 -nolisten tcp' python3 Tests/content_editor_test.py` | ~1.5 minutes, ~1 minute |
+| The render graph, temporal AA, the Render Graph window | `./build/bin/ZaminTests "RenderGraph*:TemporalAA*"`, `Tests/render_tests.sh --filter TAA`, `xvfb-run -a -s '-screen 0 1600x1000x24 -nolisten tcp' python3 Tests/render_graph_editor_test.py` | ~1 s, ~10 s, ~3 minutes |
 | Everything (with the GUI tests) | `ctest --test-dir build` (`-LE gui` - the quick ones, `-L gui` - editor/export) | ~10 minutes |
 
 Without a display (SSH, CI) the GUI tests use `xvfb-run` themselves (`sudo apt-get install xvfb`).
@@ -82,7 +83,8 @@ build/TestResults/ZaminTests.xml`, label `unit`) and `ZaminSliceTests` (`--slow`
 
 ## 2. Rendering regression test - `ZaminRenderTests`
 
-`Tests/RenderTests.cpp`: reference scenes are drawn offscreen at 480x270 and compared with `Tests/Reference/*.png`.
+`Tests/RenderTests.cpp`: reference scenes are drawn offscreen at 480x270 - through a view's render graph (`ViewFrame`),
+the way the player and the editor draw - and compared with `Tests/Reference/*.png`.
 A case fails when more than `--max-percent` (0.5 %) of the pixels differ by more than `--threshold` (8) in a
 channel; then the new picture, the difference picture (`<name>.diff.png`) and `<name>.compare.png` (reference | new |
 difference) are written to `build/RenderTests/`; every run writes `report.json` and `summary.md`.
@@ -104,6 +106,9 @@ difference) are written to `build/RenderTests/`; every run writes `report.json` 
 | `Showcase3D` | the Showcase3D sample: models, textures, HDRI, a skinned mesh |
 | `Platformer2D` | the Platformer2D sample: tilemap, sprites, text |
 | `SelectionOutline` | the editor's selection outline: a skinned model, an occluded entity, multi-selection, hover |
+| `TAAConvergence` | temporal AA, 24 frames of a still view (thin poles, slats, edges); also: on the edges it must be closer to a 2x2 supersampled picture than 0.7 x the plain frame's difference (13.96 against 59.60) |
+| `TAAUpscale` | temporal upscaling from render scale 0.5, 32 frames; also: closer to the supersampled picture than 0.85 x the linear upscale (38.90 against 54.31) |
+| `TAAGhosting` | a cube sweeping over black and white panels for 24 frames (motion vectors); also: behind the cube the picture must match the plain frame of its last position (mean difference 2.6 < 6) |
 
 ```bash
 Tests/render_tests.sh                    # everything (llvmpipe, a 1280x720x24 xvfb when there is no display)

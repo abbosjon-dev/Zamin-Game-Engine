@@ -92,6 +92,17 @@ milestone starts, add a section for it ([CONTRIBUTING.md](CONTRIBUTING.md#9-the-
   content script (`ZAMIN_EDITOR_SCRIPT`); ctest `ContentRoundtrip` (import, edits with undo / redo, save, a deterministic
   cook, the exported game against a reference picture) and `Tests/content_editor_test.py`; BC5 normal maps rebuild Z in
   the shader (they rendered inverted in exported games).
+- **Render graph and temporal AA** (2026-12-02, P4 v1, [docs/Rendering.md](docs/Rendering.md#the-render-graph)):
+  `RenderGraph` - passes declaring the targets they read and write, compiled (topological order, cycles rejected, unused
+  passes culled, transient lifetimes, aliasing into pooled framebuffers) and run with a GPU timer per pass; every view's
+  frame (`ViewFrame`: the player, the editor viewport and scene views, the render tests and benchmark) records the
+  scene's shadow / opaque / velocity / sky / grid / transparent / 2D passes while it updates, then the TAA resolve,
+  post-processing (now graph passes, `PostProcessor::AddPasses`) and the view's overlays - the 15 render references
+  unchanged. **Temporal AA** (`PostProcessSettings::TemporalAA`): Halton jitter, motion vectors for moved and skinned
+  meshes, history reprojection with variance clipping and depth-based disocclusion, temporal upscaling below render
+  scale 1; a quality-level switch. *Window > Render graph* with the intermediate target viewer; render cases
+  `TAAConvergence` / `TAAUpscale` / `TAAGhosting`, `Tests/render_graph_editor_test.py`, `ZaminBench --render` TAA cases.
+  Vulkan: a design note only ([docs/VulkanBackend.md](docs/VulkanBackend.md)).
 - **Key chords** read the modifiers held when their key went down (`Zamin/ImGui/KeyChordPress.h`): a Ctrl released in the
   same frame right after the S (xdotool, a quick chord) no longer loses Ctrl+S in the code editor or the other panels.
 

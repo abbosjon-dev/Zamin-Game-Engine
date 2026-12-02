@@ -50,6 +50,8 @@ Contents:
   ([ProjectSettings.md](ProjectSettings.md#6-graphics-the-opengl-context)).
 - **Who draws** — the scene's **main camera** (`CameraComponent::Primary`). In the game a scene without a main camera
   is not drawn (tests and headless runs rely on this). The editor viewport shows the scene from the editor camera.
+- **Frame graph**: every view's frame runs as a [render graph](#the-render-graph) of passes (shadows, opaque, sky,
+  transparent, 2D, temporal AA, post-processing, overlays); *Window > Render graph* shows it.
 - **Frame order** (player): the scene — 3D (sun shadows, opaque meshes, the sky, transparent surfaces, 3D particles),
   2D (sprites, circles, text, tilemaps, 2D particles — in sorting order) and the screen UI — is drawn into an HDR
   buffer; then **post-processing** (bloom, SSAO, exposure, tonemapping, color, FXAA ...), **debug drawing** over it
@@ -374,7 +376,8 @@ post.Saturation = 0.2f;           // almost black and white
 
 **Render scale** (the *Rendering* section, `RenderScale`, 0.5 ... 2.0 — `Renderer::MinRenderScale` /
 `MaxRenderScale`): the scene is drawn at this multiple of the view size and scaled with a linear filter — below 1 is
-faster and softer, above 1 is supersampling. Both the editor viewport and the player.
+faster and softer, above 1 is supersampling. Both the editor viewport and the player. With **temporal AA** on, a scale
+below 1 is upscaled by the TAA resolve instead ([temporal anti-aliasing and upscaling](#temporal-anti-aliasing-and-upscaling)).
 
 ---
 
@@ -594,7 +597,8 @@ More about the editor: [Editor.md](Editor.md#5-viewport).
 ## 19. Tests and benchmarks
 
 - **Rendering regression test** (`ZaminRenderTests`, `Tests/render_tests.sh`): reference scenes are drawn offscreen
-  and compared with `Tests/Reference/*.png` — [Testing.md](Testing.md#2-rendering-regression-test---zaminrendertests).
+  through a view's render graph (`ViewFrame`) and compared with `Tests/Reference/*.png` (`TAAConvergence`, `TAAUpscale`,
+  `TAAGhosting` also measure the temporal AA against a 2x2 supersampled picture and a moving cube's trail) — [Testing.md](Testing.md#2-rendering-regression-test---zaminrendertests).
 - **Render benchmark**: `ZaminBench --render` (10 000 sprites, 1 000 meshes; `Tests/render_bench.sh`) — [Benchmarks.md](Benchmarks.md).
 - **Content roundtrip** (`Tests/content_roundtrip_test.py`, ctest `ContentRoundtrip`): the authored Brookside samples
   imported, edited with undo, saved, cooked three times and exported; the exported frame against
@@ -606,6 +610,7 @@ More about the editor: [Editor.md](Editor.md#5-viewport).
 
 ```bash
 ./build/bin/ZaminTests "*Material*:*Particle*:*Sorting*:*Shadow*:*Frustum*:*Instanc*:*Light*:*Sprite*:*Tilemap*"
+./build/bin/ZaminTests "RenderGraph*:TemporalAA*"     # graph compiling (order, culling, aliasing, cycles), TAA's CPU side
 ```
 
 ---
@@ -783,3 +788,114 @@ project file identical to the committed sample. `Tests/content_editor_test.py` d
 pipeline, not a production art budget. The terrain's paint weights are part of the scene (there is no splat-map import);
 only its heights come from the heightmap. 2D sprites have no normal maps (the PBR surfaces in the 2D sample are 3D
 planes under the tilemap). The roundtrip edits one material and a few import settings, not every field.
+
+## The render graph
+
+Every view's frame - the player's screen, the editor viewport, each extra scene view, the render tests and the render
+benchmark - runs as a **render graph** (`RenderGraph`, `Zamin/Renderer/RenderGraph.h`): passes that declare the targets
+they read and write, compiled, then executed. `ViewFrame` (`Zamin/Renderer/ViewFrame.h`) builds a view's graph:
+
+```cpp
+ViewFrame frame("Player");                       // one per view: the graph, temporal AA's and auto exposure's history
+ViewFrame::Desc desc;
+desc.SceneTarget = sceneTarget;                  // HDR colour (+ entity IDs) + depth, render size
+desc.TemporalAA = scene->GetSettings().Post.TemporalAA;
+desc.OutputSize = { width, height };
+frame.BeginRecording(desc);                      // a "Clear" pass first; scenes record from here on
+scene->OnUpdateRuntime(ts);                      // the scene's passes are recorded, nothing is drawn yet
+frame.EndRecording();
+ViewFrame::PostDesc post;
+post.Projection = scene->GetLastProjection();
+post.OutputWidth = width;
+post.OutputHeight = height;
+frame.AddPostProcessing(post, scene->GetSettings().Post, frame.GetGraph().ImportBoundTarget("Screen", width, height));
+frame.Execute();
+```
+
+- **The passes of a frame**, in the order they run: `Clear`, then per 3D scene `Shadows` (into the imported shadow atlas),
+  `Opaque` (opaque and cutout surfaces), `Velocity` (motion vectors of moved meshes), `Sky`, `Editor grid`, `Transparent`,
+  then `2D and UI` (sprites, text, tilemaps, particles, the screen UI); `TAA resolve`; post-processing (`SSAO`, `SSAO blur`,
+  `Bloom downsample` / `Bloom upsample` per level, the `Luminance` chain and `Exposure adaptation`, `Tonemap`, `FXAA`); the
+  view's own passes (the editor's `Scene statistics`, `Picking readback`, `Editor overlays`; the player's `Overlays`: the
+  deferred UI, debug drawing, the scene fade). An additive scene adds its own set (`Opaque (more scenes)` ...).
+- **Recording.** While `ViewFrame` records (`FrameRecording::GetActive()`), `Renderer3D::EndScene` does its CPU work at once
+  (culling, surface states, the transparent order, the selection's silhouettes) and moves the scene into a packet its passes
+  draw later; `Scene::RenderScene` adds its 2D part as a pass. Outside a recording (thumbnails, material previews, scripts
+  that draw a picture of their own) everything draws at once, as before.
+- **Compiling** (`RenderGraph::Compile`): a read waits for the last pass declared before it that writes the target (or the
+  first one declared after it), a write for the earlier writers and readers, `RenderGraphBuilder::After` adds an explicit
+  edge; the passes run in a topological order (declaration order among equals) and a **cycle is rejected** (the error names
+  the passes). A pass is **culled** when nothing needs what it writes: it has no side effect (`SideEffect`), writes no
+  imported target and no running pass reads it - the motion vectors, for example, are declared in every frame but only the
+  TAA resolve reads them, so without temporal AA the `Velocity` pass never runs and its target is never made.
+- **Transient targets** (`CreateTarget`, a `RenderGraphTargetDesc`: size and attachment formats) live from the first to
+  the last running pass that touches them and come from a shared pool (`RenderTargetPool`); two targets with the same
+  description whose lifetimes do not overlap share one framebuffer (**aliasing**). Imported targets (`Import`,
+  `ImportTexture`, `ImportBoundTarget`) are the view's own (the scene target, the output, the histories, the shadow atlas).
+  In today's frames the post chain's lifetimes overlap (the composite reads them all), so aliasing saves little there; the
+  pool makes the next view's graph reuse the previous one's framebuffers.
+- **Timing**: every pass runs between two GPU timestamp queries (never waited for; a few frames late) and its CPU time is
+  measured; both are averaged per pass name (`RenderGraph::GetTiming`). The *Measure GPU time* switch of the Profiler turns
+  the queries off too.
+- **Checks**: a pass that binds or samples a target it did not declare is reported in the log (once a frame).
+- A pass's work is stored inline (`RenderGraphExecuteFunction`, captures up to 192 bytes) and larger data in the graph's own
+  memory (`AllocateData`): a view's graph is reset every frame and allocates nothing once warm.
+
+`PostProcessor::Apply` (one picture: thumbnails, previews) builds a graph of its own with the same passes
+(`PostProcessor::AddPasses`).
+
+### The Render Graph window
+
+![The Render Graph window](images/rendering-render-graph-window.jpg)
+
+*Showcase3D in the editor with temporal AA on: the viewport's graph (26 passes in execution order, what each reads and
+writes, GPU and CPU milliseconds), its targets and the intermediate target viewer showing the TAA output.*
+
+*Window > Render graph*: every graph the editor ran this frame (the viewport, the scene views, *Post-processing* of
+previews), its passes in execution order (culled ones greyed, *Show culled*), the reads and writes of each, its GPU and CPU
+time; its targets with size, attachment formats, the pooled framebuffer they got (equal numbers: aliased), their lifetime
+(the first and last pass) and size; the transient targets' memory with and without aliasing and the pool's. A click on a
+target opens it in the **intermediate target viewer**: any attachment (colour, depth, entity IDs - one colour per entity,
+motion vectors - x 50 around grey), as the last pass that wrote it left it; HDR colour with an exposure. Viewing a target
+keeps its passes from being culled. Automation: `ZAMIN_EDITOR_RENDER_GRAPH=1` opens the window,
+`ZAMIN_EDITOR_RENDER_GRAPH_VIEW=Viewport/Velocity/0/motion` (graph / target / attachment or `depth` / `motion` or
+`alpha`) chooses the viewed target. C++: `RenderGraphDebug`.
+
+## Temporal anti-aliasing and upscaling
+
+*Scene settings > Rendering > Temporal AA* (`PostProcessSettings::TemporalAA`, `TemporalAAFeedback` 0.75 .. 0.98, off by
+default). Every frame the projection moves by a sub-pixel offset (a Halton 2, 3 sequence: 8 phases at full resolution, up
+to 32 at a lower render scale - `TemporalAA::GetJitter`), and the `TAA resolve` pass blends the new picture with the last
+frames' result:
+
+- **Reprojection**: where a pixel's surface was last frame - the camera's motion from the closest depth around the pixel,
+  or, for a mesh that moved (its transform, or a skinned mesh's joints, changed since the last frame), its **motion vector**
+  from the `Velocity` pass (`MotionHistory` keeps every mesh's last transform and joints per view);
+- **neighbourhood clipping**: the history is clipped to the mean ± 1.25 standard deviations of the 3x3 pixels around it
+  (YCoCg), so a stale colour (a moved object, changed lighting) cannot linger;
+- **disocclusion**: the resolved picture keeps each pixel's view depth; where the reprojected point's depth does not match
+  (something else was in front last frame), off screen, after a camera cut (`TemporalAA::CutDistance`, `CutAngle`), a
+  resize or a projection change, the history is dropped and the pixel starts from the current frame.
+
+![Render scale 0.5: linear upscale and TAA](images/rendering-taa-upscale.jpg)
+
+*Showcase3D at render scale 0.5: the linear upscale (left) and the temporal upscale (right) - the same number of rendered
+pixels.*
+
+**Upscaling.** With a render scale below 1 (*Rendering > Render scale*, 0.5 .. 1) and temporal AA on, the resolve writes
+the view's full resolution (temporal upscaling): each output pixel takes the current frame's samples near it (a Gaussian of
+their jittered positions) and the history accumulates the samples of many frames; the history may stray further from the
+current neighbourhood (`1.25 x` the upscale factor). Bloom, tonemapping and FXAA then run at the output size. Without
+temporal AA the render scale keeps the linear upscale.
+
+**Quality levels**: *Project settings > Quality > Temporal AA* (`QualityLevel::TemporalAA`; off on the built-in *Low*)
+turns a scene's temporal AA off on that level. Views that render one picture (thumbnails, previews), value debug views
+(normals, albedo ...) and pixel-perfect upscaling never use it. Automation: `ZAMIN_EDITOR_TEMPORAL_AA=0 / 1`.
+
+Limits: transparent surfaces, particles and moving 2D sprites write no motion vectors (they rely on the camera's motion
+and the clipping); thin features well under a rendered pixel can break up at 50 % render scale; the resolve costs a full
+screen pass (llvmpipe numbers: [Benchmarks.md](Benchmarks.md#the-render-graph-and-temporal-aa-p4)).
+
+![TAA off and on](images/rendering-taa-on-off.jpg)
+
+*Showcase3D in the editor viewport: temporal AA off (left) and on (right).*

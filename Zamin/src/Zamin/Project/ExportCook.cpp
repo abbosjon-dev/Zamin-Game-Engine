@@ -8,6 +8,7 @@
 #include "Zamin/Utils/FileSystem.h"
 #include "Zamin/Utils/Image.h"
 #include "Zamin/Renderer/Texture.h"
+#include "Zamin/Renderer/TextureStreaming.h"
 #include "Zamin/Scripting/Visual/VisualGraphBytecode.h"
 #include "Zamin/Scripting/Visual/VisualGraphHost.h"
 
@@ -109,15 +110,20 @@ namespace Zamin {
                     asset.Note = "already cooked";
                     continue;
                 }
-                // Halving is safe only for textures sampled by UV alone: mip-mapped, linear, without sprite frames
-                // (frames and 9-slice borders are pixel rectangles).
-                bool resizable = false;
-                if (auto meta = AssetMetaFile::Read(path))
-                {
-                    const TextureImportSettings texture = AssetImporter::ReadTextureSettings(meta->Import);
-                    resizable = texture.Mipmaps && texture.Filter == TextureFilter::Linear && SpriteSheet::FromImportSettings(meta->Import).IsEmpty();
-                }
-                TextureCook::Result cooked = TextureCook::CookFile(path, in.Settings, resizable, in.CacheDirectory);
+                // The project-wide size limit and quality skips apply only to textures sampled by UV alone: mip-mapped,
+                // linear, without sprite frames (frames and 9-slice borders are pixel rectangles); the texture's own size
+                // limit and compression come from its import settings.
+                TextureCookOptions options;
+                TextureImportSettings texture;
+                std::optional<AssetMetadata> meta = AssetMetaFile::Read(path);
+                if (meta)
+                    texture = AssetImporter::ReadTextureSettings(meta->Import);
+                options.Mipmaps = texture.Mipmaps;
+                options.Linear = texture.Filter == TextureFilter::Linear;
+                options.Resizable = meta && texture.Mipmaps && options.Linear && SpriteSheet::FromImportSettings(meta->Import).IsEmpty();
+                options.MaxSize = texture.MaxSize;
+                options.Compression = texture.Compression;
+                TextureCook::Result cooked = TextureCook::CookFile(path, in.Settings, options, in.CacheDirectory);
                 if (!cooked.Ok)
                 {
                     asset.Action = "failed";
@@ -129,8 +135,15 @@ namespace Zamin {
                 asset.Height = cooked.Info.Height;
                 asset.SourceWidth = cooked.Info.SourceWidth;
                 asset.SourceHeight = cooked.Info.SourceHeight;
+                asset.Format = TextureBytes::FormatName(cooked.Format);
+                asset.GPUBytes = cooked.GPUBytes;
+                {
+                    CookedChain chain;
+                    if (TextureCook::ParseChain(cooked.Bytes.data(), cooked.Bytes.size(), cooked.Bytes.size(), chain)) asset.Levels = uint32_t(chain.Levels.size());
+                }
                 const bool smaller = cooked.Bytes.size() < asset.SourceBytes;
-                if (smaller || cooked.Resized || in.Settings.Always)
+                // Block-compressed: written even when larger on disk (its GPU memory is a quarter to an eighth).
+                if (smaller || cooked.Resized || in.Settings.Always || TextureBytes::IsBlockCompressed(cooked.Format))
                 {
                     if (!FileSystem::WriteBinaryFile(path, cooked.Bytes.data(), cooked.Bytes.size()))
                     {
@@ -149,6 +162,9 @@ namespace Zamin {
                     asset.Width = asset.SourceWidth;
                     asset.Height = asset.SourceHeight;
                     asset.Note = std::format("the source is smaller ({} cooked)", cooked.Bytes.size());
+                    asset.Format.clear();
+                    asset.GPUBytes = 0;
+                    asset.Levels = 0;
                 }
             }
         };

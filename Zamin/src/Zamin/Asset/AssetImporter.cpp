@@ -99,7 +99,49 @@ namespace Zamin {
             s.Wrap = *wrap;
         s.Mipmaps = import.GetBool("Mipmaps", s.Mipmaps);
         s.SRGB = import.GetBool("sRGB", s.SRGB);
+        const double maxSize = import.GetNumber("MaxSize", 0.0);
+        s.MaxSize = std::isfinite(maxSize) && maxSize >= 1.0 ? (uint32_t)std::min(maxSize, 16384.0) : 0u;
+        if (auto compression = CompressionFromKey(import.GetString("Compression")))
+            s.Compression = *compression;
+        s.Streaming = import.GetBool("Streaming", s.Streaming);
         return s;
+    }
+
+    const char* AssetImporter::GetCompressionKey(TextureCompression compression)
+    {
+        switch (compression)
+        {
+            case TextureCompression::None: return "None";
+            case TextureCompression::BC1: return "BC1";
+            case TextureCompression::BC3: return "BC3";
+            case TextureCompression::BC4: return "BC4";
+            case TextureCompression::BC5: return "BC5";
+            case TextureCompression::Auto: break;
+        }
+        return "Auto";
+    }
+
+    std::optional<TextureCompression> AssetImporter::CompressionFromKey(std::string_view key)
+    {
+        for (TextureCompression c : { TextureCompression::Auto, TextureCompression::None, TextureCompression::BC1, TextureCompression::BC3,
+                                      TextureCompression::BC4, TextureCompression::BC5 })
+            if (StringUtils::EqualsIgnoreCase(key, GetCompressionKey(c)))
+                return c;
+        return std::nullopt;
+    }
+
+    const char* AssetImporter::GetCompressionName(TextureCompression compression)
+    {
+        switch (compression)
+        {
+            case TextureCompression::None: return "None (lossless)";
+            case TextureCompression::BC1: return "BC1 (RGB, 4 bits/texel)";
+            case TextureCompression::BC3: return "BC3 (RGBA, 8 bits/texel)";
+            case TextureCompression::BC4: return "BC4 (one channel, 4 bits/texel)";
+            case TextureCompression::BC5: return "BC5 (two channels, 8 bits/texel)";
+            case TextureCompression::Auto: break;
+        }
+        return "Auto";
     }
 
     void AssetImporter::WriteTextureSettings(const TextureImportSettings& settings, AssetImportSettings& import)
@@ -108,6 +150,19 @@ namespace Zamin {
         import.SetString("Wrap", GetWrapKey(settings.Wrap));
         import.SetBool("Mipmaps", settings.Mipmaps);
         import.SetBool("sRGB", settings.SRGB);
+        // The residency settings only when they are not the defaults (older .zmeta files stay as they are).
+        if (settings.MaxSize)
+            import.SetNumber("MaxSize", settings.MaxSize);
+        else
+            import.Remove("MaxSize");
+        if (settings.Compression != TextureCompression::Auto)
+            import.SetString("Compression", GetCompressionKey(settings.Compression));
+        else if (CompressionFromKey(import.GetString("Compression")))
+            import.Remove("Compression"); // (a value that is not one of ours - another tool's - stays)
+        if (!settings.Streaming)
+            import.SetBool("Streaming", false);
+        else
+            import.Remove("Streaming");
     }
 
     // ------------------------------------------------------------------ models

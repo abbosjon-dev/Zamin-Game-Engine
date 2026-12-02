@@ -1,4 +1,5 @@
 #include "Zamin/Renderer/Renderer3D.h"
+#include "Zamin/Renderer/TextureStreaming.h"
 #include "Zamin/Renderer/Quality.h"
 #include "Zamin/Core/Profiler.h"
 #include "Zamin/Renderer/Renderer.h"
@@ -1737,6 +1738,64 @@ void main()
         stats.UniformBufferBytes += (uint32_t)used;
     }
 
+    // How many texels of each streamed texture of the visible surfaces fall on a screen pixel at their nearest point: a
+    // mesh from its UV density and material tiling, a terrain layer from its metre tiling (TextureStreaming).
+    static void NoteStreamedTextures(const std::vector<uint8_t>& visible)
+    {
+        const glm::ivec4 viewport = RenderCommand::GetViewport();
+        const float width = float(std::max(1, viewport.z)), height = float(std::max(1, viewport.w));
+        const glm::mat4& p = s_Data->Projection;
+        const bool perspective = p[3][3] == 0.0f;
+        const float scaleY = p[1][1];
+        const glm::vec3 camera = s_Data->CameraPosition;
+        for (size_t i = 0; i < s_Data->Queue.size(); i++)
+        {
+            const DrawItem& item = s_Data->Queue[i];
+            if (!visible[i] || (!item.MeshRef && !item.Surface))
+                continue;
+            const AABB& b = item.WorldBounds;
+            const float distance = glm::length(camera - glm::clamp(camera, b.Min, b.Max));
+            const float pixelsPerUnit = 0.5f * height * std::abs(scaleY) / (perspective ? std::max(distance, 0.05f) : 1.0f);
+            const float extent = glm::length(b.Max - b.Min) * pixelsPerUnit;
+            const float coverage = std::min(1.0f, extent * extent / (width * height));
+            const float scale = std::max({ glm::length(glm::vec3(item.Transform[0])), glm::length(glm::vec3(item.Transform[1])),
+                                           glm::length(glm::vec3(item.Transform[2])), 1e-6f });
+            auto note = [&](const Ref<Texture2D>& texture, float uvPerWorld) {
+                if (!texture || texture->GetStreamIndex() < 0)
+                    return;
+                const uint32_t size = std::max(texture->GetWidth(), texture->GetHeight());
+                TextureStreaming::NoteTexelRatio(texture.get(), TextureStreaming::WorldTexelRatio(size, uvPerWorld, distance, scaleY, height, perspective),
+                                                 coverage);
+            };
+            if (item.Surface)
+            {
+                for (size_t l = 0; l < item.Surface->Layers.size(); l++)
+                {
+                    const float uv = item.Surface->Layers[l].Tiling / scale;
+                    note(item.Surface->Albedo[l], uv);
+                    note(item.Surface->Normal[l], uv);
+                    note(item.Surface->Mask[l], uv);
+                }
+                continue;
+            }
+            const Material& m = item.Mat;
+            if (!m.AlbedoMap && !m.NormalMap && !m.MetalRoughMap && !m.EmissiveMap)
+                continue;
+            float density = item.MeshRef->GetUVDensity();
+            if (density <= 0.0f)
+            {
+                // No UV area (a line, a point cloud): one texture repeat across the mesh.
+                const glm::vec3 size = item.MeshRef->GetBounds().Max - item.MeshRef->GetBounds().Min;
+                density = 1.0f / std::max({ size.x, size.y, size.z, 1e-3f });
+            }
+            const float uv = density * std::max(std::abs(m.Tiling.x), std::abs(m.Tiling.y)) / scale;
+            note(m.AlbedoMap, uv);
+            note(m.NormalMap, uv);
+            note(m.MetalRoughMap, uv);
+            note(m.EmissiveMap, uv);
+        }
+    }
+
     void Renderer3D::EndScene()
     {
         auto& env = s_Data->Environment;
@@ -1774,6 +1833,9 @@ void main()
                     stats.CulledMeshCount++;
                 }
         }
+
+        // Texture residency: the mip level the visible surfaces' textures need (TextureStreaming).
+        NoteStreamedTextures(visible);
 
         // Packed foliage culling (each batch once per scene): CPU or GPU compute, per LOD, minus the HLOD cells.
         bool foliageCulled = false;

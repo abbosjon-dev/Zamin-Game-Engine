@@ -43,6 +43,10 @@ namespace Zamin {
         // ---- textures (every texture read from an image that has mipmaps)
         int Anisotropy = 1;      // anisotropic filtering samples: 1 off, 2, 4, 8, 16 (as the GPU allows)
         int TextureQuality = 0;  // mip levels skipped: 0 full, 1 half, 2 a quarter, 3 an eighth
+        // The texture memory budget (MiB) of texture residency (TextureStreaming): mip levels of the least-needed
+        // textures are dropped to stay within it, small mips load first. 0: no budget (textures load whole).
+        static constexpr int MaxTextureBudgetMiB = 65536;
+        int TextureBudgetMiB = 0;
 
         bool operator==(const QualityLevel&) const = default;
 

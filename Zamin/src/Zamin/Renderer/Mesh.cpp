@@ -12,6 +12,8 @@
 #include <glm/gtc/constants.hpp>
 #include <unordered_map>
 
+#include <cmath>
+
 namespace Zamin {
 
     // The box around the vertices' positions (none: the box is left as it is).
@@ -25,8 +27,29 @@ namespace Zamin {
             bounds.Encapsulate(v.Position);
     }
 
+    // Texture coordinate units per local unit, area-weighted over the triangles (texture residency: how many texels a
+    // texture spreads over the surface).
+    template<typename V>
+    static float UVDensityOf(const std::vector<V>& vertices, const std::vector<uint32_t>& indices)
+    {
+        double uvArea = 0.0, area = 0.0;
+        for (size_t i = 0; i + 2 < indices.size(); i += 3)
+        {
+            const uint32_t a = indices[i], b = indices[i + 1], c = indices[i + 2];
+            if (a >= vertices.size() || b >= vertices.size() || c >= vertices.size())
+                continue;
+            area += 0.5 * (double)glm::length(glm::cross(vertices[b].Position - vertices[a].Position, vertices[c].Position - vertices[a].Position));
+            const glm::vec2 u = vertices[b].TexCoord - vertices[a].TexCoord, v = vertices[c].TexCoord - vertices[a].TexCoord;
+            uvArea += 0.5 * std::abs((double)u.x * v.y - (double)u.y * v.x);
+        }
+        return area > 1e-12 ? (float)std::sqrt(uvArea / area) : 0.0f;
+    }
+
+    float Mesh::ComputeUVDensity(const std::vector<MeshVertex>& vertices, const std::vector<uint32_t>& indices) { return UVDensityOf(vertices, indices); }
+
     Mesh::Mesh(const std::vector<MeshVertex>& vertices, const std::vector<uint32_t>& indices)
     {
+        m_UVDensity = UVDensityOf(vertices, indices);
         m_IndexCount = (uint32_t)indices.size();
         m_VertexCount = (uint32_t)vertices.size();
         BoundsOf(vertices, m_Bounds);
@@ -43,6 +66,7 @@ namespace Zamin {
 
     Mesh::Mesh(const std::vector<SkinnedVertex>& vertices, const std::vector<uint32_t>& indices) : m_Skinned(true)
     {
+        m_UVDensity = UVDensityOf(vertices, indices);
         m_IndexCount = (uint32_t)indices.size();
         m_VertexCount = (uint32_t)vertices.size();
         BoundsOf(vertices, m_Bounds);

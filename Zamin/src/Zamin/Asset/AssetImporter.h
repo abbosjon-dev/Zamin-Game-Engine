@@ -49,6 +49,9 @@ namespace Zamin {
         static const char* GetWrapKey(TextureWrap wrap);
         static std::optional<TextureWrap> WrapFromKey(std::string_view key);
         static const char* GetWrapName(TextureWrap wrap);
+        static const char* GetCompressionKey(TextureCompression compression);
+        static std::optional<TextureCompression> CompressionFromKey(std::string_view key);
+        static const char* GetCompressionName(TextureCompression compression);
         static const char* GetUpAxisKey(ModelUpAxis axis);
         static std::optional<ModelUpAxis> UpAxisFromKey(std::string_view key);
         static const char* GetUpAxisName(ModelUpAxis axis);

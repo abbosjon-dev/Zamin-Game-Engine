@@ -443,9 +443,14 @@ TEST(ExportCookRunReportsAndRepacks)
     const std::string manifest = FileSystem::ReadTextFile(exported.parent_path() / TextureCook::ManifestFileName);
     std::vector<CookedAsset> listed;
     CHECK(TextureCook::ManifestFromJson(manifest, listed) && listed.size() == 4 && manifest.find("idle_2") != std::string::npos);
-    // The cooked BMP decodes to the same pixels as the source.
+    // The cooked BMP (block-compressed: a mip-mapped, linear texture by default) decodes to the source's pixels within
+    // BC1's 5:6:5 steps; its manifest entry names the format and its exact GPU bytes.
     ImageData a, b;
-    CHECK(Image::Load((project / "flat.bmp").string(), a, 4) && Image::Load((exported / "flat.bmp").string(), b, 4) && a.Pixels == b.Pixels);
+    CHECK(Image::Load((project / "flat.bmp").string(), a, 4) && Image::Load((exported / "flat.bmp").string(), b, 4) && a.Pixels.size() == b.Pixels.size());
+    int worst = 0;
+    for (size_t i = 0; i < a.Pixels.size(); i++) worst = std::max(worst, std::abs(int(a.Pixels[i]) - int(b.Pixels[i])));
+    CHECK(worst <= 8);
+    CHECK(byPath["flat.bmp"].Format == "BC1" && byPath["flat.bmp"].GPUBytes == 10936 && byPath["flat.bmp"].Levels == 8);
     // Incremental: a second cook of fresh copies hits the cache for every texture.
     for (const auto& f : files) std::filesystem::copy_file(project / f, exported / f, std::filesystem::copy_options::overwrite_existing);
     auto second = ExportCook::Run(in);

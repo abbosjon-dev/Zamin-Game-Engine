@@ -1,4 +1,5 @@
 #include "Zamin/Renderer/Quality.h"
+#include "Zamin/Renderer/TextureStreaming.h"
 #include "Zamin/Utils/StringUtils.h"
 
 #include "Zamin/Core/Log.h"
@@ -78,6 +79,7 @@ namespace Zamin {
             s.Active = s.Level >= 0 ? s.Settings.Levels[(size_t)s.Level] : QualityLevel::Unlimited();
             s.Changes++;
             Texture2D::SetSamplingQuality(s.Active.Anisotropy, s.Active.TextureQuality);
+            TextureStreaming::SetBudget(uint64_t(std::max(0, s.Active.TextureBudgetMiB)) << 20);
         }
 
         std::string LevelKey() { return std::string(Quality::SettingsKey) + ".Level"; }
@@ -99,6 +101,7 @@ namespace Zamin {
             anisotropy *= 2;
         Anisotropy = anisotropy;
         TextureQuality = std::clamp(TextureQuality, 0, MaxTextureQuality);
+        TextureBudgetMiB = std::clamp(TextureBudgetMiB, 0, MaxTextureBudgetMiB);
     }
 
     int QualityLevel::FilterCost(ShadowFilter filter)
@@ -270,6 +273,7 @@ namespace Zamin {
     {
         json levels = json::array();
         for (const QualityLevel& l : Levels)
+        {
             levels.push_back({
                 { "Name", l.Name },
                 { "Shadows", l.Shadows },
@@ -285,6 +289,9 @@ namespace Zamin {
                 { "Anisotropy", l.Anisotropy },
                 { "TextureQuality", l.TextureQuality },
             });
+            if (l.TextureBudgetMiB > 0)
+                levels.back()["TextureBudgetMiB"] = l.TextureBudgetMiB;
+        }
         const bool valid = DefaultLevel >= 0 && DefaultLevel < (int)Levels.size();
         return json{ { "Default", valid ? Levels[(size_t)DefaultLevel].Name : std::string() }, { "Levels", levels } }.dump(4);
     }
@@ -332,6 +339,7 @@ namespace Zamin {
                 readFloat("RenderScale", level.RenderScale);
                 readInt("Anisotropy", level.Anisotropy);
                 readInt("TextureQuality", level.TextureQuality);
+                readInt("TextureBudgetMiB", level.TextureBudgetMiB);
                 result.Levels.push_back(std::move(level));
             }
         if (result.Levels.empty())

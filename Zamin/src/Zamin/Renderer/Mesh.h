@@ -73,6 +73,10 @@ namespace Zamin {
         uint32_t GetVertexCount() const { return m_VertexCount; }
         uint32_t GetTriangleCount() const { return m_IndexCount / 3; }
         const AABB& GetBounds() const { return m_Bounds; }
+        /// Texture coordinate units per local unit of the surface (area-weighted; 0: no area / no UVs). Texture residency
+        /// turns it into texels per screen pixel.
+        float GetUVDensity() const { return m_UVDensity; }
+        static float ComputeUVDensity(const std::vector<MeshVertex>& vertices, const std::vector<uint32_t>& indices);
         // The vertices on the CPU: read back from the GPU on the first call (slow), then kept.
         const MeshGeometry& GetGeometry() const;
         // New vertex data of the same layout and count (morph targets): uploaded, bounds updated.
@@ -89,6 +93,7 @@ namespace Zamin {
         uint32_t m_IndexCount = 0;
         uint32_t m_VertexCount = 0;
         AABB m_Bounds;
+        float m_UVDensity = 0.0f;
         bool m_Skinned = false;
         mutable Scope<MeshGeometry> m_Geometry;
         /// A deferred mesh's data until it is uploaded.

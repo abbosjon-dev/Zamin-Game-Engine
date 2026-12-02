@@ -1,4 +1,5 @@
 #include "Zamin/Renderer/Renderer2D.h"
+#include "Zamin/Renderer/TextureStreaming.h"
 #include "Zamin/Renderer/Renderer.h"
 #include "Zamin/Renderer/RenderCommand.h"
 #include "Zamin/Renderer/Shader.h"
@@ -802,8 +803,32 @@ void main()
         SubmitQuad(transform, color, 0.0f, 1.0f, s_TexCoords, entityID);
     }
 
+    // Texture residency: how large the streamed texture of a quad shows on the screen (TextureStreaming).
+    static void NoteStreamed(const Ref<Texture2D>& texture, const glm::mat4& transform, const glm::vec2& uvSpan)
+    {
+        if (texture && texture->GetStreamIndex() >= 0)
+            TextureStreaming::NoteQuad(texture.get(), transform, s_Data->ViewProjection, s_Data->ViewportSize, uvSpan);
+    }
+
+    // The same for a quad given by its corners (p0, p1 along u, p3 along v) and their texture coordinates.
+    static void NoteStreamedCorners(const Ref<Texture2D>& texture, const glm::vec3& p0, const glm::vec3& p1, const glm::vec3& p3, const glm::vec2& uv0,
+                                    const glm::vec2& uv1, const glm::vec2& uv3)
+    {
+        if (!texture || texture->GetStreamIndex() < 0)
+            return;
+        // A unit quad's transform with those edges (the centre is where the edges meet; only lengths matter).
+        glm::mat4 transform(1.0f);
+        transform[0] = glm::vec4(p1 - p0, 0.0f);
+        transform[1] = glm::vec4(p3 - p0, 0.0f);
+        transform[3] = glm::vec4(0.5f * (p1 + p3), 1.0f);
+        const glm::vec2 du = glm::abs(uv1 - uv0), dv = glm::abs(uv3 - uv0);
+        TextureStreaming::NoteQuad(texture.get(), transform, s_Data->ViewProjection, s_Data->ViewportSize,
+                                   { std::max(du.x, dv.x), std::max(du.y, dv.y) });
+    }
+
     void Renderer2D::DrawQuad(const glm::mat4& transform, const Ref<Texture2D>& texture, float tilingFactor, const glm::vec4& tintColor, int entityID)
     {
+        NoteStreamed(texture, transform, glm::vec2(tilingFactor));
         if (s_Data->QuadIndexCount >= Renderer2DData::MaxIndices)
             NextBatch();
         float texIndex = GetTextureIndex(texture);
@@ -813,6 +838,7 @@ void main()
     void Renderer2D::DrawQuad(const glm::mat4& transform, const Ref<Texture2D>& texture, const glm::vec2& uvMin,
                               const glm::vec2& uvMax, const glm::vec4& tintColor, int entityID)
     {
+        NoteStreamed(texture, transform, uvMax - uvMin);
         if (s_Data->QuadIndexCount >= Renderer2DData::MaxIndices)
             NextBatch();
         float texIndex = GetTextureIndex(texture);
@@ -823,6 +849,7 @@ void main()
     void Renderer2D::DrawQuad(const glm::mat4& transform, const Ref<Texture2D>& texture, const glm::vec2& uvMin, const glm::vec2& uvMax,
                               const glm::vec4& tintColor, const SpriteEffect& effect, const glm::vec4& uvRect, int entityID)
     {
+        NoteStreamed(texture, transform, uvMax - uvMin);
         if (s_Data->QuadIndexCount >= Renderer2DData::MaxIndices)
             NextBatch();
         float texIndex = GetTextureIndex(texture);
@@ -837,6 +864,7 @@ void main()
     void Renderer2D::DrawQuadCorners(const glm::vec2 positions[4], const glm::vec2 uvs[4], const Ref<Texture2D>& texture,
                                      const glm::vec4& tintColor, int entityID, float z)
     {
+        NoteStreamedCorners(texture, glm::vec3(positions[0], z), glm::vec3(positions[1], z), glm::vec3(positions[3], z), uvs[0], uvs[1], uvs[3]);
         if (s_Data->QuadIndexCount >= Renderer2DData::MaxIndices)
             NextBatch();
         float texIndex = GetTextureIndex(texture);
@@ -863,6 +891,7 @@ void main()
     void Renderer2D::DrawQuadVertices(const glm::vec3 positions[4], const glm::vec4 colors[4], const glm::vec2 uvs[4], const Ref<Texture2D>& texture,
                                       int entityID)
     {
+        NoteStreamedCorners(texture, positions[0], positions[1], positions[3], uvs[0], uvs[1], uvs[3]);
         if (s_Data->QuadIndexCount >= Renderer2DData::MaxIndices)
             NextBatch();
         float texIndex = GetTextureIndex(texture);

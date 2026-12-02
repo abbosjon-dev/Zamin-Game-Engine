@@ -74,7 +74,7 @@ namespace Zamin {
             j["PrefabWarningsAsErrors"] = true;
         if (!(Cook == TextureCookSettings()))
             j["Cook"] = { { "Enabled", Cook.Enabled }, { "Compress", Cook.Compress }, { "MaxTextureSize", Cook.MaxTextureSize },
-                          { "MatchQuality", Cook.MatchQuality }, { "Always", Cook.Always } };
+                          { "MatchQuality", Cook.MatchQuality }, { "Always", Cook.Always }, { "GPUCompression", Cook.GPUCompression } };
         if (!CookGraphs)
             j["CookGraphs"] = false;
         return j.dump(4);
@@ -109,6 +109,7 @@ namespace Zamin {
                 s.Cook.MaxTextureSize = std::min<uint32_t>(c["MaxTextureSize"].get<uint32_t>(), 16384);
             if (c.contains("MatchQuality") && c["MatchQuality"].is_boolean()) s.Cook.MatchQuality = c["MatchQuality"].get<bool>();
             if (c.contains("Always") && c["Always"].is_boolean()) s.Cook.Always = c["Always"].get<bool>();
+            if (c.contains("GPUCompression") && c["GPUCompression"].is_boolean()) s.Cook.GPUCompression = c["GPUCompression"].get<bool>();
         }
         if (auto it = j.find("CookGraphs"); it != j.end() && it->is_boolean())
             s.CookGraphs = it->get<bool>();

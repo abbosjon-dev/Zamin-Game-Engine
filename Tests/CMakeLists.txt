@@ -97,7 +97,7 @@ add_custom_target(update_render_references
 # particles per case, the profiler's scopes with --profile. Run build/bin/ZaminBench, or the
 # particle_bench target (--nav: the navigation benchmark, the nav_bench target).
 add_executable(ZaminBench ParticleBench.cpp NavBench.cpp PrefabBench.cpp RenderBench.cpp EcsBench.cpp SerializeBench.cpp FontBench.cpp CombatBench.cpp
-    PhysicsBench.cpp AnimationBench.cpp SliceStressBench.cpp FoliageBench.cpp TerrainTilesBench.cpp GraphBench.cpp NetBench.cpp WorldBench.cpp)
+    PhysicsBench.cpp AnimationBench.cpp SliceStressBench.cpp FoliageBench.cpp TerrainTilesBench.cpp TextureStreamingBench.cpp GraphBench.cpp NetBench.cpp WorldBench.cpp)
 target_link_libraries(ZaminBench PRIVATE Zamin)
 set_target_properties(ZaminBench PROPERTIES BUILD_RPATH "${CMAKE_BINARY_DIR}/bin")
 zamin_target_settings(ZaminBench)
@@ -404,6 +404,11 @@ if(ZAMIN_FOLIAGE_XVFB_RUN)
     add_test(NAME BenchTerrainTilesSmoke COMMAND ${CMAKE_COMMAND} -E env LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
         ${ZAMIN_FOLIAGE_XVFB_RUN} -a -s "-screen 0 1600x900x24 -nolisten tcp" $<TARGET_FILE:ZaminBench> --terrain-tiles --tiles 6 --resolution 65 --frames 20 --size 640x360)
     set_tests_properties(BenchTerrainTilesSmoke PROPERTIES LABELS "gui;bench" TIMEOUT 600)
+    # Texture residency (ZaminBench --textures, Tests/TextureStreamingBench.cpp) at a small size: every case stays within its
+    # budget and never draws a texture without a resident mip (the numbers: Tests/texture_bench.sh, docs/Benchmarks.md).
+    add_test(NAME BenchTexturesSmoke COMMAND ${CMAKE_COMMAND} -E env LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
+        ${ZAMIN_FOLIAGE_XVFB_RUN} -a -s "-screen 0 1600x900x24 -nolisten tcp" $<TARGET_FILE:ZaminBench> --textures --count 12 --px 512 --budget 8 --frames 60 --size 640x360)
+    set_tests_properties(BenchTexturesSmoke PROPERTIES LABELS "gui;bench" TIMEOUT 600)
     # World partition v2 (ZaminBench --world, Tests/WorldBench.cpp) on the committed 8 x 8 WorldScale seed: the camera's
     # flythrough with every --check gate (persistence, budgets, physics, a cancellation; the streaming update's
     # main-thread CPU time: none over 30 ms - a Debug build's hard gate, as in world_asset_streaming_test.py - and its

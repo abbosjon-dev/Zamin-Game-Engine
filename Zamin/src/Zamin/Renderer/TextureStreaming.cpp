@@ -597,7 +597,7 @@ namespace Zamin {
         const Stats keep = st;
         st = Stats();
         st.Budget = keep.Budget;
-        st.ResidentBytes = st.PeakBytes = keep.ResidentBytes + keep.TransientBytes;
+        st.ResidentBytes = keep.ResidentBytes; // (the peak starts again at the next Update)
         st.TransientBytes = keep.TransientBytes;
         st.Textures = keep.Textures;
         st.Frame = keep.Frame;

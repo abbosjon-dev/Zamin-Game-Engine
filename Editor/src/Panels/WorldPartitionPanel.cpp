@@ -265,7 +265,9 @@ namespace Zamin {
         // The edit scene's preview: the proxies of the cells not loaded (a few files read a frame).
         void UpdatePreview(WorldPartition& partition, Scene& scene)
         {
-            const bool wanted = s.HLODPreview && partition.IsOpen();
+            bool any = false;
+            for (const auto& p : s.Proxies) any |= p.Known && p.State != WorldHLOD::ProxyState::Missing;
+            const bool wanted = s.HLODPreview && partition.IsOpen() && any; // (no GPU batch for a world without proxies)
             if (!wanted)
             {
                 if (scene.GetWorldHLOD() && scene.GetWorldHLOD() == s.Preview) scene.SetWorldHLOD(nullptr);
@@ -319,6 +321,13 @@ namespace Zamin {
     }
 
     bool* WorldPartitionPanelOpen() { return &s.Open; }
+    void ShutdownWorldPartitionPanel()
+    {
+        // The preview's GPU batch goes before the GL context does (the panel's state is static).
+        if (auto scene = s.EditScene.lock(); scene && s.Preview && scene->GetWorldHLOD() == s.Preview) scene->SetWorldHLOD(nullptr);
+        s.Preview.reset();
+        for (auto& p : s.Proxies) p.Slot = -1;
+    }
     WorldPartition& EditorWorldPartition() { return Partition(); }
 
     WorldPanelResult DrawWorldPartitionPanel(const WorldPanelContext& context)

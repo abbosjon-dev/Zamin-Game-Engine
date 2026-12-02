@@ -57,6 +57,9 @@ namespace Zamin {
         const Stats& GetStats() const { return m_Stats; }
         int EntityID = -1;
         static uint64_t GetLiveBatches();
+        // Renderer3D::Shutdown: from now on a batch destroyed (one held by a scene that outlives the renderer) leaves its
+        // GL objects to the dying context instead of calling GL.
+        static void OnRendererShutdown();
 
     private:
         struct Range

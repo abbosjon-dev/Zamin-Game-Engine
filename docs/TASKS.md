@@ -15,7 +15,7 @@ down are kept; a mark on them does not replace evidence that a new capability wo
 | P0 Reliable foundation | Atomic save, recovery, safe build, bounded Undo, CPU profile, separated runtime | No data lost on a save error, a malicious folder name is not executed, a Player without UI, an SSE2 test | The 7 audit items are done; baseline evidence 645 unit / 12 render / 265 editor steps |
 | P1 Large-map 2D/3D rendering foundation | Terrain patch LOD, crack-free neighbour borders, partial GPU mesh updates; hierarchical tilemap culling | Geometry reduction, LOD transitions/hysteresis, collision accuracy, 2D visibility and draw order matching an oracle | Done (2026-11-10): 656 unit / 12 render / 265 editor steps; measurements below |
 | P2 Content quality and authoring | Terrain GPU layers/PBR, normal/roughness, atlas/cook, foliage, 2D palette/animation convenience | 2D/3D scenes with real assets, import/export/undo roundtrip, a texture memory budget | GPU terrain v1 finished; the remaining content work is planned |
-| P3 World and asset streaming | Disk cells, async load/unload, data layers, HLOD, floating origin, asset residency | No objects lost during fast movement/cancel/reload, bounded RAM/VRAM, no heavy IO on the main thread | Runtime v2: LRU cleanup, observed pressure gate, terrain tiles and grid mosaic done; HLOD/floating origin/hard timing planned |
+| P3 World and asset streaming | Disk cells, async load/unload, data layers, HLOD, floating origin, asset residency | No objects lost during fast movement/cancel/reload, bounded RAM/VRAM, no heavy IO on the main thread | Runtime v2: LRU cleanup, observed pressure gate, terrain tiles and grid mosaic done; world partition v2 done; HLOD (one level per cell), floating origin and the flythrough timing gate done (2026-12-02, Release and Debug, llvmpipe); not done: 2x2/4x4 cluster HLOD, baked texture atlases (proxies use averaged material colours), a two-sided crossfade, floating origin for networked games, a physical VRAM budget |
 | P4 The next renderer generation | GPU timer v1 exists; render graph, Vulkan, temporal AA/upscaling, large-scene visibility and lighting | A driver/physical GPU matrix, HDR/alpha/picking/shadow regressions, a reference hardware budget | Planned; virtual geometry and dynamic GI — separate research |
 | P5 Gameplay, animation, physics and UI | Bringing the existing 2D/3D systems together at production level, large content and gameplay workflows | Two finished vertical slices, save/load, controller, animation/physics stress, UI input/scale tests | Motor/combat/AI/save/UI, quest, equipment/abilities, projectiles/effects and the Animator 1D/2D chain finished (2026-11-22); with two complete vertical slices (Lantern Keeper 2D, Beacon Pass 3D) the stress, UI input/scale, fresh-process resume, relocated export and profiling gates are done too (2026-11-22) |
 | P6 Networking and extensibility | Server authority, replication, latency compensation, plugin SDK/ABI, safe hot reload | Tests for lost packets, latency, reconnect, version mismatch and plugin unload | Networking v1 done (2026-11-28): server-authoritative replication, prediction/interpolation, C++ and graph RPCs, loss/latency/reconnect/version-mismatch tests ([Networking.md](Networking.md)); v2 (the same day): encrypted and authenticated packets, a pinnable server key and a password; v3 (2026-11-29): networked scene changes, entity references by network id, lag compensation, quantized snapshots. Plugin SDK/ABI and safe unload done (2026-12-01): `.zplugin` manifests with versions, engine ABI and dependencies, load / unload / reload in the editor without a restart, version-mismatch / missing-dependency refusals, crash isolation, unload with plugin components in the scene, runtime-only export ([Plugins.md](Plugins.md)). **Done** |
@@ -567,6 +567,98 @@ Networking v3 evidence (session protocol 2, 2026-11-29, [Networking.md](Networki
 
 World partition v2 evidence (2026-11-29, [Terrain.md](Terrain.md#world-partition-v2)). The audit first: cells streamed from disk as scenes (`WorldCellLoader` workers, `Scene::ImportStagedCell`), async load/unload with generation-based cancellation, the asset budget with requested-GPU / observed-RSS limits and farthest-cell eviction, load/unload hysteresis, the soft `MainThreadMilliseconds` slicing with ThreadClock CPU times, RAM capture-on-unload and disk checkpoints, physics and the navigation mosaic per loaded cell, the World Streaming panel and the grid wizard already existed; missing were streaming sources other than one camera, a view-direction priority (admission, reads and builds went in manifest order), per-cell measured costs and eviction by priority under budgets, always-loaded layers, policy-driven persistence, graph events, edit-mode cell loading / saving / automatic assignment by position and a cell overlay, a world of more than ~36 cells, a flythrough benchmark and a hitch gate on the whole streaming update. Built: `StreamingSourceComponent` and `WorldStreaming::SetSources` (multiple sources, weights, radius scales), `CellInfo::Priority` (distance / weight x view factor) ordering admission, `WorldCellLoader::SetPriority` reads, builds, imports and evictions; `Stats::Cancellations`; `MeasuredBudgets` (heap via `MemoryStats::GetHeapInUse` and mesh/texture bytes freed at unload, the median for unmeasured cells, charged at admission so no frame ends over a budget) with `PriorityEvictions`; `AlwaysLoadedLayers`; `PersistCellState`; one-pass `Scene::DestroyEntities` for a leaving cell and a JSON-tree capture (`WorldCheckpoint::Put(json)`), unloads / imports waiting for a frame with budget left (a Debug unload + capture frame went from 30 to ~13 ms); `IsCellLoaded` / `CellAt`; `.zworld` version 2 (version 1 loads unchanged, checkpoints keep their identity); `.zgraph` format 9 (`Event.WorldCellLoaded/Unloaded`, `World.IsCellLoaded`, `World.SetStreamingSource`; format 1-8 load unchanged); `Scene/WorldPartition.h` and **Window → World (cells)** (create a world from a scene by position, load all / around the camera / a cell, unload, assign, save each changed cell atomically with migration, Ctrl+S anchor without cells, Play without them, the cell overlay, the runtime view with budgets and a minimap); `Projects/WorldScale` + `Tools/samples/gen_world_scale.py` (8 x 8 seed committed, 32 x 32 = 1 040 cells / ~35 000 entities / ~21 MB generated at test time; a format 9 flythrough graph); `ZaminBench --world`. Tests: 11 unit tests in `Tests/WorldPartitionTests.cpp` (cell assignment, edit-mode load / unload / migrate / round trip into the runtime, priority order, cancel, budget eviction, persistence round trip, physics add/remove, multiple sources and always-loaded layers, definition v2 / v1, graph format 9); 1478/1478 quick unit tests; `BenchWorldSmoke` and `WorldScaleFlythrough` (the 32 x 32 world out and back with one and two sources: persistence kept, 0 frames over a budget, physics 56/56 checks, 0 failed cells, 31-58 cancellations (the jump probe and the flight), streaming CPU p99 about 10 ms and no update over the 30 ms Debug hard gate - one of five one-source Debug runs had a single 25.7 ms update, so the gate is 30 ms, not a 60 Hz frame; the p99 is gated at 16.7 ms); `Tests/world_editor_test.py` 6/6. Measured (`ZaminBench --world`, Release, 4 vCPU Xeon @ 2.10 GHz, Mesa llvmpipe, 640x360, `Tests/Baselines/world-release.json`): streaming main-thread CPU p50 / p99 / max 1.43 / 4.72 / 5.92 ms with one source (510 loads, 16 cancelled, 43 cells peak in the 24 MiB CPU budget, 0 hitches) and 1.90 / 5.27 / 5.80 ms with two; RSS peak 276-283 MiB, requested GPU 85 MiB (mostly render targets). Also `ctest -LE gui` 22/22, `-L docs` 2/2, `World|EditorSmoke|ScriptHotReload|^Sample` 25/25, 15/15 render, the FoliageGPUCulling ... BenchNetSmoke set with the two new tests 13/13, the 15 editor GUI tests (`visual_graph_editor_test.py` needed its format assertions moved to 9), `Tests/blueprint_workflow_test.py` 4 passes. Limits: measured CPU is what a cell's entities free on the main thread (shared caches, pool capacity and concurrent worker allocations are outside it), a cell is measured only after its first unload, GPU numbers are tracked requests on llvmpipe, persistence is in RAM until a checkpoint is saved and entities do not migrate between cells at runtime, edit-mode loads are synchronous, loading cells resets the Undo history, no HLOD/impostors for unloaded cells, no floating origin.
 
+
+World HLOD and floating origin evidence (2026-12-02, [Terrain.md](Terrain.md#hlod-proxies-for-unloaded-cells), [Terrain.md](Terrain.md#floating-origin)).
+
+**Audit.** Before this work:
+
+- Unloaded cells drew nothing. The only HLOD was packed foliage's per-batch clump proxies, which live inside a loaded cell.
+- The scene used world coordinates, and a cell beyond ±1 000 000 units failed with "Floating origin is required".
+- The hitch gate covered only the streaming update.
+
+**Built.**
+
+- **Bake** (`Scene/WorldHLOD.h`, deterministic): one proxy per cell, made from the cell's `.zscene`.
+  - Terrain: the heightfield subsampled with its border samples kept, so it matches its neighbours with no crack.
+  - Meshes: primitives, `.obj` meshes, and glTF / glb models as boxes in the editor / export bake. They are simplified
+    by per-axis vertex clustering that never merges colours. Meshes under 1 m are left out.
+  - Foliage: clump pyramids.
+  - A palette of up to 64 colours. A triangle budget coarsens the meshes first, then drops the smallest.
+- **Files**: `<world>.hlod/<cell>.zhlod`, format 1, atomic, with a payload hash plus a source hash (scene text, the
+  referenced files' content, the settings, the format) and a scene hash. States: current / stale / missing / invalid.
+- **Cook**: `WorldHLOD::Cook`.
+- **Runtime** (`WorldHLODRuntime`): a reader thread, the nearest first, within `HLODDistance`. Up to
+  `HLODMaxUploadsPerFrame` uploads a tick into a paged `WorldHLODBatch` (no buffer copies) with a 1024² palette atlas.
+  Budget `HLODMaxResidentBytes`, the farthest go first.
+  - The proxy is drawn whole while its cell is not active, and dithered out over `HLODFadeSeconds` only after the
+    import. The swaps, shows and gaps are counted.
+  - `Renderer3D::SubmitWorldHLOD` draws it: a per-proxy frustum test, one `glMultiDrawElements` per page and fade step,
+    with stats in `RenderStatistics`.
+- **Editor**: Window → World (cells).
+  - Bake HLOD: all / dirty / selected, about 20 ms a frame with a progress bar; changed cells are saved first.
+  - Proxy stats, the HLOD and rebase distances, the edit scene drawing the proxies of the unloaded cells, and an HLOD
+    overlay (edit: the proxy state; Play: drawn for real / as a proxy).
+  - Runtime HLOD and floating-origin lines.
+- **Export** cooks the missing / stale proxies, and `<world>.hlod/` is always packaged.
+- **Floating origin** (`FloatingOriginDistance`, `WorldStreaming::Rebase`, `GetOrigin` / `ToWorld` / `ToLocal`):
+  snapped to whole cells. `Scene::ShiftOrigin` moves roots (not screen UI), Jolt bodies and characters
+  (`PhysicsWorld3D::ShiftOrigin`, velocities kept, nothing woken), Box2D (`b2World::ShiftOrigin`), world-space
+  particles and trails, the audio last positions, the runtime nav grids (`NavGrid::Translate`), agents, obstacles,
+  patrols and a 2D camera follow. It covers every loaded scene and the staged cells.
+  - Cells are placed at corner − origin, and captures store cell-local positions. The nav mosaic is rebuilt and the
+    HLOD batch follows.
+  - Scripts: `WorldOriginShifted` (`OriginEvent`) on the bus, and `Event.WorldOriginShifted` / `World.GetOrigin` in
+    `.zgraph` format 10 (format 9 files load and save as 10; format 9 with the nodes is refused).
+    `World.IsCellLoaded` takes a scene position.
+- **Formats**: `.zworld` version 3 (versions 1 / 2 load with HLOD and floating origin off).
+- **Samples**: `gen_world_scale.py` (HLOD 640 m / 1536 triangles, rebase 1024 m, `--origin` for a world 50 km out, a
+  format 10 flythrough graph that subtracts `World.GetOrigin`).
+- **Bench**: `ZaminBench --world` (cook, HLOD / gap / budget gates, origin placement, rebase timing and distance
+  gates; the HLOD tick and the rebases run inside the timed streaming update).
+
+**Tests.**
+
+- 13 unit tests in `Tests/WorldHLODTests.cpp`, run by `ctest -R WorldHLODAndOrigin`:
+  - bake determinism and budget, terrain borders, clustering, proxy files and staleness, cook;
+  - a runtime fly-out-and-back with 0 gaps inside the budget, and a gap counted for a missing proxy;
+  - `Scene::ShiftOrigin`;
+  - **precision**: a Jolt body drifting 2 s at 50 km ends more than 5 cm off without rebasing and less than 0.1 mm
+    off with it, and 1 mm-a-frame steps vanish at 50 km;
+  - a 50 km world rebased by its source with persistence across rebases;
+  - `.zworld` v3, graph format 10, and a graph keeping a camera in world coordinates.
+- Existing tests moved to format 10 / v3.
+- 1508/1508 quick unit tests.
+- `WorldScaleFlythrough` (Debug) now flies a third time 50 km out. All three flights had 0 gaps, 0 hitches over 30 ms,
+  streaming p99 9.1-9.6 ms, rebases at most 1.0 ms, persistence kept and physics consistent.
+- `Tests/world_editor_test.py` 10/10: bake all / dirty, the preview, the overlay, Play with proxies swapped and 0 gaps,
+  and Play 50 km out rebasing.
+
+**Measured** (Release, 640x360, llvmpipe, `Tests/Baselines/world-release.json`, 32 x 32 world). Streaming CPU
+p50 / p99 / max:
+
+| Run | p50 / p99 / max (ms) | Peak proxies / triangles | Swaps | Gaps | Worst rebase |
+|---|---|---|---:|---:|---:|
+| 1 source | 1.11 / 4.02 / 5.80 | 376 / 376 K | 453 | 0 | 0.15 ms |
+| 2 sources | 1.56 / 4.16 / 6.47 | 601 | — | 0 | — |
+| 50 km out | 1.12 / 3.85 / 5.57 | — | — | 0 | 0.28 ms |
+
+- No hitch, and no frame over a budget.
+- The cook of 1040 proxies took 2.75 s.
+- The median frame went from 31.3 to 39.1 ms on llvmpipe with the extra far geometry.
+
+**Limits.**
+
+- One HLOD level per cell: no 2x2 / 4x4 cluster proxies.
+- Proxies use averaged material colours: no baked texture atlas or normal maps.
+- glTF parts become boxes, baked only where a GL context loads them.
+- The crossfade dithers only the proxy.
+- The runtime's staleness check is the scene text; stale proxies are drawn.
+- Runtime cell state is not in the proxy.
+- The batch is placed again from the files after 8 km of travel.
+- Floating origin: world-space values in other components (beyond the listed ones) and world-anchored joints are not
+  moved; network snapshots are per process, so networked games keep it off; edit mode never rebases.
+- The proxies' budget is separate from the cells' CPU / GPU budgets, and GPU numbers are tracked allocations on
+  llvmpipe.
 This section completes the gameplay graph's author → validate → run/debug → export chain.
 Network RPC, graph inheritance and native code generation belong to the P6/toolchain phases;
 they are not counted as hidden "remaining work" for this acceptance.
@@ -747,7 +839,7 @@ The asset resolve cursor not being reset on reload was fixed; the entity count w
 The manual and automatic trims share one world tick allowance; the thumbnail/reimport LRU metadata is cleaned up too.
 Evidence: `build-review/ResidencyPackage/Final/`. The remote compiler/ASan matrix is checked separately in the CI after the push.
 
-The next P3 work: incremental nav bake, terrain normal seams, HLOD, floating origin and versioned gameplay/physics persistence. The serialized cell checkpoint workflow is done.
+The next P3 work: incremental nav bake, terrain normal seams and versioned gameplay/physics persistence (HLOD and floating origin are done: World HLOD and floating origin evidence). The serialized cell checkpoint workflow is done.
 
 ### Finished package — packed foliage GPU culling and LOD
 

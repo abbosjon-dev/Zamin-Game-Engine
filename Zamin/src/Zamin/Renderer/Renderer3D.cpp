@@ -970,6 +970,7 @@ void main()
 
     void Renderer3D::Shutdown()
     {
+        WorldHLODBatch::OnRendererShutdown(); // a batch that outlives the renderer frees nothing of the GL context
         delete s_Data;
         s_Data = nullptr;
     }

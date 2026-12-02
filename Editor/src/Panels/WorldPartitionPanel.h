@@ -26,6 +26,8 @@ namespace Zamin {
         bool ProjectChanged = false; // the project's StreamingWorld was set: the .zproject is written
     };
     bool* WorldPartitionPanelOpen();
+    // Editor shutdown, while the GL context lives: the edit scene's HLOD preview batch is released.
+    void ShutdownWorldPartitionPanel();
     WorldPanelResult DrawWorldPartitionPanel(const WorldPanelContext& context);
     // The edit scene's partition (open while the panel has a world): SaveScene writes its changed cells and the
     // anchor without them, Play starts from a copy without them (the runtime streams them).

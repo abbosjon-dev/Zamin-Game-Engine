@@ -407,6 +407,7 @@ namespace Zamin {
     void EditorLayer::OnDetach()
     {
         NetworkPlayStopped(); // (client processes of a Play left running)
+        ShutdownWorldPartitionPanel(); // (its HLOD preview's GPU buffers, before the context goes)
         m_CodeEditorPanel.FlushRecovery();
         // ZAMIN_EDITOR_PANEL_TIMES: what the hierarchy's list and the content browser's grid took per
         // frame (automation: their clippers measured on a large scene / folder).

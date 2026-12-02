@@ -205,7 +205,7 @@ In every run the camera stayed within 1022.5 m of the scene origin and no frame 
 - **Proxies replace the cells beyond the unload radius**: about 376 K extra triangles in view on llvmpipe, which moved
   the median frame from 31.3 to 39.1 ms. The streaming CPU time did not grow (p99 4.0 against 4.7 ms before).
 - **The HLOD tick's maximum** is the first frames' upload burst (four proxies a tick into a new buffer page).
-- **The Debug build** (the ctest) on the same machine: streaming p50 / p99 / max about 5 / 9.6 / 23 ms with the
+- **The Debug build** (the ctest) on the same machine: streaming p50 / p99 about 5 / 9-10 ms, max 10.5-23 ms over four runs, with the
   same 0 gaps, and the worst rebase about 1 ms.
 
 ### Baseline (2026-11-29)

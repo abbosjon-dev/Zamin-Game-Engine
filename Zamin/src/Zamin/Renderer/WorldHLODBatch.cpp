@@ -11,9 +11,11 @@
 namespace Zamin {
     namespace {
         std::atomic<uint64_t> s_LiveBatches{ 0 };
+        std::atomic<bool> s_RendererGone{ false };
         constexpr uint32_t InitialVertices = 64 * 1024, InitialIndices = 192 * 1024;
     }
     uint64_t WorldHLODBatch::GetLiveBatches() { return s_LiveBatches.load(); }
+    void WorldHLODBatch::OnRendererShutdown() { s_RendererGone = true; }
 
     bool WorldHLODBatch::Allocator::Allocate(uint32_t count, uint32_t& first)
     {
@@ -73,6 +75,12 @@ namespace Zamin {
     WorldHLODBatch::~WorldHLODBatch()
     {
         --s_LiveBatches;
+        if (s_RendererGone)
+        {
+            // (process exit: the context is gone or going - its objects go with it; the atlas is left alone too)
+            new Ref<Texture2D>(std::move(m_Material.AlbedoMap));
+            return;
+        }
         for (auto& page : m_Pages)
         {
             GL::DeleteBuffers(1, &page.VBO);

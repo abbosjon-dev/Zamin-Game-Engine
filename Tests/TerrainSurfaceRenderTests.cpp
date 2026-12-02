@@ -143,6 +143,14 @@ int main(int argc, char** argv)
         for (auto& normal : p.Surface->Normal) normal = Solid({ 1, .5f, 1, 1 });
         auto mapped = p.Draw(RenderDebugView::Normals);
         Check(std::abs(mapped.x - flat.x) > .05f || std::abs(mapped.z - flat.z) > .05f, "normal mapping changes world normals");
+        // A two-channel normal map (BC5 / RG: blue reads 0) has its Z rebuilt from X and Y: the same world normal as the
+        // full three-channel texel (x .6, y 0, z .8).
+        for (auto& normal : p.Surface->Normal) normal = Solid({ .8f, .5f, .9f, 1 });
+        auto threeChannel = p.Draw(RenderDebugView::Normals);
+        for (auto& normal : p.Surface->Normal) normal = Solid({ .8f, .5f, 0, 1 });
+        auto twoChannel = p.Draw(RenderDebugView::Normals);
+        for (int c = 0; c < 3; ++c) Near(twoChannel[c], threeChannel[c], "two-channel (BC5) normal map rebuilds Z");
+        Check(std::abs(threeChannel.x - flat.x) > .05f, "the tilted normal shows");
         for (auto& l : p.Surface->Layers) l.NormalStrength = 0;
         auto disabled = p.Draw(RenderDebugView::Normals);
         Near(disabled.y, 1, "zero normal strength");

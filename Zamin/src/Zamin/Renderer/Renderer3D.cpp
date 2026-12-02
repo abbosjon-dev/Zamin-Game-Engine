@@ -286,6 +286,15 @@ vec3 SkyRadiance(vec3 dir, float roughness)
     return mix(c, avg, roughness * roughness);
 }
 
+// A tangent-space normal from a normal map's texel. A two-channel map (BC5 / RG: blue reads 0) has no Z: it is rebuilt from
+// X and Y (a unit normal); a valid tangent normal never points below the surface, so z < 0 can only mean that.
+vec3 UnpackNormal(vec3 texel)
+{
+    vec3 n = texel * 2.0 - 1.0;
+    if (n.z < 0.0) n.z = sqrt(max(1.0 - dot(n.xy, n.xy), 0.0));
+    return n;
+}
+
 // Normal mapping without vertex tangents (cotangent frame from screen-space derivatives).
 mat3 CotangentFrame(vec3 N, vec3 p, vec2 uv)
 {
@@ -374,7 +383,7 @@ void main()
         }
         if (u_LayerSRGB[i] == 1) color = toLinear(color);
         terrainAlbedo += weights[i] * toLinear(u_LayerColor[i]) * color;
-        vec3 normal = texture(u_LayerNormal[i], layerUV).xyz * 2.0 - 1.0;
+        vec3 normal = UnpackNormal(texture(u_LayerNormal[i], layerUV).xyz);
         normal.xy *= u_LayerPBR[i].w;
         normal.z = max(normal.z, 0.0001);
         terrainNormal += weights[i] * normalize(normal);
@@ -458,7 +467,7 @@ void main()
 #else
     if (u_HasNormalMap == 1)
     {
-        vec3 tn = texture(u_NormalMap, uv).xyz * 2.0 - 1.0;
+        vec3 tn = UnpackNormal(texture(u_NormalMap, uv).xyz);
         tn.xy *= u_NormalStrength;
         vec3 V0 = u_CameraPos - v_WorldPos;
         N = normalize(CotangentFrame(N, -V0, uv) * tn);

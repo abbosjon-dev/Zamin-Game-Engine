@@ -54,6 +54,10 @@ namespace Zamin {
         virtual void SetColorWriteMask(uint32_t attachment, bool color, bool alpha) = 0;
         // Clears only the depth of the bound framebuffer (depth writes must be on).
         virtual void ClearDepth() = 0;
+        // Filled polygons pulled towards the camera (glPolygonOffset): 0, 0 turns it off.
+        virtual void SetDepthBias(float factor, float units) = 0;
+        // The depth (and stencil) of one framebuffer copied into another of the same size and depth format.
+        virtual void CopyDepth(uint32_t fromFramebuffer, uint32_t toFramebuffer, uint32_t width, uint32_t height) = 0;
         // Draws (and clears) only inside a rectangle of the current viewport: min01 / max01 in 0..1 of
         // it, origin bottom-left (UI clipping). Off: everywhere again.
         virtual void SetScissor(bool enabled, const glm::vec2& min01, const glm::vec2& max01) = 0;

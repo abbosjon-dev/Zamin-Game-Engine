@@ -1,0 +1,399 @@
+// The render graph (docs/Rendering.md#the-render-graph) and temporal AA's CPU side: compiling a graph without a GPU -
+// the order passes run in, culling, lifetimes and aliasing of transient targets, rejected cycles and bad reads - and
+// the jitter sequence, the jittered projection and the history rules of temporal anti-aliasing.
+#include "TestAssertions.h"
+#include <Zamin/Renderer/RenderGraph.h>
+#include <Zamin/Renderer/TemporalAA.h>
+
+#include <glm/gtc/matrix_transform.hpp>
+
+#include <string>
+#include <vector>
+
+using namespace Zamin;
+
+namespace {
+    RenderGraphTargetDesc HDR(uint32_t w = 64, uint32_t h = 32) { return RenderGraphTargetDesc::Color(w, h, FramebufferTextureFormat::RGBA16F); }
+
+    // Pass names in execution order.
+    std::vector<std::string> Order(const RenderGraph& graph)
+    {
+        std::vector<std::string> names;
+        for (uint32_t p : graph.GetOrder())
+            names.push_back(graph.GetPassName({ p }));
+        return names;
+    }
+
+    // Nothing runs on the GPU in these tests: Compile only.
+    auto None = [](RenderGraphContext&) {};
+}
+
+// ------------------------------------------------------------------ render graph: compiling
+TEST(RenderGraphOrdersPassesByWhatTheyReadAndWrite)
+{
+    // Declared out of order: the composite (declared first) reads the bloom, which reads the scene.
+    RenderGraph graph("Test");
+    Ref<Framebuffer> none;
+    RenderGraphResource output = graph.Import("Output", none);
+    RenderGraphResource scene = graph.CreateTarget("Scene", HDR());
+    RenderGraphResource bloom = graph.CreateTarget("Bloom", HDR(32, 16));
+    graph.AddPass("Composite", [&](RenderGraphBuilder& b) { b.Read(scene); b.Read(bloom); b.Write(output); }, None);
+    graph.AddPass("Bloom", [&](RenderGraphBuilder& b) { b.Read(scene); b.Write(bloom); }, None);
+    graph.AddPass("Opaque", [&](RenderGraphBuilder& b) { b.Write(scene); }, None);
+    graph.AddPass("Sky", [&](RenderGraphBuilder& b) { b.ReadWrite(scene); }, None);
+    CHECK(graph.Compile());
+    CHECK(graph.GetError().empty());
+    // A read binds to the last earlier writer, else the first later one: the composite and the bloom read the scene
+    // as the opaque pass leaves it (and the sky must not overwrite it before they ran).
+    CHECK((Order(graph) == std::vector<std::string>{ "Opaque", "Bloom", "Composite" }));
+    // The sky writes a transient target nobody reads afterwards and no result: culled.
+    CHECK(graph.IsCulled(graph.FindPass("Sky")));
+    CHECK(!graph.IsCulled(graph.FindPass("Opaque")));
+}
+
+TEST(RenderGraphKeepsDeclarationOrderAmongIndependentPasses)
+{
+    RenderGraph graph("Test");
+    RenderGraphResource output = graph.Import("Output", nullptr);
+    RenderGraphResource a = graph.CreateTarget("A", HDR()), b = graph.CreateTarget("B", HDR()), c = graph.CreateTarget("C", HDR());
+    graph.AddPass("Write A", [&](RenderGraphBuilder& x) { x.Write(a); }, None);
+    graph.AddPass("Write B", [&](RenderGraphBuilder& x) { x.Write(b); }, None);
+    graph.AddPass("Write C", [&](RenderGraphBuilder& x) { x.Write(c); }, None);
+    graph.AddPass("Shadows", [&](RenderGraphBuilder& x) { x.ReadWrite(output); }, None);
+    graph.AddPass("Opaque", [&](RenderGraphBuilder& x) { x.ReadWrite(output); }, None);
+    graph.AddPass("Combine", [&](RenderGraphBuilder& x) { x.Read(a); x.Read(b); x.Read(c); x.ReadWrite(output); }, None);
+    CHECK(graph.Compile());
+    CHECK((Order(graph) == std::vector<std::string>{ "Write A", "Write B", "Write C", "Shadows", "Opaque", "Combine" }));
+    // Explicit order: a pass declared first runs after the one declared after it.
+    RenderGraph second("Test");
+    RenderGraphResource out = second.Import("Output", nullptr);
+    second.AddPass("Readback", [&](RenderGraphBuilder& x) { x.SideEffect(); x.After({ 1 }); }, None);
+    second.AddPass("Draw", [&](RenderGraphBuilder& x) { x.Write(out); }, None);
+    CHECK(second.Compile());
+    CHECK((Order(second) == std::vector<std::string>{ "Draw", "Readback" }));
+    RenderGraph third("Test");
+    RenderGraphResource out3 = third.Import("Output", nullptr);
+    RenderGraphPass first = third.AddPass("Readback", [&](RenderGraphBuilder& x) { x.SideEffect(); }, None);
+    third.AddPass("Draw", [&](RenderGraphBuilder& x) { x.Write(out3); }, None);
+    third.AddPass("Readback 2", [&](RenderGraphBuilder& x) { x.SideEffect(); x.After(third.FindPass("Draw")); }, None);
+    (void)first;
+    CHECK(third.Compile());
+    CHECK((Order(third) == std::vector<std::string>{ "Readback", "Draw", "Readback 2" }));
+}
+
+TEST(RenderGraphWriteWaitsForEarlierReaders)
+{
+    // Write after read: the pass overwriting a target waits for every pass reading the old contents.
+    RenderGraph graph("Test");
+    RenderGraphResource output = graph.Import("Output", nullptr);
+    RenderGraphResource history = graph.Import("History", nullptr);
+    graph.AddPass("Resolve", [&](RenderGraphBuilder& b) { b.Read(history); b.Write(output); }, None);
+    graph.AddPass("Store", [&](RenderGraphBuilder& b) { b.Read(output); b.Write(history); }, None);
+    graph.AddPass("Sharpen", [&](RenderGraphBuilder& b) { b.ReadWrite(output); }, None);
+    CHECK(graph.Compile());
+    // Sharpen (declared last) waits for Store's read of the resolved picture.
+    CHECK((Order(graph) == std::vector<std::string>{ "Resolve", "Store", "Sharpen" }));
+}
+
+TEST(RenderGraphCullsPassesWhoseResultsNobodyReads)
+{
+    RenderGraph graph("Test");
+    RenderGraphResource output = graph.Import("Output", nullptr);
+    RenderGraphResource scene = graph.CreateTarget("Scene", HDR());
+    RenderGraphResource velocity = graph.CreateTarget("Velocity", HDR());
+    RenderGraphResource unused = graph.CreateTarget("Unused", HDR());
+    RenderGraphResource ao = graph.CreateTarget("AO", HDR(32, 16));
+    graph.AddPass("Scene", [&](RenderGraphBuilder& b) { b.Write(scene); }, None);
+    graph.AddPass("Velocity", [&](RenderGraphBuilder& b) { b.Read(scene); b.Write(velocity); }, None);  // TAA off: unread
+    graph.AddPass("Debug", [&](RenderGraphBuilder& b) { b.Read(velocity); b.Write(unused); }, None);    // a chain of unread
+    graph.AddPass("SSAO", [&](RenderGraphBuilder& b) { b.Read(scene); b.Write(ao); }, None);
+    graph.AddPass("Composite", [&](RenderGraphBuilder& b) { b.Read(scene); b.Read(ao); b.Write(output); }, None);
+    graph.AddPass("Readback", [&](RenderGraphBuilder& b) { b.SideEffect(); }, None);
+    CHECK(graph.Compile());
+    CHECK((Order(graph) == std::vector<std::string>{ "Scene", "SSAO", "Composite", "Readback" }));
+    CHECK(graph.IsCulled(graph.FindPass("Velocity")));
+    CHECK(graph.IsCulled(graph.FindPass("Debug")));
+    // A culled pass's targets are never made.
+    CHECK(graph.GetPhysicalIndex(velocity) == -1 && graph.GetPhysicalIndex(unused) == -1);
+    CHECK(graph.GetLifetime(velocity) == std::make_pair(-1, -1));
+    CHECK(graph.GetPhysicalIndex(scene) >= 0 && graph.GetPhysicalIndex(ao) >= 0);
+
+    // A pass whose later overwrite hides it: only the last writer before the read is needed.
+    RenderGraph overwrite("Test");
+    RenderGraphResource out = overwrite.Import("Output", nullptr);
+    RenderGraphResource t = overwrite.CreateTarget("T", HDR());
+    overwrite.AddPass("First", [&](RenderGraphBuilder& b) { b.Write(t); }, None);
+    overwrite.AddPass("Second", [&](RenderGraphBuilder& b) { b.Write(t); }, None);
+    overwrite.AddPass("Use", [&](RenderGraphBuilder& b) { b.Read(t); b.Write(out); }, None);
+    CHECK(overwrite.Compile());
+    CHECK((Order(overwrite) == std::vector<std::string>{ "Second", "Use" }));
+
+    // The debug viewer's target: its writers run although nothing reads it.
+    RenderGraph viewed("Test");
+    RenderGraphResource out2 = viewed.Import("Output", nullptr);
+    RenderGraphResource s2 = viewed.CreateTarget("Scene", HDR());
+    RenderGraphResource v2 = viewed.CreateTarget("Velocity", HDR());
+    viewed.AddPass("Scene", [&](RenderGraphBuilder& b) { b.Write(s2); }, None);
+    viewed.AddPass("Velocity", [&](RenderGraphBuilder& b) { b.Read(s2); b.Write(v2); }, None);
+    viewed.AddPass("Composite", [&](RenderGraphBuilder& b) { b.Read(s2); b.Write(out2); }, None);
+    viewed.SetDebugCapture("Velocity", 0);
+    CHECK(viewed.Compile());
+    CHECK(!viewed.IsCulled(viewed.FindPass("Velocity")));
+}
+
+TEST(RenderGraphAliasesTargetsWhoseLifetimesDoNotOverlap)
+{
+    RenderGraph graph("Test");
+    RenderGraphResource output = graph.Import("Output", nullptr);
+    RenderGraphResource scene = graph.Import("Scene", nullptr);
+    // A -> B -> C -> output, each a full-size HDR target: A is free once B ran, so C can take A's framebuffer.
+    RenderGraphResource a = graph.CreateTarget("A", HDR()), b = graph.CreateTarget("B", HDR()), c = graph.CreateTarget("C", HDR());
+    RenderGraphResource small = graph.CreateTarget("Small", HDR(16, 16)); // another size: never shares with them
+    graph.AddPass("Make A", [&](RenderGraphBuilder& x) { x.Read(scene); x.Write(a); }, None);
+    graph.AddPass("A to B", [&](RenderGraphBuilder& x) { x.Read(a); x.Write(b); }, None);
+    graph.AddPass("B to C", [&](RenderGraphBuilder& x) { x.Read(b); x.Write(c); x.Write(small); }, None);
+    graph.AddPass("Out", [&](RenderGraphBuilder& x) { x.Read(c); x.Read(small); x.Write(output); }, None);
+    CHECK(graph.Compile());
+    CHECK(graph.GetLifetime(a) == std::make_pair(0, 1));
+    CHECK(graph.GetLifetime(b) == std::make_pair(1, 2));
+    CHECK(graph.GetLifetime(c) == std::make_pair(2, 3));
+    CHECK(graph.GetPhysicalIndex(a) == graph.GetPhysicalIndex(c)); // A's last use (1) < C's first (2)
+    CHECK(graph.GetPhysicalIndex(a) != graph.GetPhysicalIndex(b)); // overlap at pass 1
+    CHECK(graph.GetPhysicalIndex(b) != graph.GetPhysicalIndex(c)); // overlap at pass 2
+    CHECK(graph.GetPhysicalIndex(small) != graph.GetPhysicalIndex(a) && graph.GetPhysicalIndex(small) != graph.GetPhysicalIndex(b));
+    CHECK(graph.GetPhysicalCount() == 3);
+    CHECK(graph.GetPhysicalIndex(scene) == -1 && graph.IsImported(scene));
+    RenderGraphSnapshot snapshot;
+    graph.FillSnapshot(snapshot);
+    CHECK(snapshot.PhysicalTargets == 3);
+    CHECK(snapshot.UnaliasedBytes == 3 * HDR().GetBytes() + HDR(16, 16).GetBytes());
+    CHECK(snapshot.TransientBytes == 2 * HDR().GetBytes() + HDR(16, 16).GetBytes());
+    CHECK(snapshot.Passes.size() == 4 && snapshot.Passes[1].Order == 1 && snapshot.Passes[1].Reads.size() == 1);
+
+    // Every target alive at one pass gets a framebuffer of its own, whatever the descriptions.
+    RenderGraph wide("Test");
+    RenderGraphResource out = wide.Import("Output", nullptr);
+    std::vector<RenderGraphResource> targets;
+    for (int i = 0; i < 6; i++)
+        targets.push_back(wide.CreateTarget("T" + std::to_string(i), HDR()));
+    for (int i = 0; i < 6; i++)
+        wide.AddPass("Write " + std::to_string(i), [&, i](RenderGraphBuilder& x) { x.Write(targets[size_t(i)]); }, None);
+    wide.AddPass("Read all", [&](RenderGraphBuilder& x) { for (auto t : targets) x.Read(t); x.Write(out); }, None);
+    CHECK(wide.Compile());
+    CHECK(wide.GetPhysicalCount() == 6);
+    // Lifetimes taken from the execution order: alias candidates never overlap.
+    for (int i = 0; i < 6; i++)
+        for (int j = i + 1; j < 6; j++)
+            CHECK(wide.GetPhysicalIndex(targets[size_t(i)]) != wide.GetPhysicalIndex(targets[size_t(j)]));
+}
+
+TEST(RenderGraphAliasingFollowsExecutionOrderNotDeclaration)
+{
+    // Two chains declared interleaved; the order puts chain 1 entirely before chain 2's first pass only when the
+    // dependencies allow it - lifetimes are measured in that order.
+    RenderGraph graph("Test");
+    RenderGraphResource out = graph.Import("Output", nullptr);
+    RenderGraphResource x1 = graph.CreateTarget("X1", HDR()), y1 = graph.CreateTarget("Y1", HDR());
+    RenderGraphResource x2 = graph.CreateTarget("X2", HDR()), y2 = graph.CreateTarget("Y2", HDR());
+    graph.AddPass("X1", [&](RenderGraphBuilder& b) { b.Write(x1); }, None);
+    graph.AddPass("Y1", [&](RenderGraphBuilder& b) { b.Read(x1); b.Write(y1); }, None);
+    graph.AddPass("Out1", [&](RenderGraphBuilder& b) { b.Read(y1); b.ReadWrite(out); }, None);
+    graph.AddPass("X2", [&](RenderGraphBuilder& b) { b.Write(x2); }, None);
+    graph.AddPass("Y2", [&](RenderGraphBuilder& b) { b.Read(x2); b.Write(y2); }, None);
+    graph.AddPass("Out2", [&](RenderGraphBuilder& b) { b.Read(y2); b.ReadWrite(out); }, None);
+    CHECK(graph.Compile());
+    CHECK((Order(graph) == std::vector<std::string>{ "X1", "Y1", "Out1", "X2", "Y2", "Out2" }));
+    // Chain 2 reuses chain 1's two framebuffers.
+    CHECK(graph.GetPhysicalCount() == 2);
+    CHECK(graph.GetPhysicalIndex(x2) == graph.GetPhysicalIndex(x1) || graph.GetPhysicalIndex(x2) == graph.GetPhysicalIndex(y1));
+    for (auto [first, second] : { std::pair{ x1, y1 }, std::pair{ x2, y2 } })
+        CHECK(graph.GetPhysicalIndex(first) != graph.GetPhysicalIndex(second));
+}
+
+TEST(RenderGraphRejectsCyclesAndBadReads)
+{
+    // A reads what B writes (B declared later), B reads what A writes: neither can run first.
+    RenderGraph graph("Test");
+    RenderGraphResource out = graph.Import("Output", nullptr);
+    RenderGraphResource a = graph.CreateTarget("A", HDR()), b = graph.CreateTarget("B", HDR());
+    graph.AddPass("Pass A", [&](RenderGraphBuilder& x) { x.Read(b); x.Write(a); }, None);
+    graph.AddPass("Pass B", [&](RenderGraphBuilder& x) { x.Read(a); x.Write(b); x.Write(out); }, None);
+    CHECK(!graph.Compile());
+    CHECK(graph.GetError().find("cycle") != std::string::npos);
+    CHECK(graph.GetError().find("Pass A") != std::string::npos && graph.GetError().find("Pass B") != std::string::npos);
+    CHECK(graph.GetOrder().empty());
+
+    // An explicit edge closing a loop.
+    RenderGraph loop("Test");
+    RenderGraphResource o = loop.Import("Output", nullptr);
+    RenderGraphPass first = loop.AddPass("First", [&](RenderGraphBuilder& x) { x.Write(o); }, None);
+    RenderGraphPass second = loop.AddPass("Second", [&](RenderGraphBuilder& x) { x.ReadWrite(o); }, None);
+    loop.AddPass("Third", [&](RenderGraphBuilder& x) { x.ReadWrite(o); x.After(second); }, None);
+    CHECK(loop.Compile());
+    RenderGraph closed("Test");
+    RenderGraphResource c = closed.Import("Output", nullptr);
+    closed.AddPass("First", [&](RenderGraphBuilder& x) { x.Write(c); x.After({ 1 }); }, None);
+    closed.AddPass("Second", [&](RenderGraphBuilder& x) { x.ReadWrite(c); }, None);
+    CHECK(!closed.Compile());
+    CHECK(closed.GetError().find("cycle") != std::string::npos);
+    (void)first;
+
+    // A transient target nobody writes.
+    RenderGraph unread("Test");
+    RenderGraphResource o2 = unread.Import("Output", nullptr);
+    RenderGraphResource ghost = unread.CreateTarget("Ghost", HDR());
+    unread.AddPass("Use", [&](RenderGraphBuilder& x) { x.Read(ghost); x.Write(o2); }, None);
+    CHECK(!unread.Compile());
+    CHECK(unread.GetError().find("Ghost") != std::string::npos);
+    // Writing an imported texture (read only), an invalid handle.
+    RenderGraph readOnly("Test");
+    RenderGraphResource texture = readOnly.ImportTexture("Shadow map", 7, 16, 16, true);
+    readOnly.AddPass("Bad", [&](RenderGraphBuilder& x) { x.Write(texture); }, None);
+    CHECK(!readOnly.Compile());
+    RenderGraph invalid("Test");
+    invalid.AddPass("Bad", [&](RenderGraphBuilder& x) { x.Read(RenderGraphResource{ 42 }); }, None);
+    CHECK(!invalid.Compile());
+    // A target without a size is refused when it is used.
+    RenderGraph empty("Test");
+    RenderGraphResource o3 = empty.Import("Output", nullptr);
+    RenderGraphResource zero = empty.CreateTarget("Zero", RenderGraphTargetDesc{});
+    empty.AddPass("Make", [&](RenderGraphBuilder& x) { x.Write(zero); }, None);
+    empty.AddPass("Use", [&](RenderGraphBuilder& x) { x.Read(zero); x.Write(o3); }, None);
+    CHECK(!empty.Compile());
+}
+
+TEST(RenderGraphResetKeepsWorkingFrameAfterFrame)
+{
+    // One graph object per view, rebuilt every frame: the same declarations give the same result each time, and a
+    // pass's captures (up to the inline capacity) need no allocation of their own.
+    RenderGraph graph("View");
+    int runs = 0;
+    for (int frame = 0; frame < 3; frame++)
+    {
+        graph.Reset();
+        CHECK(graph.GetPassCount() == 0 && graph.GetResourceCount() == 0);
+        RenderGraphResource out = graph.Import("Output", nullptr);
+        RenderGraphResource t = graph.CreateTarget("T", HDR());
+        std::array<int, 8> big{};
+        graph.AddPass("Make", [&](RenderGraphBuilder& b) { b.Write(t); }, [&runs, big](RenderGraphContext&) { runs += big[0] + 1; });
+        graph.AddPass("Use", [&](RenderGraphBuilder& b) { b.Read(t); b.Write(out); }, None);
+        CHECK(graph.Compile());
+        CHECK(graph.GetOrder().size() == 2 && graph.GetPhysicalCount() == 1);
+    }
+    CHECK(runs == 0); // compiled only, never executed
+    RenderGraphExecuteFunction f = [&runs](RenderGraphContext&) { runs++; };
+    RenderGraphExecuteFunction moved = std::move(f);
+    CHECK(!f && moved);
+}
+
+// ------------------------------------------------------------------ temporal anti-aliasing: CPU side
+TEST(TemporalAAJitterIsALowDiscrepancySequenceInsideThePixel)
+{
+    // Halton (2, 3): every offset within half a pixel, the mean of a full cycle near the pixel centre, and the
+    // sequence repeats after its length.
+    const uint32_t count = TemporalAA::GetJitterPhaseCount(1.0f);
+    CHECK(count == 8);
+    CHECK(TemporalAA::GetJitterPhaseCount(0.5f) == 32); // 8 x (1 / 0.5)^2 at half resolution
+    CHECK(TemporalAA::GetJitterPhaseCount(0.75f) >= 14 && TemporalAA::GetJitterPhaseCount(0.75f) <= 15);
+    glm::vec2 mean(0.0f);
+    for (uint32_t i = 0; i < count; i++)
+    {
+        const glm::vec2 j = TemporalAA::GetJitter(i, count);
+        CHECK(std::abs(j.x) <= 0.5f && std::abs(j.y) <= 0.5f);
+        mean += j;
+        CHECK(TemporalAA::GetJitter(i + count, count) == j);
+        for (uint32_t k = 0; k < i; k++)
+            CHECK(TemporalAA::GetJitter(k, count) != j); // all distinct
+    }
+    mean /= float(count);
+    CHECK(std::abs(mean.x) < 0.07f && std::abs(mean.y) < 0.07f);
+    CHECK_NEAR(TemporalAA::GetJitter(0, count).x, 0.0f, 1e-6f); // Halton index 1: 1/2, 1/3 -> 0, -1/6
+    CHECK_NEAR(TemporalAA::GetJitter(0, count).y, 1.0f / 3.0f - 0.5f, 1e-6f);
+}
+
+TEST(TemporalAAJitteredProjectionMovesThePictureBySubpixels)
+{
+    // A point projected with the jittered matrix lands `jitter` pixels away from where the plain one puts it - for a
+    // perspective and an orthographic camera alike.
+    const glm::vec2 size(640.0f, 360.0f);
+    const glm::vec2 jitter(0.25f, -0.375f);
+    for (const glm::mat4& projection : { glm::perspective(glm::radians(60.0f), size.x / size.y, 0.1f, 100.0f),
+                                         glm::ortho(-8.0f, 8.0f, -4.5f, 4.5f, -10.0f, 10.0f) })
+    {
+        const glm::mat4 jittered = TemporalAA::JitterProjection(projection, jitter, size);
+        for (const glm::vec3& p : { glm::vec3(0.0f, 0.0f, -5.0f), glm::vec3(1.5f, -0.7f, -9.0f) })
+        {
+            glm::vec4 a = projection * glm::vec4(p, 1.0f), b = jittered * glm::vec4(p, 1.0f);
+            const glm::vec2 pa = (glm::vec2(a) / a.w * 0.5f + 0.5f) * size, pb = (glm::vec2(b) / b.w * 0.5f + 0.5f) * size;
+            CHECK_NEAR(pb.x - pa.x, jitter.x, 1e-3f);
+            CHECK_NEAR(pb.y - pa.y, jitter.y, 1e-3f);
+            CHECK_NEAR(b.z / b.w, a.z / a.w, 1e-6f); // depth unchanged
+        }
+    }
+    // No jitter: the same matrix.
+    const glm::mat4 p = glm::perspective(1.0f, 1.5f, 0.1f, 50.0f);
+    CHECK(TemporalAA::JitterProjection(p, glm::vec2(0.0f), size) == p);
+}
+
+TEST(TemporalAAHistoryResetsWhenTheViewChangesTooMuch)
+{
+    TemporalAAState state;
+    const glm::mat4 view = glm::lookAt(glm::vec3(0, 2, 6), glm::vec3(0), glm::vec3(0, 1, 0));
+    const glm::mat4 projection = glm::perspective(glm::radians(50.0f), 16.0f / 9.0f, 0.1f, 100.0f);
+    // The first frame has no history; the next ones (same size, small camera moves) do.
+    CHECK(state.BeginFrame(view, projection, { 320, 180 }, { 640, 360 }) == false);
+    state.EndFrame();
+    CHECK(state.BeginFrame(glm::translate(view, glm::vec3(0.05f, 0, 0)), projection, { 320, 180 }, { 640, 360 }) == true);
+    CHECK(state.GetPreviousViewProjection() == projection * view);
+    state.EndFrame();
+    // Another output size or render size, a camera cut (a teleport), a changed projection: start again.
+    CHECK(state.BeginFrame(view, projection, { 320, 180 }, { 800, 450 }) == false);
+    state.EndFrame();
+    CHECK(state.BeginFrame(view, projection, { 400, 225 }, { 800, 450 }) == false);
+    state.EndFrame();
+    CHECK(state.BeginFrame(view, projection, { 400, 225 }, { 800, 450 }) == true);
+    state.EndFrame();
+    CHECK(state.BeginFrame(glm::translate(view, glm::vec3(0, 0, -60.0f)), projection, { 400, 225 }, { 800, 450 }) == false);
+    state.EndFrame();
+    CHECK(state.BeginFrame(view, glm::perspective(glm::radians(20.0f), 16.0f / 9.0f, 0.1f, 100.0f), { 400, 225 }, { 800, 450 }) == false);
+    state.EndFrame();
+    // Reset: the next frame starts over too; the jitter index moves every frame.
+    const uint32_t phase = state.GetFrameIndex();
+    state.Reset();
+    CHECK(state.BeginFrame(view, projection, { 400, 225 }, { 800, 450 }) == false);
+    CHECK(state.GetFrameIndex() != phase || phase == 0);
+}
+
+TEST(TemporalAAMotionHistoryFindsMovedObjects)
+{
+    // Object transforms of the last frame by (entity, mesh, n-th draw): what moved gets a velocity draw, what stands
+    // still does not; skinned meshes compare their joints.
+    MotionHistory motion;
+    int meshA = 0, meshB = 0;
+    const glm::mat4 still(1.0f), moved = glm::translate(glm::mat4(1.0f), glm::vec3(0.5f, 0, 0));
+    std::vector<glm::mat4> pose(3, glm::mat4(1.0f));
+    motion.Record(7, &meshA, still, nullptr);
+    motion.Record(8, &meshB, still, &pose);
+    motion.Record(9, &meshA, still, nullptr);
+    motion.Record(9, &meshA, moved, nullptr); // a second draw of entity 9 with the same mesh
+    motion.EndFrame();
+    std::vector<glm::mat4> bent = pose;
+    bent[1] = glm::rotate(glm::mat4(1.0f), 0.3f, glm::vec3(0, 0, 1));
+    motion.Record(7, &meshA, moved, nullptr);
+    motion.Record(8, &meshB, still, &bent);
+    motion.Record(9, &meshA, still, nullptr);
+    motion.Record(9, &meshA, moved, nullptr);
+    motion.Record(10, &meshA, moved, nullptr); // new this frame: no velocity of its own
+    const MotionHistory::Entry* e7 = motion.FindPrevious(7, &meshA, 0);
+    CHECK(e7 && e7->Model == still);
+    CHECK(motion.HasMoved(7, &meshA, 0, moved, nullptr));
+    CHECK(!motion.HasMoved(9, &meshA, 0, still, nullptr));
+    CHECK(!motion.HasMoved(9, &meshA, 1, moved, nullptr));
+    CHECK(motion.HasMoved(8, &meshB, 0, still, &bent));
+    CHECK(!motion.HasMoved(8, &meshB, 0, still, &pose));
+    CHECK(motion.FindPrevious(10, &meshA, 0) == nullptr && !motion.HasMoved(10, &meshA, 0, moved, nullptr));
+    CHECK(motion.GetPreviousJoints(*motion.FindPrevious(8, &meshB, 0)).size() == 3);
+    motion.EndFrame();
+    CHECK(motion.FindPrevious(10, &meshA, 0) != nullptr);
+    CHECK(motion.FindPrevious(7, &meshA, 0)->Model == moved);
+}

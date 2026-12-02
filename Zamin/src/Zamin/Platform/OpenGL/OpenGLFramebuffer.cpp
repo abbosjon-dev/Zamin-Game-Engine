@@ -112,6 +112,7 @@ namespace Zamin {
             return index < m_ColorAttachments.size() ? m_ColorAttachments[index] : 0;
         }
         uint32_t GetDepthAttachmentRendererID() const override { return m_DepthAttachment; }
+        uint32_t GetRendererID() const override { return m_RendererID; }
         const FramebufferSpecification& GetSpecification() const override { return m_Specification; }
 
     private:

@@ -131,6 +131,29 @@ namespace Zamin {
 
         void ClearDepth() override { glClear(GL_DEPTH_BUFFER_BIT); }
 
+        void SetDepthBias(float factor, float units) override
+        {
+            if (factor == 0.0f && units == 0.0f)
+            {
+                glDisable(GL_POLYGON_OFFSET_FILL);
+                return;
+            }
+            glEnable(GL_POLYGON_OFFSET_FILL);
+            glPolygonOffset(factor, units);
+        }
+
+        void CopyDepth(uint32_t fromFramebuffer, uint32_t toFramebuffer, uint32_t width, uint32_t height) override
+        {
+            GLint draw = 0, read = 0;
+            glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw);
+            glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read);
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, fromFramebuffer);
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, toFramebuffer);
+            glBlitFramebuffer(0, 0, (GLint)width, (GLint)height, 0, 0, (GLint)width, (GLint)height, GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT, GL_NEAREST);
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)read);
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint)draw);
+        }
+
         void SetScissor(bool enabled, const glm::vec2& min01, const glm::vec2& max01) override
         {
             if (!enabled)

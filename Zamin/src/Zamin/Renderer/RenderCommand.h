@@ -30,6 +30,11 @@ namespace Zamin {
         static void SetColorWrite(uint32_t attachment, bool enabled) { s_API->SetColorWrite(attachment, enabled); }
         static void SetColorWriteMask(uint32_t attachment, bool color, bool alpha) { s_API->SetColorWriteMask(attachment, color, alpha); }
         static void ClearDepth() { s_API->ClearDepth(); }
+        static void SetDepthBias(float factor, float units) { s_API->SetDepthBias(factor, units); }
+        static void CopyDepth(uint32_t fromFramebuffer, uint32_t toFramebuffer, uint32_t width, uint32_t height)
+        {
+            s_API->CopyDepth(fromFramebuffer, toFramebuffer, width, height);
+        }
         static void SetScissor(bool enabled, const glm::vec2& min01 = glm::vec2(0.0f), const glm::vec2& max01 = glm::vec2(1.0f))
         {
             s_API->SetScissor(enabled, min01, max01);

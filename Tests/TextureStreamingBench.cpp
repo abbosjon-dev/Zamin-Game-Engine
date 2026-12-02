@@ -206,7 +206,9 @@ int RunTextureBench(int argc, char** argv)
             target->Unbind();
             frameMs.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
             const auto stats = TextureStreaming::GetStats();
-            r.Peak = std::max(r.Peak, stats.ResidentBytes + stats.TransientBytes);
+            // (from the second frame: until the first draw the 2D batch still holds the previous case's textures)
+            if (f > 0)
+                r.Peak = std::max(r.Peak, stats.ResidentBytes + stats.TransientBytes);
             r.MaxUpload = std::max(r.MaxUpload, stats.LastFrameUploadBytes);
             r.Whole = stats.WholeBytes;
             below.push_back(double(stats.BelowWanted));

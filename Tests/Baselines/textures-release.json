@@ -1,0 +1,37 @@
+{
+  "Build": "Release",
+  "Renderer": "llvmpipe (LLVM 20.1.2, 256 bits)",
+  "Size": [1280, 720],
+  "Frames": 300,
+  "Textures": 32,
+  "TexturePx": 1024,
+  "BudgetMiB": 64,
+  "Results": {
+    "png.LoadMs": { "Ms": 174.603, "Noisy": true },
+    "png.FrameMs": { "Ms": 5.728, "PerFrame": true },
+    "png.UpdateMs": { "Ms": 0.172, "PerFrame": true },
+    "png.UpdateMaxMs": { "Ms": 7.433, "PerFrame": true },
+    "png.PeakResidentMiB": { "Value": 32.00, "Unit": "MB" },
+    "bc1.LoadMs": { "Ms": 1.978, "Noisy": true },
+    "bc1.FrameMs": { "Ms": 12.771, "PerFrame": true },
+    "bc1.UpdateMs": { "Ms": 0.024, "PerFrame": true },
+    "bc1.UpdateMaxMs": { "Ms": 0.372, "PerFrame": true },
+    "bc1.PeakResidentMiB": { "Value": 5.33, "Unit": "MB" },
+    "tight.LoadMs": { "Ms": 128.913, "Noisy": true },
+    "tight.FrameMs": { "Ms": 3.201, "PerFrame": true },
+    "tight.UpdateMs": { "Ms": 0.206, "PerFrame": true },
+    "tight.UpdateMaxMs": { "Ms": 5.691, "PerFrame": true },
+    "tight.PeakResidentMiB": { "Value": 15.97, "Unit": "MB" },
+    "whole.LoadMs": { "Ms": 383.032, "Noisy": true },
+    "whole.FrameMs": { "Ms": 2.292, "PerFrame": true },
+    "whole.UpdateMs": { "Ms": 0.017, "PerFrame": true },
+    "whole.UpdateMaxMs": { "Ms": 0.066, "PerFrame": true },
+    "whole.PeakResidentMiB": { "Value": 128.00, "Unit": "MB" }
+  },
+  "Cases": [
+    { "Name": "png", "LoadMs": 174.6, "FrameMs": { "Average": 5.728, "P95": 5.739 }, "UpdateMs": { "Average": 0.172, "Max": 7.433 }, "BudgetBytes": 67108864, "PeakBytes": 33554400, "WholeBytes": 134217696, "UploadedBytes": 33030144, "MaxUploadBytesPerFrame": 4128768, "StreamedIn": 32, "Dropped": 0, "BelowWantedAverage": 0.53, "Holes": 0, "OverBudgetFrames": 0 },
+    { "Name": "bc1", "LoadMs": 2.0, "FrameMs": { "Average": 12.771, "P95": 7.989 }, "UpdateMs": { "Average": 0.024, "Max": 0.372 }, "BudgetBytes": 67108864, "PeakBytes": 5592832, "WholeBytes": 22370048, "UploadedBytes": 5505024, "MaxUploadBytesPerFrame": 688128, "StreamedIn": 32, "Dropped": 0, "BelowWantedAverage": 0.48, "Holes": 0, "OverBudgetFrames": 0 },
+    { "Name": "tight", "LoadMs": 128.9, "FrameMs": { "Average": 3.201, "P95": 10.593 }, "UpdateMs": { "Average": 0.206, "Max": 5.691 }, "BudgetBytes": 16777216, "PeakBytes": 16744416, "WholeBytes": 134217696, "UploadedBytes": 67878912, "MaxUploadBytesPerFrame": 4128768, "StreamedIn": 149, "Dropped": 130, "BelowWantedAverage": 10.87, "Holes": 0, "OverBudgetFrames": 0 },
+    { "Name": "whole", "LoadMs": 383.0, "FrameMs": { "Average": 2.292, "P95": 5.551 }, "UpdateMs": { "Average": 0.017, "Max": 0.066 }, "BudgetBytes": 0, "PeakBytes": 134217696, "WholeBytes": 134217696, "UploadedBytes": 0, "MaxUploadBytesPerFrame": 0, "StreamedIn": 0, "Dropped": 0, "BelowWantedAverage": 0.00, "Holes": 0, "OverBudgetFrames": 0 }
+  ]
+}

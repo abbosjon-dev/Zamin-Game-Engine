@@ -209,6 +209,14 @@ jobs:
           ZAMIN_BUILD_DIR: build
         run: xvfb-run -a -s '-screen 0 1600x1000x24 -nolisten tcp' python3 Tests/atlas_terrain_editor_test.py --out world-streaming/atlas-terrain
 
+      - name: Texture residency editor (Texture Residency panel, mip debug view, import settings Undo, budget under pressure)
+        env:
+          ZAMIN_BUILD_DIR: build
+        run: xvfb-run -a -s '-screen 0 1600x1000x24 -nolisten tcp' python3 Tests/texture_editor_test.py --out world-streaming/texture-residency
+
+      - name: Texture residency (GL integration, the 2D / 3D samples in the Player and exported, benchmark smoke)
+        run: ctest --test-dir build -R 'TextureStreamingGPU|TextureResidency|BenchTexturesSmoke' --output-on-failure
+
       - name: Cooked export (textures, atlas page, tiled terrain in the exported Player)
         env:
           ZAMIN_BUILD_DIR: build

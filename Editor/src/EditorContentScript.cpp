@@ -11,6 +11,7 @@
 //   import <Key=Value,...>            its import settings edited and applied (texture / model / audio), like Apply
 //   material <Key=Value,...>          the shown material's values edited and saved, like the material editor's Save
 //   select <name> / move <name>,dx,dy,dz   the hierarchy's selection / an entity moved (each its own undo step)
+//   heightmap <name>,<picture>        the terrain's "Heightmap import" (PNG 8 / 16-bit or R16, relative to Assets)
 //   undo [n] / redo [n]               the editor's Undo / Redo (Ctrl+Z / Ctrl+Y)
 //   save                              the scene saved (Ctrl+S)
 //   hash <file.json>                  every file of the project (not the caches) hashed into a JSON object
@@ -275,6 +276,22 @@ namespace Zamin {
                     error = "no entity named " + name;
                 else
                     ApplyUndoAutomation(command + "=" + argument);
+            }
+        }
+        else if (command == "heightmap")
+        {
+            // The terrain panel's "Heightmap import": the entity's terrain takes the picture's heights (an undo step).
+            const size_t comma = argument.find(',');
+            Entity entity = m_EditorScene && comma != std::string::npos ? m_EditorScene->FindEntityByName(argument.substr(0, comma)) : Entity();
+            if (!entity || !entity.HasComponent<TerrainComponent>() || m_SceneState != SceneState::Edit)
+                error = "no terrain entity named " + argument.substr(0, comma);
+            else if (std::string why; !TerrainTools::ImportHeightmap(entity.GetComponent<TerrainComponent>(),
+                                                                    Project::GetAssetFileSystemPath(argument.substr(comma + 1)), why))
+                error = why;
+            else
+            {
+                MarkDirty("Heightmap import");
+                CommitUndo();
             }
         }
         else if (command == "undo" || command == "redo")

@@ -464,6 +464,15 @@ if(Python3_Interpreter_FOUND AND TARGET ZaminPlayer AND TARGET ZaminEditor)
     set_tests_properties(TextureResidency PROPERTIES LABELS "gui;render" TIMEOUT 1800 RUN_SERIAL TRUE)
 endif()
 
+# The authored samples (Projects/Brookside2D / 3D) through the real editor: atlases rebuilt and every asset imported,
+# import settings / material / placement edits with Undo / Redo (byte-identical files), save, three exports (the cook
+# deterministic, the cache), the exported game's frame against Tests/Reference/ContentRoundtrip (Tests/content_roundtrip_test.py).
+if(Python3_Interpreter_FOUND AND TARGET ZaminPlayer AND TARGET ZaminEditor)
+    add_test(NAME ContentRoundtrip COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/Tests/content_roundtrip_test.py
+        --build ${CMAKE_BINARY_DIR} --out ${CMAKE_BINARY_DIR}/ContentRoundtrip)
+    set_tests_properties(ContentRoundtrip PROPERTIES LABELS "gui;render" TIMEOUT 1800 RUN_SERIAL TRUE)
+endif()
+
 if(Python3_Interpreter_FOUND)
     add_test(NAME WorldModuleLocations COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/Tests/world_module_locations_test.py)
 endif()

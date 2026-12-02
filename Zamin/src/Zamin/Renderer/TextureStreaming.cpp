@@ -170,7 +170,7 @@ namespace Zamin {
             uint32_t Width = 1, Height = 1;
             ImageFormat Format = ImageFormat::RGBA8;
             uint8_t Levels = 1, Top = 0, Min = 0, Resident = 0, Wanted = 0, Target = 0;
-            uint8_t FrameWanted = 255, LastFrameWanted = 0, HeldMin = 0;
+            uint8_t FrameWanted = 255, LastFrameWanted = 0, HeldMin = 0, Moving = 0;
             uint32_t Held = 0;
             float FrameCoverage = 0.0f, Coverage = 0.0f, Priority = 0.0f;
             uint64_t LastSeen = 0;
@@ -401,7 +401,8 @@ namespace Zamin {
             e.FrameCoverage = 0.0f;
         }
 
-        // The targets: what is wanted within the budget, with room kept for the most needed stream-in's new object.
+        // The targets: what is wanted within the budget, with room kept for the most needed stream-in's swap (its old
+        // object lives until the new one is complete).
         std::vector<TextureStreaming::PolicyEntry> policy;
         policy.reserve(live.size());
         for (size_t i : live)
@@ -418,7 +419,7 @@ namespace Zamin {
                 if (targets[k] < e.Resident && !e.InFlight && e.Priority > best)
                 {
                     best = e.Priority;
-                    reserve = TextureBytes::Chain(e.Format, e.Width, e.Height, targets[k]);
+                    reserve = TextureBytes::Chain(e.Format, e.Width, e.Height, e.Resident);
                 }
             }
             reserve = std::min(reserve, settings.BudgetBytes / 2);
@@ -455,14 +456,20 @@ namespace Zamin {
         }
 
         // New transitions: drops first (they free memory), then stream-ins by priority while they fit.
-        auto residentTotal = [&]() {
+        auto residentTotal = [&](uint64_t* reserved = nullptr) {
             uint64_t resident = 0, transient = 0;
             for (size_t i : live)
             {
                 const Entry& e = s.Entries[i];
                 resident += TextureBytes::Chain(e.Format, e.Width, e.Height, e.Resident);
                 if (e.InFlight)
-                    transient += e.Client->GetTransientBytes();
+                {
+                    const uint64_t allocated = e.Client->GetTransientBytes();
+                    transient += allocated;
+                    // A stream-in whose new object is not made yet (its levels still being read) has its room reserved.
+                    if (reserved && e.Finer)
+                        *reserved += std::max<uint64_t>(TextureBytes::Chain(e.Format, e.Width, e.Height, e.Moving), allocated) - allocated;
+                }
             }
             return std::pair{ resident, transient };
         };
@@ -480,14 +487,16 @@ namespace Zamin {
                     continue;
                 if (finer && settings.BudgetBytes)
                 {
-                    const auto [resident, transient] = residentTotal();
-                    if (resident + transient + TextureBytes::Chain(e.Format, e.Width, e.Height, e.Target) > settings.BudgetBytes)
+                    uint64_t reserved = 0;
+                    const auto [resident, transient] = residentTotal(&reserved);
+                    if (resident + transient + reserved + TextureBytes::Chain(e.Format, e.Width, e.Height, e.Target) > settings.BudgetBytes)
                         continue; // no room for its new object yet (a drop under way frees some)
                 }
                 if (!e.Client->BeginTransition(e.Target, immediate))
                     continue;
                 e.InFlight = true;
                 e.Finer = finer;
+                e.Moving = e.Target;
                 inFlight++;
                 changed = true;
                 if (immediate)

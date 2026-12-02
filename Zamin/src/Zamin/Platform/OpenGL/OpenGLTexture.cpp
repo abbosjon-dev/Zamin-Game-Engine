@@ -138,6 +138,7 @@ namespace Zamin {
         bool Mipmaps = true, Linear = true, Streaming = true;
         uint32_t MaxSize = 0;
         bool StartAtMinimum = false;
+        bool Chain = false; // a chain whatever the other options say (a streamed texture reloading)
     };
 
     static GLDecodeOptions OptionsFor(const TextureSpecification& spec)
@@ -208,7 +209,7 @@ namespace Zamin {
         // A chain: a cooked mip chain (an exported game), or a source the options want as one.
         const uint32_t version = TextureCook::FileVersion(path);
         const bool mipmaps = options ? options->Mipmaps : true;
-        if (version == TextureCook::ChainVersion || (version == 0 && options && options->Mipmaps && (options->MaxSize || options->StartAtMinimum)))
+        if (version == TextureCook::ChainVersion || (version == 0 && options && options->Mipmaps && (options->MaxSize || options->StartAtMinimum || options->Chain)))
         {
             TextureMipInfo info;
             if (!TextureMipSource::ReadInfo(path, mipmaps, options ? options->MaxSize : 0, info, &image.Error))
@@ -778,6 +779,7 @@ namespace Zamin {
             // A streamed texture comes back at the level it had (within its new limits); the streamer moves it on.
             GLDecodeOptions options = OptionsFor(m_Specification);
             options.StartAtMinimum = false;
+            options.Chain = m_Chain || m_ResidentMip > 0;
             auto image = std::make_unique<GLDecodedImage>();
             if (!Decode(m_Path, *image, &options))
             {

@@ -437,6 +437,20 @@ target_link_libraries(ZaminResidencyGPUTests PRIVATE Zamin)
 set_target_properties(ZaminResidencyGPUTests PROPERTIES BUILD_RPATH "${CMAKE_BINARY_DIR}/bin")
 target_include_directories(ZaminResidencyGPUTests PRIVATE ${PROJECT_SOURCE_DIR}/vendor/glad/include)
 zamin_target_settings(ZaminResidencyGPUTests)
+# Texture residency on a real GL context: minimum mips first, worker reads + time-sliced uploads, the budget with exact
+# bytes, drops by GPU copies, no holes, cooked BC chains, reloads (docs/Rendering.md#texture-residency).
+add_executable(ZaminTextureStreamingTests TextureStreamingGPUTests.cpp)
+target_link_libraries(ZaminTextureStreamingTests PRIVATE Zamin)
+set_target_properties(ZaminTextureStreamingTests PROPERTIES BUILD_RPATH "${CMAKE_BINARY_DIR}/bin")
+target_include_directories(ZaminTextureStreamingTests PRIVATE ${PROJECT_SOURCE_DIR}/vendor/glad/include)
+zamin_target_settings(ZaminTextureStreamingTests)
+find_program(ZAMIN_TEXTURE_XVFB_RUN xvfb-run)
+if(ZAMIN_TEXTURE_XVFB_RUN)
+    add_test(NAME TextureStreamingGPU COMMAND ${CMAKE_COMMAND} -E env LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe ZAMIN_GL_DEBUG=1
+        ${ZAMIN_TEXTURE_XVFB_RUN} -a -s "-screen 0 1600x1000x24 -nolisten tcp" $<TARGET_FILE:ZaminTextureStreamingTests>)
+    set_tests_properties(TextureStreamingGPU PROPERTIES LABELS "gui;render" TIMEOUT 300)
+endif()
+
 if(Python3_Interpreter_FOUND)
     add_test(NAME WorldModuleLocations COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/Tests/world_module_locations_test.py)
 endif()

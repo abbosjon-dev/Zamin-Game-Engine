@@ -2,6 +2,7 @@
 
 #include "Zamin/Core/Base.h"
 #include "Zamin/Renderer/Framebuffer.h"
+#include "Zamin/Renderer/RenderGraph.h"
 
 #include <glm/glm.hpp>
 #include <vector>
@@ -47,6 +48,13 @@ namespace Zamin {
         // picture. FXAASubpixel: how much single-pixel detail (thin lines, speculars) is softened, 0..1.
         bool FXAA = false;
         float FXAASubpixel = 0.75f;
+        // Temporal anti-aliasing (TemporalAA.h): the projection is jittered by a sub-pixel offset every frame and
+        // the picture blended with the reprojected last frames (motion vectors for moving meshes). With a render
+        // scale below 1 it also upscales to the output size. TemporalAAFeedback: the history's share of a pixel
+        // (0.75 .. 0.98; higher is smoother, slower to react). Views that render one picture (thumbnails,
+        // previews) ignore it.
+        bool TemporalAA = false;
+        float TemporalAAFeedback = 0.9f;
 
         // Auto exposure (eye adaptation): the average brightness of the HDR picture (the mean of
         // log2 luminance, measured on the GPU through a chain of halving downsamples) is brought
@@ -126,6 +134,23 @@ namespace Zamin {
     // Screen-space effects applied to a rendered color texture: SSAO, bloom (threshold +
     // mip-chain blur), auto exposure, tonemapping, vignette, color grading, then FXAA. The
     // picture is scaled to the output size in the composite pass.
+    class RenderGraph;
+    // A picture to post-process inside a render graph (PostProcessor::AddPasses).
+    struct PostProcessGraphInput
+    {
+        RenderGraphResource Color;           // linear HDR picture (attachment 0)
+        uint32_t Width = 0, Height = 0;      // its size
+        RenderGraphResource Depth;           // a target with the depth attachment (invalid: no SSAO)
+        uint32_t DepthWidth = 0, DepthHeight = 0; // the depth's size (0: the colour's)
+        glm::mat4 Projection{ 1.0f };
+        uint32_t OutputWidth = 0, OutputHeight = 0;
+        float DeltaTime = 0.0f;
+        PostProcessHistory* History = nullptr;
+        int PixelZoom = 0;
+        glm::ivec2 PixelOffset{ 0 };
+        glm::ivec2 OutputOrigin{ 0 };
+    };
+
     class PostProcessor
     {
     public:
@@ -139,6 +164,10 @@ namespace Zamin {
                           const Ref<Framebuffer>& target, uint32_t depthTexture = 0, const glm::mat4& projection = glm::mat4(1.0f));
         // The same with an output size of its own (render scale) and a view history (auto exposure).
         static void Apply(const PostProcessInput& input, const PostProcessSettings& settings, const Ref<Framebuffer>& target);
+        // The same effects as passes of a render graph (Apply builds a graph of its own with them): SSAO and its
+        // blur, the bloom chain, the luminance chain and the exposure adaptation, the tonemapping composite, FXAA.
+        // `output`: the graph's target the result is written to (ImportBoundTarget: the bound framebuffer).
+        static void AddPasses(RenderGraph& graph, const PostProcessGraphInput& input, const PostProcessSettings& settings, RenderGraphResource output);
 
         // The lens dirt the bloom lights up: `size` x `size` RGBA8 texels (rows top first), soft
         // specks and smudges of several sizes on black, the same for the same seed. No GPU needed.

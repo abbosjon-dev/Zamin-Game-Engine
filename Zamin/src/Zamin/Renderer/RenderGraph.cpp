@@ -287,6 +287,25 @@ namespace Zamin {
         m_Compiled = false;
         m_Error.clear();
         m_DebugResource.clear();
+        m_DataBlock = m_DataOffset = 0;
+    }
+
+    void* RenderGraph::AllocateBytes(size_t size, size_t alignment)
+    {
+        constexpr size_t BlockSize = DataBlockSize;
+        for (;;)
+        {
+            if (m_DataBlock == m_DataBlocks.size())
+                m_DataBlocks.push_back(std::make_unique<std::byte[]>(BlockSize));
+            const size_t offset = (m_DataOffset + alignment - 1) / alignment * alignment;
+            if (offset + size <= BlockSize)
+            {
+                m_DataOffset = offset + size;
+                return m_DataBlocks[m_DataBlock].get() + offset;
+            }
+            m_DataBlock++;
+            m_DataOffset = 0;
+        }
     }
 
     uint32_t RenderGraph::NewPass(std::string_view name)
@@ -734,6 +753,11 @@ namespace Zamin {
     {
         static const RenderGraphTargetDesc s_None;
         return resource.Index < m_ResourceCount ? m_Resources[resource.Index].Desc : s_None;
+    }
+
+    bool RenderGraph::IsBoundTarget(RenderGraphResource resource) const
+    {
+        return resource.Index < m_ResourceCount && m_Resources[resource.Index].Kind == ResourceKind::BoundTarget;
     }
 
     bool RenderGraph::IsImported(RenderGraphResource resource) const

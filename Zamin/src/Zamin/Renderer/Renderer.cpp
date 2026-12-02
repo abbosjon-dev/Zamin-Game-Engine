@@ -13,6 +13,8 @@
 #include "Zamin/Renderer/MaterialAsset.h"
 #include "Zamin/Renderer/Environment.h"
 #include "Zamin/Renderer/Texture.h"
+#include "Zamin/Renderer/RenderGraph.h"
+#include "Zamin/Renderer/TemporalAA.h"
 #include "Zamin/Renderer/PostProcess.h"
 #include "Zamin/Renderer/SelectionOutline.h"
 #include "Zamin/Utils/FileSystem.h"
@@ -44,6 +46,7 @@ namespace Zamin {
         {
             ZM_PROFILE_SCOPE("PostProcessor::Init");
             PostProcessor::Init();
+            TemporalAA::Init();
         }
         const ShaderCache::Stats& shaders = ShaderCache::GetStats();
         ZM_CORE_INFO("Shaders: {} from cache ({:.1f} ms), {} compiled ({:.1f} ms){}", shaders.Hits, shaders.LoadMilliseconds,
@@ -64,6 +67,8 @@ namespace Zamin {
         DebugDraw::Shutdown();
         SelectionOutline::Shutdown();
         PostProcessor::Shutdown();
+        TemporalAA::Shutdown();
+        RenderGraphDebug::Shutdown();
         DisplayPass::Shutdown();
         ParticleRenderer::Shutdown();
         Renderer3D::Shutdown();

@@ -6,10 +6,12 @@
 #include "Zamin/Renderer/Shader.h"
 #include "Zamin/Renderer/Texture.h"
 #include "Zamin/Core/Profiler.h"
+#include "Zamin/Renderer/RenderGraph.h"
 
 #include <algorithm>
 #include <cmath>
 #include <glm/glm.hpp>
+#include <memory>
 #include <vector>
 
 namespace Zamin {
@@ -490,77 +492,34 @@ void main()
 }
 )";
 
-        // The bloom mip chain of one picture size. A few sizes are kept, so the scene view and small
-        // offscreen pictures (material previews, thumbnails) drawn in the same frame do not make each
-        // other create their framebuffers again.
-        struct MipChain
-        {
-            uint32_t Width = 0, Height = 0;
-            int Levels = 0;
-            uint64_t LastUsed = 0;
-            std::vector<Ref<Framebuffer>> Mips;
-        };
-        constexpr size_t s_MaxMipChains = 4;
-
-        // Single targets (SSAO, FXAA's input) of a few sizes: several views drawn every frame (the
-        // editor's extra scene views) reuse theirs instead of resizing one back and forth.
-        struct SizedTarget
-        {
-            uint32_t Width = 0, Height = 0;
-            uint64_t LastUsed = 0;
-            Ref<Framebuffer> Target;
-        };
-        constexpr size_t s_MaxSizedTargets = 4;
-
         struct PostData
         {
             Ref<Shader> Downsample, Upsample, Composite, SSAO, Blur, Fxaa;
             Ref<Shader> LogLuminance, Halve, Adapt;
-            std::vector<Ref<Framebuffer>> LuminanceChain; // 256x256 down to 1x1 (log2 luminance)
             PostProcessHistory OwnHistory;                // views without a history of their own
-            std::vector<MipChain> Chains;
-            uint64_t ChainUses = 0;
-            std::vector<SizedTarget> AO, AOBlur;
-            std::vector<SizedTarget> FxaaInput; // the composited (LDR) picture FXAA reads
-            uint64_t TargetUses = 0;
             Ref<Texture2D> LensDirt;    // made the first time a scene uses it
             Ref<Texture2D> Black;       // bound where a texture is not used
+            // Apply's own graphs (one per nesting level: a pass may post-process a picture of its own).
+            std::vector<std::unique_ptr<RenderGraph>> Graphs;
+            int ApplyDepth = 0;
         };
         PostData* s_Data = nullptr;
         constexpr int s_MipCount = 6;
+        constexpr int s_MaxMips = s_MipCount + 2;
         constexpr uint32_t s_LuminanceSize = 256;
+        constexpr int s_LuminanceLevels = 9; // 256 x 256 down to 1 x 1
+        constexpr uint32_t s_MinMipSize = 8;
 
-        // The RGBA8 target of `cache` with this size: kept, else a new one (in place of the one
-        // used least recently once the cache is full).
-        const Ref<Framebuffer>& GetSizedTarget(std::vector<SizedTarget>& cache, uint32_t width, uint32_t height)
-        {
-            const uint64_t use = ++s_Data->TargetUses;
-            for (SizedTarget& t : cache)
-                if (t.Width == width && t.Height == height && t.Target)
-                {
-                    t.LastUsed = use;
-                    return t.Target;
-                }
-            SizedTarget* slot = nullptr;
-            if (cache.size() < s_MaxSizedTargets)
-                slot = &cache.emplace_back();
-            else
-                slot = &*std::min_element(cache.begin(), cache.end(), [](const SizedTarget& a, const SizedTarget& b) { return a.LastUsed < b.LastUsed; });
-            slot->Width = width;
-            slot->Height = height;
-            slot->LastUsed = use;
-            if (slot->Target)
-                slot->Target->Resize(width, height);
-            else
-            {
-                FramebufferSpecification spec;
-                spec.Width = width;
-                spec.Height = height;
-                spec.Attachments = { FramebufferTextureFormat::RGBA8 }; // linear filtering, clamped
-                slot->Target = Framebuffer::Create(spec);
-            }
-            return slot->Target;
-        }
+        // (Pass and target names are literals: building a frame's graph allocates no strings.)
+        const char* s_MipNames[s_MaxMips] = { "Bloom 1/2", "Bloom 1/4", "Bloom 1/8", "Bloom 1/16", "Bloom 1/32", "Bloom 1/64", "Bloom 1/128", "Bloom 1/256" };
+        const char* s_DownNames[s_MaxMips] = { "Bloom downsample 1/2", "Bloom downsample 1/4", "Bloom downsample 1/8", "Bloom downsample 1/16",
+                                               "Bloom downsample 1/32", "Bloom downsample 1/64", "Bloom downsample 1/128", "Bloom downsample 1/256" };
+        const char* s_UpNames[s_MaxMips] = { "Bloom upsample 1/2", "Bloom upsample 1/4", "Bloom upsample 1/8", "Bloom upsample 1/16",
+                                             "Bloom upsample 1/32", "Bloom upsample 1/64", "Bloom upsample 1/128", "Bloom upsample 1/256" };
+        const char* s_LuminanceNames[s_LuminanceLevels] = { "Luminance 256", "Luminance 128", "Luminance 64", "Luminance 32", "Luminance 16",
+                                                            "Luminance 8", "Luminance 4", "Luminance 2", "Luminance 1" };
+        const char* s_HalveNames[s_LuminanceLevels] = { "Luminance", "Luminance halve 128", "Luminance halve 64", "Luminance halve 32", "Luminance halve 16",
+                                                        "Luminance halve 8", "Luminance halve 4", "Luminance halve 2", "Luminance halve 1" };
 
         Ref<Framebuffer> CreateColorTarget(uint32_t width, uint32_t height)
         {
@@ -571,100 +530,35 @@ void main()
             return Framebuffer::Create(spec);
         }
 
-        // Auto exposure: measures the picture and moves the history's adapted brightness;
-        // returns the texture holding it (1x1, log2 luminance).
-        uint32_t UpdateAutoExposure(uint32_t inputTexture, const PostProcessSettings& settings, float deltaTime,
-                                    bool& valid, int& current, Ref<Framebuffer>* adapted)
+        // The sizes of a picture's bloom chain: down to `levels` halvings, but not below a few pixels - in a small
+        // picture (a material preview) the last levels would spread the glow over all of it.
+        int GetBloomMipSizes(uint32_t width, uint32_t height, int levels, glm::uvec2* sizes)
         {
-            auto& stats = Renderer::GetStats();
-            if (s_Data->LuminanceChain.empty())
-                for (uint32_t size = s_LuminanceSize; size >= 1; size /= 2)
-                    s_Data->LuminanceChain.push_back(CreateColorTarget(size, size));
-            RenderCommand::SetBlendMode(BlendMode::None);
-
-            auto& lum = s_Data->LogLuminance;
-            s_Data->LuminanceChain[0]->Bind();
-            lum->Bind();
-            lum->SetInt("u_Source", 0);
-            lum->SetFloat2("u_OutputTexel", { 1.0f / s_LuminanceSize, 1.0f / s_LuminanceSize });
-            RenderCommand::BindTextureUnit(0, inputTexture);
-            RenderCommand::DrawArrays(3);
-            stats.DrawCalls++;
-
-            auto& halve = s_Data->Halve;
-            halve->Bind();
-            halve->SetInt("u_Source", 0);
-            for (size_t i = 1; i < s_Data->LuminanceChain.size(); i++)
-            {
-                s_Data->LuminanceChain[i]->Bind();
-                RenderCommand::BindTextureUnit(0, s_Data->LuminanceChain[i - 1]->GetColorAttachmentRendererID(0));
-                RenderCommand::DrawArrays(3);
-                stats.DrawCalls++;
-            }
-
-            for (int i = 0; i < 2; i++)
-                if (!adapted[i])
-                    adapted[i] = CreateColorTarget(1, 1);
-            int previous = current;
-            current = 1 - current;
-            adapted[current]->Bind();
-            auto& adapt = s_Data->Adapt;
-            adapt->Bind();
-            adapt->SetInt("u_Average", 0);
-            adapt->SetInt("u_Previous", 1);
-            RenderCommand::BindTextureUnit(0, s_Data->LuminanceChain.back()->GetColorAttachmentRendererID(0));
-            RenderCommand::BindTextureUnit(1, adapted[previous]->GetColorAttachmentRendererID(0));
-            PostProcessSettings s = settings;
-            s.SanitizeAutoExposure();
-            adapt->SetFloat("u_MinEV", s.AutoExposureMinEV);
-            adapt->SetFloat("u_MaxEV", s.AutoExposureMaxEV);
-            adapt->SetFloat("u_Blend", PostProcessSettings::AdaptExposure(0.0f, 1.0f, deltaTime, s.AutoExposureSpeed));
-            adapt->SetInt("u_Reset", valid ? 0 : 1);
-            RenderCommand::DrawArrays(3);
-            stats.DrawCalls++;
-            valid = true;
-            return adapted[current]->GetColorAttachmentRendererID(0);
-        }
-        constexpr uint32_t s_MinMipSize = 8;
-
-        std::vector<Ref<Framebuffer>>& EnsureMips(uint32_t width, uint32_t height, int levels)
-        {
-            s_Data->ChainUses++;
-            for (MipChain& chain : s_Data->Chains)
-                if (chain.Width == width && chain.Height == height && chain.Levels == levels && !chain.Mips.empty())
-                {
-                    chain.LastUsed = s_Data->ChainUses;
-                    return chain.Mips;
-                }
-            // A new size: a free slot, else the one used least recently.
-            MipChain* slot = nullptr;
-            if (s_Data->Chains.size() < s_MaxMipChains)
-                slot = &s_Data->Chains.emplace_back();
-            else
-                slot = &*std::min_element(s_Data->Chains.begin(), s_Data->Chains.end(),
-                                          [](const MipChain& a, const MipChain& b) { return a.LastUsed < b.LastUsed; });
-            slot->Width = width;
-            slot->Height = height;
-            slot->Levels = levels;
-            slot->LastUsed = s_Data->ChainUses;
-            slot->Mips.clear();
-            // Down to `levels` halvings, but not below a few pixels: in a small picture (a material
-            // preview) the last levels would spread the glow over all of it.
+            int count = 0;
             uint32_t w = width, h = height;
-            for (int i = 0; i < levels; i++)
+            for (int i = 0; i < levels && count < s_MaxMips; i++)
             {
                 if (i > 0 && std::min(w, h) / 2 < s_MinMipSize)
                     break;
                 w = std::max(1u, w / 2);
                 h = std::max(1u, h / 2);
-                FramebufferSpecification spec;
-                spec.Width = w;
-                spec.Height = h;
-                spec.Attachments = { FramebufferTextureFormat::RGBA16F };
-                slot->Mips.push_back(Framebuffer::Create(spec));
+                sizes[count++] = { w, h };
                 if (w == 1 && h == 1) break;
             }
-            return slot->Mips;
+            return count;
+        }
+
+        // Every post pass draws fullscreen triangles without depth, then leaves the renderers' defaults.
+        void BeginPostPass()
+        {
+            RenderCommand::SetDepthTest(false);
+            RenderCommand::SetDepthWrite(false);
+        }
+        void EndPostPass()
+        {
+            RenderCommand::SetBlendMode(BlendMode::Alpha);
+            RenderCommand::SetDepthTest(true);
+            RenderCommand::SetDepthWrite(true);
         }
     }
 
@@ -708,6 +602,7 @@ void main()
         s.Brightness = 0.0f;
         s.Tint = glm::vec3(1.0f);
         s.FXAA = false;
+        s.TemporalAA = false;
         s.AutoExposure = false;
         s.ChromaticAberration = 0.0f;
         s.FilmGrain = 0.0f;
@@ -850,129 +745,292 @@ void main()
 
     void PostProcessor::Apply(const PostProcessInput& input, const PostProcessSettings& sceneSettings, const Ref<Framebuffer>& target)
     {
+        if (!s_Data || input.Width == 0 || input.Height == 0)
+            return;
+        // A graph of its own (the frame's graph adds the same passes through AddPasses).
+        const size_t level = size_t(s_Data->ApplyDepth);
+        if (s_Data->Graphs.size() <= level)
+            s_Data->Graphs.push_back(std::make_unique<RenderGraph>("Post-processing"));
+        RenderGraph& graph = *s_Data->Graphs[level];
+        graph.Reset();
+        PostProcessGraphInput in;
+        in.Color = graph.ImportTexture("Scene color", input.ColorTexture, input.Width, input.Height);
+        in.Width = input.Width;
+        in.Height = input.Height;
+        if (input.DepthTexture)
+            in.Depth = graph.ImportTexture("Scene depth", input.DepthTexture, input.Width, input.Height, true);
+        in.Projection = input.Projection;
+        in.OutputWidth = input.OutputWidth;
+        in.OutputHeight = input.OutputHeight;
+        in.DeltaTime = input.DeltaTime;
+        in.History = input.History;
+        in.PixelZoom = input.PixelZoom;
+        in.PixelOffset = input.PixelOffset;
+        in.OutputOrigin = input.OutputOrigin;
+        const uint32_t outWidth = input.OutputWidth ? input.OutputWidth : input.Width;
+        const uint32_t outHeight = input.OutputHeight ? input.OutputHeight : input.Height;
+        const RenderGraphResource output = target ? graph.Import("Output", target) : graph.ImportBoundTarget("Output", outWidth, outHeight);
+        AddPasses(graph, in, sceneSettings, output);
+        s_Data->ApplyDepth++;
+        graph.Execute();
+        s_Data->ApplyDepth--;
+    }
+
+    void PostProcessor::AddPasses(RenderGraph& graph, const PostProcessGraphInput& input, const PostProcessSettings& sceneSettings, RenderGraphResource output)
+    {
         // The quality level turns off the effects it does not allow (SSAO, bloom, FXAA, auto exposure).
         const PostProcessSettings settings = Quality::GetActive().ApplyTo(sceneSettings);
-        const uint32_t inputTexture = input.ColorTexture, width = input.Width, height = input.Height;
-        const uint32_t depthTexture = input.DepthTexture;
-        const glm::mat4& projection = input.Projection;
+        const uint32_t width = input.Width, height = input.Height;
         if (!s_Data || width == 0 || height == 0)
             return;
         // The size written: the picture is scaled there by the composite pass (linear filtering).
         const uint32_t outWidth = input.OutputWidth ? input.OutputWidth : width;
         const uint32_t outHeight = input.OutputHeight ? input.OutputHeight : height;
-
-        ZM_PROFILE_SCOPE("Post-processing");
-        RenderCommand::SaveRenderTarget();
-        RenderCommand::SetDepthTest(false);
-        RenderCommand::SetDepthWrite(false);
-        auto& stats = Renderer::GetStats();
+        const RenderGraphResource color = input.Color;
 
         // ---- SSAO (half resolution + blur), only for perspective projections
-        uint32_t aoTexture = 0;
-        bool ssao = settings.SSAO && depthTexture != 0 && projection[3][3] == 0.0f;
+        RenderGraphResource aoBlur;
+        const bool ssao = settings.SSAO && input.Depth.IsValid() && input.Projection[3][3] == 0.0f;
         if (ssao)
         {
-            ZM_PROFILE_SCOPE("SSAO");
-            uint32_t hw = std::max(1u, width / 2), hh = std::max(1u, height / 2);
-            const Ref<Framebuffer> ao = GetSizedTarget(s_Data->AO, hw, hh);
-            const Ref<Framebuffer> aoBlur = GetSizedTarget(s_Data->AOBlur, hw, hh);
-            RenderCommand::SetBlendMode(BlendMode::None);
-            ao->Bind();
-            auto& sh = s_Data->SSAO;
-            sh->Bind();
-            sh->SetInt("u_Depth", 0);
-            RenderCommand::BindTextureUnit(0, depthTexture);
-            sh->SetMat4("u_Projection", projection);
-            sh->SetFloat4("u_ProjParams", { projection[0][0], projection[1][1], projection[2][2], projection[3][2] });
-            sh->SetFloat2("u_ProjOffset", { projection[2][0], projection[2][1] });
-            // Normals are rebuilt from depths one output pixel apart (at least one texel): with the
-            // render scale above 1, neighbouring texels are so close that the depth buffer's
-            // precision would show as stripes on flat surfaces.
-            sh->SetFloat2("u_TexelSize", { 1.0f / std::min(width, outWidth), 1.0f / std::min(height, outHeight) });
-            sh->SetFloat("u_Radius", settings.SSAORadius);
-            sh->SetFloat("u_Bias", settings.SSAOBias);
-            sh->SetFloat("u_Intensity", settings.SSAOIntensity);
-            RenderCommand::DrawArrays(3);
-
-            aoBlur->Bind();
-            s_Data->Blur->Bind();
-            s_Data->Blur->SetInt("u_Source", 0);
-            RenderCommand::BindTextureUnit(0, ao->GetColorAttachmentRendererID(0));
-            s_Data->Blur->SetFloat2("u_TexelSize", { 1.0f / hw, 1.0f / hh });
-            RenderCommand::DrawArrays(3);
-            aoTexture = aoBlur->GetColorAttachmentRendererID(0);
-            stats.DrawCalls += 2;
+            const uint32_t depthWidth = input.DepthWidth ? input.DepthWidth : width, depthHeight = input.DepthHeight ? input.DepthHeight : height;
+            const uint32_t hw = std::max(1u, depthWidth / 2), hh = std::max(1u, depthHeight / 2);
+            const RenderGraphResource ao = graph.CreateTarget("SSAO", RenderGraphTargetDesc::Color(hw, hh, FramebufferTextureFormat::RGBA8));
+            aoBlur = graph.CreateTarget("SSAO blurred", RenderGraphTargetDesc::Color(hw, hh, FramebufferTextureFormat::RGBA8));
+            struct SSAOData
+            {
+                RenderGraphResource Depth, AO, Blurred;
+                glm::mat4 Projection;
+                glm::vec2 Texel, BlurTexel;
+                float Radius, Bias, Intensity;
+            };
+            SSAOData& d = graph.AllocateData<SSAOData>();
+            d = { input.Depth, ao, aoBlur, input.Projection,
+                  // Normals are rebuilt from depths one output pixel apart (at least one texel): with the render
+                  // scale above 1, neighbouring texels are so close that the depth buffer's precision would show as
+                  // stripes on flat surfaces.
+                  { 1.0f / std::min(depthWidth, outWidth), 1.0f / std::min(depthHeight, outHeight) },
+                  { 1.0f / hw, 1.0f / hh },
+                  settings.SSAORadius,
+                  settings.SSAOBias,
+                  settings.SSAOIntensity };
+            graph.AddPass(
+                "SSAO",
+                [&](RenderGraphBuilder& b) {
+                b.Read(input.Depth);
+                b.Write(ao);
+            },
+                [p = &d](RenderGraphContext& ctx) {
+                ZM_PROFILE_SCOPE("SSAO");
+                BeginPostPass();
+                RenderCommand::SetBlendMode(BlendMode::None);
+                ctx.BindTarget(p->AO);
+                auto& sh = s_Data->SSAO;
+                sh->Bind();
+                sh->SetInt("u_Depth", 0);
+                RenderCommand::BindTextureUnit(0, ctx.GetDepthTexture(p->Depth));
+                sh->SetMat4("u_Projection", p->Projection);
+                sh->SetFloat4("u_ProjParams", { p->Projection[0][0], p->Projection[1][1], p->Projection[2][2], p->Projection[3][2] });
+                sh->SetFloat2("u_ProjOffset", { p->Projection[2][0], p->Projection[2][1] });
+                sh->SetFloat2("u_TexelSize", p->Texel);
+                sh->SetFloat("u_Radius", p->Radius);
+                sh->SetFloat("u_Bias", p->Bias);
+                sh->SetFloat("u_Intensity", p->Intensity);
+                RenderCommand::DrawArrays(3);
+                Renderer::GetStats().DrawCalls++;
+                EndPostPass();
+            });
+            graph.AddPass(
+                "SSAO blur",
+                [&](RenderGraphBuilder& b) {
+                b.Read(ao);
+                b.Write(aoBlur);
+            },
+                [p = &d](RenderGraphContext& ctx) {
+                BeginPostPass();
+                RenderCommand::SetBlendMode(BlendMode::None);
+                ctx.BindTarget(p->Blurred);
+                s_Data->Blur->Bind();
+                s_Data->Blur->SetInt("u_Source", 0);
+                RenderCommand::BindTextureUnit(0, ctx.GetTexture(p->AO));
+                s_Data->Blur->SetFloat2("u_TexelSize", p->BlurTexel);
+                RenderCommand::DrawArrays(3);
+                Renderer::GetStats().DrawCalls++;
+                EndPostPass();
+            });
         }
 
-        uint32_t bloomTexture = 0, bloomWideTexture = 0;
+        // ---- bloom: a downsample chain (the first pass with the threshold), then upsampled and added back up
+        RenderGraphResource bloom, bloomWide;
         if (settings.Bloom)
         {
-            ZM_PROFILE_SCOPE("Bloom");
-            // The same glow at every render scale: one level more for each doubling of the picture
-            // over the output size (the widest level stays the same size on screen).
+            // The same glow at every render scale: one level more for each doubling of the picture over the output
+            // size (the widest level stays the same size on screen).
             int levels = s_MipCount;
             if (outWidth != width)
                 levels = std::clamp(s_MipCount + (int)std::lround(std::log2((float)width / (float)outWidth)), 2, s_MipCount + 2);
-            std::vector<Ref<Framebuffer>>& mips = EnsureMips(width, height, levels);
-            RenderCommand::SetBlendMode(BlendMode::None);
-
-            // Downsample chain (first pass with threshold)
-            auto& down = s_Data->Downsample;
-            down->Bind();
-            down->SetInt("u_Source", 0);
-            down->SetFloat("u_Threshold", settings.BloomThreshold);
-            down->SetFloat("u_Knee", std::max(0.001f, settings.BloomKnee));
-            uint32_t source = inputTexture;
-            uint32_t srcW = width, srcH = height;
-            for (size_t i = 0; i < mips.size(); i++)
+            glm::uvec2 sizes[s_MaxMips];
+            const int count = GetBloomMipSizes(width, height, levels, sizes);
+            RenderGraphResource mips[s_MaxMips];
+            for (int i = 0; i < count; i++)
+                mips[i] = graph.CreateTarget(s_MipNames[i], RenderGraphTargetDesc::Color(sizes[i].x, sizes[i].y, FramebufferTextureFormat::RGBA16F));
+            struct MipData
             {
-                auto& mip = mips[i];
-                mip->Bind();
-                RenderCommand::BindTextureUnit(0, source);
-                down->SetFloat2("u_TexelSize", { 1.0f / srcW, 1.0f / srcH });
-                down->SetInt("u_Prefilter", i == 0 ? 1 : 0);
-                RenderCommand::DrawArrays(3);
-                stats.DrawCalls++;
-                source = mip->GetColorAttachmentRendererID(0);
-                srcW = mip->GetSpecification().Width;
-                srcH = mip->GetSpecification().Height;
-            }
-
-            // Upsample + accumulate
-            auto& up = s_Data->Upsample;
-            up->Bind();
-            up->SetInt("u_Source", 0);
-            up->SetFloat("u_Radius", settings.BloomRadius);
-            RenderCommand::SetBlendMode(BlendMode::Additive);
-            for (int i = (int)mips.size() - 1; i > 0; i--)
+                RenderGraphResource Source, Target;
+                glm::vec2 SourceTexel;
+                float Threshold, Knee, Radius;
+                bool Prefilter;
+            };
+            for (int i = 0; i < count; i++)
             {
-                auto& small = mips[i];
-                auto& large = mips[i - 1];
-                large->Bind();
-                RenderCommand::BindTextureUnit(0, small->GetColorAttachmentRendererID(0));
-                up->SetFloat2("u_TexelSize", { 1.0f / small->GetSpecification().Width, 1.0f / small->GetSpecification().Height });
-                RenderCommand::DrawArrays(3);
-                stats.DrawCalls++;
+                const RenderGraphResource source = i == 0 ? color : mips[i - 1];
+                const glm::uvec2 sourceSize = i == 0 ? glm::uvec2(width, height) : sizes[i - 1];
+                const MipData d{ source, mips[i], { 1.0f / sourceSize.x, 1.0f / sourceSize.y }, settings.BloomThreshold, std::max(0.001f, settings.BloomKnee), settings.BloomRadius, i == 0 };
+                graph.AddPass(
+                    s_DownNames[i],
+                    [&](RenderGraphBuilder& b) {
+                    b.Read(source);
+                    b.Write(mips[i]);
+                },
+                    [d](RenderGraphContext& ctx) {
+                    ZM_PROFILE_SCOPE("Bloom");
+                    BeginPostPass();
+                    RenderCommand::SetBlendMode(BlendMode::None);
+                    auto& down = s_Data->Downsample;
+                    down->Bind();
+                    down->SetInt("u_Source", 0);
+                    down->SetFloat("u_Threshold", d.Threshold);
+                    down->SetFloat("u_Knee", d.Knee);
+                    ctx.BindTarget(d.Target);
+                    RenderCommand::BindTextureUnit(0, ctx.GetTexture(d.Source));
+                    down->SetFloat2("u_TexelSize", d.SourceTexel);
+                    down->SetInt("u_Prefilter", d.Prefilter ? 1 : 0);
+                    RenderCommand::DrawArrays(3);
+                    Renderer::GetStats().DrawCalls++;
+                    EndPostPass();
+                });
             }
-            bloomTexture = mips[0]->GetColorAttachmentRendererID(0);
-            bloomWideTexture = mips[std::min<size_t>(2, mips.size() - 1)]->GetColorAttachmentRendererID(0);
+            for (int i = count - 1; i > 0; i--)
+            {
+                const MipData d{ mips[i], mips[i - 1], { 1.0f / sizes[i].x, 1.0f / sizes[i].y }, 0.0f, 0.0f, settings.BloomRadius, false };
+                graph.AddPass(
+                    s_UpNames[i - 1],
+                    [&](RenderGraphBuilder& b) {
+                    b.Read(mips[i]);
+                    b.ReadWrite(mips[i - 1]);
+                },
+                    [d](RenderGraphContext& ctx) {
+                    BeginPostPass();
+                    auto& up = s_Data->Upsample;
+                    up->Bind();
+                    up->SetInt("u_Source", 0);
+                    up->SetFloat("u_Radius", d.Radius);
+                    RenderCommand::SetBlendMode(BlendMode::Additive);
+                    ctx.BindTarget(d.Target);
+                    RenderCommand::BindTextureUnit(0, ctx.GetTexture(d.Source));
+                    up->SetFloat2("u_TexelSize", d.SourceTexel);
+                    RenderCommand::DrawArrays(3);
+                    Renderer::GetStats().DrawCalls++;
+                    EndPostPass();
+                });
+            }
+            bloom = mips[0];
+            bloomWide = mips[std::min(2, count - 1)];
         }
 
-        // Auto exposure: this view's adapted brightness (views without a history: measured fresh).
-        uint32_t exposureTexture = 0;
-        const bool autoExposure = settings.AutoExposure && s_Data->LogLuminance && s_Data->LogLuminance->IsValid() &&
-                                  s_Data->Halve->IsValid() && s_Data->Adapt->IsValid();
+        // ---- auto exposure: this view's adapted brightness (views without a history: measured fresh)
+        RenderGraphResource exposure;
+        const bool autoExposure = settings.AutoExposure && s_Data->LogLuminance && s_Data->LogLuminance->IsValid() && s_Data->Halve->IsValid() &&
+                                  s_Data->Adapt->IsValid();
         PostProcessHistory& history = input.History ? *input.History : s_Data->OwnHistory;
         if (!input.History)
             history.Reset();
         if (autoExposure)
-            exposureTexture = UpdateAutoExposure(inputTexture, settings, input.DeltaTime, history.m_Valid, history.m_Current,
-                                                 history.m_Adapted);
+        {
+            RenderGraphResource chain[s_LuminanceLevels];
+            for (int i = 0; i < s_LuminanceLevels; i++)
+            {
+                const uint32_t size = s_LuminanceSize >> i;
+                chain[i] = graph.CreateTarget(s_LuminanceNames[i], RenderGraphTargetDesc::Color(size, size, FramebufferTextureFormat::RGBA16F));
+            }
+            for (int i = 0; i < 2; i++)
+                if (!history.m_Adapted[i])
+                    history.m_Adapted[i] = CreateColorTarget(1, 1);
+            // The ping-pong: last frame's value is read, this frame's written.
+            const int previous = history.m_Current;
+            history.m_Current = 1 - history.m_Current;
+            const RenderGraphResource last = graph.Import("Exposure (last frame)", history.m_Adapted[previous]);
+            exposure = graph.Import("Exposure", history.m_Adapted[history.m_Current]);
+            struct LumData
+            {
+                RenderGraphResource Source, Target;
+                bool First;
+            };
+            for (int i = 0; i < s_LuminanceLevels; i++)
+            {
+                const LumData d{ i == 0 ? color : chain[i - 1], chain[i], i == 0 };
+                graph.AddPass(
+                    s_HalveNames[i],
+                    [&](RenderGraphBuilder& b) {
+                    b.Read(d.Source);
+                    b.Write(d.Target);
+                },
+                    [d](RenderGraphContext& ctx) {
+                    BeginPostPass();
+                    RenderCommand::SetBlendMode(BlendMode::None);
+                    ctx.BindTarget(d.Target);
+                    auto& sh = d.First ? s_Data->LogLuminance : s_Data->Halve;
+                    sh->Bind();
+                    sh->SetInt("u_Source", 0);
+                    if (d.First)
+                        sh->SetFloat2("u_OutputTexel", { 1.0f / s_LuminanceSize, 1.0f / s_LuminanceSize });
+                    RenderCommand::BindTextureUnit(0, ctx.GetTexture(d.Source));
+                    RenderCommand::DrawArrays(3);
+                    Renderer::GetStats().DrawCalls++;
+                    EndPostPass();
+                });
+            }
+            PostProcessSettings s = settings;
+            s.SanitizeAutoExposure();
+            struct AdaptData
+            {
+                RenderGraphResource Average, Last, Target;
+                PostProcessHistory* History;
+                float MinEV, MaxEV, Blend;
+            };
+            const AdaptData d{ chain[s_LuminanceLevels - 1], last, exposure, &history, s.AutoExposureMinEV, s.AutoExposureMaxEV,
+                               PostProcessSettings::AdaptExposure(0.0f, 1.0f, input.DeltaTime, s.AutoExposureSpeed) };
+            graph.AddPass(
+                "Exposure adaptation",
+                [&](RenderGraphBuilder& b) {
+                b.Read(d.Average);
+                b.Read(d.Last);
+                b.Write(d.Target);
+            },
+                [d](RenderGraphContext& ctx) {
+                BeginPostPass();
+                RenderCommand::SetBlendMode(BlendMode::None);
+                ctx.BindTarget(d.Target);
+                auto& adapt = s_Data->Adapt;
+                adapt->Bind();
+                adapt->SetInt("u_Average", 0);
+                adapt->SetInt("u_Previous", 1);
+                RenderCommand::BindTextureUnit(0, ctx.GetTexture(d.Average));
+                RenderCommand::BindTextureUnit(1, ctx.GetTexture(d.Last));
+                adapt->SetFloat("u_MinEV", d.MinEV);
+                adapt->SetFloat("u_MaxEV", d.MaxEV);
+                adapt->SetFloat("u_Blend", d.Blend);
+                adapt->SetInt("u_Reset", d.History->m_Valid ? 0 : 1);
+                RenderCommand::DrawArrays(3);
+                Renderer::GetStats().DrawCalls++;
+                d.History->m_Valid = true;
+                EndPostPass();
+            });
+        }
         else
             history.Reset(); // switched on later: adapts at once, not from a stale value
 
-        // The lens dirt, made the first time it is used (before the composite's textures are
-        // bound: making a texture binds it to the active unit).
+        // The lens dirt, made the first time it is used.
         PostProcessSettings lens = settings;
         lens.SanitizeLensEffects();
         const bool dirt = settings.Bloom && lens.BloomDirt > 0.0f;
@@ -987,104 +1045,138 @@ void main()
             s_Data->LensDirt->SetData(texels.data(), (uint32_t)texels.size());
         }
 
-        // Composite: straight into the target, or (FXAA) into an LDR picture FXAA reads.
-        RenderCommand::RestoreRenderTarget();
+        // ---- composite (tonemapping, grading, the scale to the output): straight into the output, or (FXAA) into an
+        // LDR picture FXAA reads
         const bool fxaa = settings.FXAA && s_Data->Fxaa && s_Data->Fxaa->IsValid();
-        Ref<Framebuffer> fxaaInput;
-        if (fxaa)
+        const RenderGraphResource tonemapped = fxaa ? graph.CreateTarget("Tonemapped", RenderGraphTargetDesc::Color(outWidth, outHeight, FramebufferTextureFormat::RGBA8))
+                                                    : output;
+        struct CompositeData
         {
-            fxaaInput = GetSizedTarget(s_Data->FxaaInput, outWidth, outHeight);
-            fxaaInput->Bind();
-        }
-        else if (target)
-            target->Bind();
-        // The window's framebuffer is sRGB (Project settings > Graphics): the last pass writes linear
-        // colours and the hardware encodes them.
-        const bool srgbWindow = GraphicsContext::GetInfo().SRGB;
-        const bool compositeToSRGB = srgbWindow && !fxaa && !target && RenderCommand::IsDrawingToWindow();
-        RenderCommand::SetBlendMode(BlendMode::None);
-        // Grain: a new pattern every frame of a view with a history (a still one otherwise).
-        const uint32_t grainFrame = input.History ? input.History->m_Frame++ : 0u;
-        auto& comp = s_Data->Composite;
-        comp->Bind();
-        comp->SetInt("u_Scene", 0);
-        comp->SetInt("u_Bloom", 1);
-        comp->SetInt("u_AO", 2);
-        RenderCommand::BindTextureUnit(0, inputTexture);
-        RenderCommand::BindTextureUnit(1, bloomTexture);
-        RenderCommand::BindTextureUnit(2, aoTexture);
-        comp->SetInt("u_AOEnabled", ssao ? 1 : 0);
-        comp->SetInt("u_BloomEnabled", settings.Bloom ? 1 : 0);
-        comp->SetFloat("u_BloomIntensity", settings.BloomIntensity);
-        comp->SetFloat3("u_BloomTint", lens.BloomTint);
-        comp->SetInt("u_BloomWide", 4);
-        comp->SetInt("u_DirtMap", 5);
-        comp->SetFloat("u_BloomDirt", dirt ? lens.BloomDirt : 0.0f);
-        RenderCommand::BindTextureUnit(4, bloomWideTexture);
-        (dirt ? s_Data->LensDirt : s_Data->Black)->Bind(5);
-        comp->SetFloat("u_ChromaticAberration", lens.ChromaticAberration);
-        // Grain on the last pass (FXAA would smooth it away).
-        comp->SetInt("u_ApplyGrain", fxaa ? 0 : 1);
-        comp->SetInt("u_LinearOutput", compositeToSRGB ? 1 : 0);
-        for (auto* sh : { comp.get(), s_Data->Fxaa.get() })
-        {
-            sh->Bind();
-            sh->SetFloat("u_FilmGrain", lens.FilmGrain);
-            sh->SetFloat("u_GrainSize", lens.FilmGrainSize);
-            sh->SetInt("u_GrainSeed", (int)(grainFrame & 0x7fffffff));
-        }
-        comp->Bind();
-        comp->SetFloat("u_Vignette", settings.Vignette);
-        comp->SetFloat("u_Saturation", settings.Saturation);
-        comp->SetFloat("u_Contrast", settings.Contrast);
-        comp->SetFloat("u_Brightness", settings.Brightness);
-        comp->SetFloat3("u_Tint", settings.Tint);
-        comp->SetInt("u_Tonemap", (int)settings.Tonemap);
-        comp->SetInt("u_PixelZoom", input.PixelZoom > 0 ? input.PixelZoom : 0);
-        // (FXAA: the composite goes into a picture of its own, from its corner.)
-        comp->SetFloat2("u_PixelOffset", glm::vec2(input.PixelOffset - (fxaa ? glm::ivec2(0) : input.OutputOrigin)));
-        comp->SetInt("u_Exposure", 3);
-        comp->SetInt("u_AutoExposure", exposureTexture ? 1 : 0);
-        RenderCommand::BindTextureUnit(3, exposureTexture);
-        if (exposureTexture)
-        {
-            PostProcessSettings s = settings;
-            s.SanitizeAutoExposure();
-            comp->SetFloat("u_ExposureScale", PostProcessSettings::AutoExposureKey * std::exp2(s.AutoExposureCompensation));
-        }
-        if (compositeToSRGB)
-            RenderCommand::SetFramebufferSRGB(true);
-        RenderCommand::DrawArrays(3);
-        if (compositeToSRGB)
-            RenderCommand::SetFramebufferSRGB(false);
-        stats.DrawCalls++;
-
-        // FXAA: the composited picture, anti-aliased into the target.
-        if (fxaa)
-        {
-            ZM_PROFILE_SCOPE("FXAA");
-            RenderCommand::RestoreRenderTarget();
-            if (target)
-                target->Bind();
-            auto& aa = s_Data->Fxaa;
-            aa->Bind();
-            aa->SetInt("u_Source", 0);
-            RenderCommand::BindTextureUnit(0, fxaaInput->GetColorAttachmentRendererID(0));
-            aa->SetFloat2("u_TexelSize", { 1.0f / outWidth, 1.0f / outHeight });
-            aa->SetFloat("u_Subpixel", std::clamp(settings.FXAASubpixel, 0.0f, 1.0f));
-            const bool fxaaToSRGB = srgbWindow && !target && RenderCommand::IsDrawingToWindow();
-            aa->SetInt("u_LinearOutput", fxaaToSRGB ? 1 : 0);
-            if (fxaaToSRGB)
+            RenderGraphResource Color, Bloom, BloomWide, AO, Exposure, Target, FxaaInput, Output;
+            PostProcessSettings Settings, Lens;
+            bool SSAO, Dirt, FXAA, ToBound;
+            uint32_t GrainFrame;
+            int PixelZoom;
+            glm::ivec2 PixelOffset, OutputOrigin;
+            glm::vec2 OutputTexel;
+        };
+        CompositeData& c = graph.AllocateData<CompositeData>();
+        c = { color, bloom, bloomWide, aoBlur, exposure, tonemapped, fxaa ? tonemapped : RenderGraphResource{}, output, settings, lens, ssao, dirt, fxaa, graph.IsBoundTarget(output),
+              // Grain: a new pattern every frame of a view with a history (a still one otherwise).
+              input.History ? input.History->m_Frame++ : 0u,
+              input.PixelZoom,
+              input.PixelOffset,
+              input.OutputOrigin,
+              { 1.0f / outWidth, 1.0f / outHeight } };
+        graph.AddPass(
+            "Tonemap",
+            [&](RenderGraphBuilder& b) {
+            b.Read(color);
+            if (bloom.IsValid())
+                b.Read(bloom);
+            if (bloomWide.IsValid() && bloomWide != bloom)
+                b.Read(bloomWide);
+            if (aoBlur.IsValid())
+                b.Read(aoBlur);
+            if (exposure.IsValid())
+                b.Read(exposure);
+            b.Write(tonemapped);
+        },
+            [p = &c](RenderGraphContext& ctx) {
+            BeginPostPass();
+            const CompositeData& c = *p;
+            ctx.BindTarget(c.Target);
+                // The window's framebuffer is sRGB (Project settings > Graphics): the last pass writes linear
+                // colours and the hardware encodes them.
+            const bool srgbWindow = GraphicsContext::GetInfo().SRGB;
+            const bool compositeToSRGB = srgbWindow && !c.FXAA && c.ToBound && RenderCommand::IsDrawingToWindow();
+            RenderCommand::SetBlendMode(BlendMode::None);
+            auto& comp = s_Data->Composite;
+            comp->Bind();
+            comp->SetInt("u_Scene", 0);
+            comp->SetInt("u_Bloom", 1);
+            comp->SetInt("u_AO", 2);
+            RenderCommand::BindTextureUnit(0, ctx.GetTexture(c.Color));
+            RenderCommand::BindTextureUnit(1, c.Bloom.IsValid() ? ctx.GetTexture(c.Bloom) : 0);
+            RenderCommand::BindTextureUnit(2, c.AO.IsValid() ? ctx.GetTexture(c.AO) : 0);
+            comp->SetInt("u_AOEnabled", c.SSAO ? 1 : 0);
+            comp->SetInt("u_BloomEnabled", c.Settings.Bloom ? 1 : 0);
+            comp->SetFloat("u_BloomIntensity", c.Settings.BloomIntensity);
+            comp->SetFloat3("u_BloomTint", c.Lens.BloomTint);
+            comp->SetInt("u_BloomWide", 4);
+            comp->SetInt("u_DirtMap", 5);
+            comp->SetFloat("u_BloomDirt", c.Dirt ? c.Lens.BloomDirt : 0.0f);
+            RenderCommand::BindTextureUnit(4, c.BloomWide.IsValid() ? ctx.GetTexture(c.BloomWide) : 0);
+            (c.Dirt ? s_Data->LensDirt : s_Data->Black)->Bind(5);
+            comp->SetFloat("u_ChromaticAberration", c.Lens.ChromaticAberration);
+                // Grain on the last pass (FXAA would smooth it away).
+            comp->SetInt("u_ApplyGrain", c.FXAA ? 0 : 1);
+            comp->SetInt("u_LinearOutput", compositeToSRGB ? 1 : 0);
+            for (auto* sh : { comp.get(), s_Data->Fxaa.get() })
+            {
+                sh->Bind();
+                sh->SetFloat("u_FilmGrain", c.Lens.FilmGrain);
+                sh->SetFloat("u_GrainSize", c.Lens.FilmGrainSize);
+                sh->SetInt("u_GrainSeed", (int)(c.GrainFrame & 0x7fffffff));
+            }
+            comp->Bind();
+            comp->SetFloat("u_Vignette", c.Settings.Vignette);
+            comp->SetFloat("u_Saturation", c.Settings.Saturation);
+            comp->SetFloat("u_Contrast", c.Settings.Contrast);
+            comp->SetFloat("u_Brightness", c.Settings.Brightness);
+            comp->SetFloat3("u_Tint", c.Settings.Tint);
+            comp->SetInt("u_Tonemap", (int)c.Settings.Tonemap);
+            comp->SetInt("u_PixelZoom", c.PixelZoom > 0 ? c.PixelZoom : 0);
+                // (FXAA: the composite goes into a picture of its own, from its corner.)
+            comp->SetFloat2("u_PixelOffset", glm::vec2(c.PixelOffset - (c.FXAA ? glm::ivec2(0) : c.OutputOrigin)));
+            comp->SetInt("u_Exposure", 3);
+            comp->SetInt("u_AutoExposure", c.Exposure.IsValid() ? 1 : 0);
+            RenderCommand::BindTextureUnit(3, c.Exposure.IsValid() ? ctx.GetTexture(c.Exposure) : 0);
+            if (c.Exposure.IsValid())
+            {
+                PostProcessSettings s = c.Settings;
+                s.SanitizeAutoExposure();
+                comp->SetFloat("u_ExposureScale", PostProcessSettings::AutoExposureKey * std::exp2(s.AutoExposureCompensation));
+            }
+            if (compositeToSRGB)
                 RenderCommand::SetFramebufferSRGB(true);
             RenderCommand::DrawArrays(3);
-            if (fxaaToSRGB)
+            if (compositeToSRGB)
                 RenderCommand::SetFramebufferSRGB(false);
-            stats.DrawCalls++;
-        }
+            Renderer::GetStats().DrawCalls++;
+            EndPostPass();
+        });
 
-        RenderCommand::SetBlendMode(BlendMode::Alpha);
-        RenderCommand::SetDepthTest(true);
-        RenderCommand::SetDepthWrite(true);
+        // ---- FXAA: the composited picture, anti-aliased into the output
+        if (fxaa)
+            graph.AddPass(
+                "FXAA",
+                [&](RenderGraphBuilder& b) {
+                b.Read(tonemapped);
+                b.Write(output);
+            },
+                [p = &c](RenderGraphContext& ctx) {
+                ZM_PROFILE_SCOPE("FXAA");
+                BeginPostPass();
+                const CompositeData& c = *p;
+                RenderCommand::SetBlendMode(BlendMode::None);
+                ctx.BindTarget(c.Output);
+                auto& aa = s_Data->Fxaa;
+                aa->Bind();
+                aa->SetInt("u_Source", 0);
+                RenderCommand::BindTextureUnit(0, ctx.GetTexture(c.FxaaInput));
+                aa->SetFloat2("u_TexelSize", c.OutputTexel);
+                aa->SetFloat("u_Subpixel", std::clamp(c.Settings.FXAASubpixel, 0.0f, 1.0f));
+                const bool fxaaToSRGB = GraphicsContext::GetInfo().SRGB && c.ToBound && RenderCommand::IsDrawingToWindow();
+                aa->SetInt("u_LinearOutput", fxaaToSRGB ? 1 : 0);
+                if (fxaaToSRGB)
+                    RenderCommand::SetFramebufferSRGB(true);
+                RenderCommand::DrawArrays(3);
+                if (fxaaToSRGB)
+                    RenderCommand::SetFramebufferSRGB(false);
+                Renderer::GetStats().DrawCalls++;
+                EndPostPass();
+            });
     }
 
 }

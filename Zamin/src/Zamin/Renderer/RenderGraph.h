@@ -282,6 +282,17 @@ namespace Zamin {
         /// Compiles when needed and runs the passes (GL, main thread). False when compiling failed (nothing ran).
         bool Execute();
 
+        static constexpr size_t DataBlockSize = 16384;
+        /// Memory for a pass's data that does not fit its captures, valid until the next Reset (the blocks are kept:
+        /// a steady frame allocates nothing). Only for trivially destructible types (no destructor runs).
+        template<typename T>
+        T& AllocateData()
+        {
+            static_assert(std::is_trivially_destructible_v<T>, "render graph data is never destroyed: keep it trivially destructible");
+            static_assert(sizeof(T) <= DataBlockSize && alignof(T) <= alignof(std::max_align_t), "render graph data too large");
+            return *new (AllocateBytes(sizeof(T), alignof(T))) T();
+        }
+
         // ---- what Compile decided (for tests and the debug window)
         uint32_t GetPassCount() const { return m_PassCount; }
         uint32_t GetResourceCount() const { return m_ResourceCount; }
@@ -300,6 +311,8 @@ namespace Zamin {
         std::pair<int, int> GetLifetime(RenderGraphResource resource) const;
         const RenderGraphTargetDesc& GetDesc(RenderGraphResource resource) const;
         bool IsImported(RenderGraphResource resource) const;
+        /// Whether the target is ImportBoundTarget's (the framebuffer bound when Execute starts).
+        bool IsBoundTarget(RenderGraphResource resource) const;
         /// The timings of a pass by name (zeros when it never ran).
         RenderGraphPassTiming GetTiming(std::string_view passName) const;
         /// This graph as compiled (and with the timings of its passes).
@@ -358,6 +371,7 @@ namespace Zamin {
         struct TimerState;
 
         uint32_t NewPass(std::string_view name);
+        void* AllocateBytes(size_t size, size_t alignment);
         uint32_t NewResource(std::string_view name, ResourceKind kind);
         void AddAccess(uint32_t pass, uint32_t resource, bool read, bool write);
         bool Fail(std::string error);
@@ -389,6 +403,8 @@ namespace Zamin {
         uint32_t m_BoundFramebuffer = 0;
         int m_BoundViewport[4] = { 0, 0, 0, 0 };
         std::unique_ptr<TimerState> m_Timers;
+        std::vector<std::unique_ptr<std::byte[]>> m_DataBlocks;
+        size_t m_DataBlock = 0, m_DataOffset = 0;
         std::string m_DebugResource;
         uint32_t m_DebugAttachment = 0;
     };

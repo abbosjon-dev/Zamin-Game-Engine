@@ -7,6 +7,7 @@
 #include "Zamin/Project/Project.h"
 #include "Zamin/Renderer/MaterialAsset.h"
 #include "Zamin/Renderer/Renderer.h"
+#include "Zamin/Renderer/TemporalAA.h"
 #include "Zamin/Scene/ComponentRegistry.h"
 #include "Zamin/Scene/Entity.h"
 #include "Zamin/Scene/ParticlePresets.h"
@@ -3764,6 +3765,12 @@ namespace Zamin {
                 { "AutoExposureSpeed", s.Post.AutoExposureSpeed } } },
         };
         WriteAssetHandle(root["Settings"]["Environment"], "Map", s.EnvironmentMap);
+        // Temporal AA only when a scene uses it (files of scenes without it stay as they were).
+        if (s.Post.TemporalAA || s.Post.TemporalAAFeedback != PostProcessSettings().TemporalAAFeedback)
+        {
+            root["Settings"]["Post"]["TemporalAA"] = s.Post.TemporalAA;
+            root["Settings"]["Post"]["TemporalAAFeedback"] = s.Post.TemporalAAFeedback;
+        }
         if (s.Lighting2D != SceneSettings::Lighting2DSettings())
             root["Settings"]["Lighting2D"] = { { "AmbientColor", ToJson(s.Lighting2D.AmbientColor) },
                                                { "AmbientIntensity", s.Lighting2D.AmbientIntensity } };
@@ -4376,6 +4383,8 @@ namespace Zamin {
                 s.Post.Tint = Vec(p, "Tint", glm::vec3(1.0f));
                 s.Post.FXAA = p.value("FXAA", false);
                 s.Post.FXAASubpixel = std::clamp(p.value("FXAASubpixel", 0.75f), 0.0f, 1.0f);
+                s.Post.TemporalAA = p.value("TemporalAA", false);
+                s.Post.TemporalAAFeedback = std::clamp(p.value("TemporalAAFeedback", 0.9f), TemporalAA::MinFeedback, TemporalAA::MaxFeedback);
                 s.Post.AutoExposure = p.value("AutoExposure", false);
                 s.Post.AutoExposureCompensation = p.value("AutoExposureCompensation", 0.0f);
                 s.Post.AutoExposureMinEV = p.value("AutoExposureMinEV", -4.0f);

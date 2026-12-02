@@ -99,6 +99,20 @@ def click(key):
     time.sleep(1.2)
 
 
+def click_target(name):
+    """A target of the (scrolling) targets table: scrolled into its visible part first."""
+    key = 'rendergraph/target/' + name
+    for _ in range(60):
+        table, row = rect('rendergraph/targets'), rect(key)
+        if row[1] >= table[1] + 26 and row[3] <= table[3] - 4:
+            break
+        x('mousemove', int((table[0] + table[2]) / 2), int((table[1] + table[3]) / 2))
+        time.sleep(.3)
+        x('click', 5 if row[1] >= table[1] + 26 else 4)
+        time.sleep(1.0)
+    click(key)
+
+
 def shot(name):
     subprocess.run(['import', '-window', 'root', str(out / name)], check=True)
 
@@ -128,14 +142,14 @@ try:
     shot('render-graph-window.png')
 
     # ---- 2. the viewer asks for the velocity target: its pass runs again
-    click('rendergraph/target/Velocity')
+    click_target('Velocity')
     wait(lambda: values().get('rendergraph/view-target') == 'Velocity' and values().get('rendergraph/view-texture') == 1, 'the velocity picture')
     wait(lambda: values().get('rendergraph/culled', 1) == 0, 'the velocity pass no longer culled')
     print('UI: Velocity selected: the pass runs for the viewer (0 culled), the viewer shows its picture', flush=True)
     shot('render-graph-velocity.png')
 
     # ---- 3. a transient target with real content
-    click('rendergraph/target/SSAO')
+    click_target('SSAO')
     wait(lambda: values().get('rendergraph/view-target') == 'SSAO' and values().get('rendergraph/view-texture') == 1, 'the SSAO picture')
     time.sleep(2)
     shot('render-graph-ssao.png')
@@ -149,7 +163,7 @@ try:
     start(True)
     wait(lambda: 'rendergraph/pass/TAA resolve' in items() and 'rendergraph/target/TAA history' in items(), 'the TAA resolve pass', 240)
     wait(lambda: values().get('rendergraph/culled', 1) == 0, 'nothing culled with temporal AA')
-    click('rendergraph/target/TAA output')
+    click_target('TAA output')
     wait(lambda: values().get('rendergraph/view-target') == 'TAA output' and values().get('rendergraph/view-texture') == 1, 'the TAA output picture')
     time.sleep(2)
     shot('render-graph-taa.png')

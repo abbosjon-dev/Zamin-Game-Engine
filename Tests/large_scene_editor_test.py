@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Real X11/ImGui regression of the large-scene debug views (docs/Rendering.md#clustered-lights-and-occlusion-culling) in
 the Render Graph window, on a private copy of Projects/NightCity (its C++ module from the engine build) in Play mode:
-  1. Window > Render graph (ZAMIN_EDITOR_RENDER_GRAPH=1): the city's ~2 000 lights clustered ("Light clusters" pass and its
+  1. Window > Render graph (ZAMIN_EDITOR_RENDER_GRAPH=1), its 'Light clusters and occlusion' section opened: the city's ~2 000 lights clustered ("Light clusters" pass and its
      buffer), occlusion culling's two phases ("Opaque", "Occlusion pyramid", "Opaque (occlusion tested)") with meshes
      tested and culled;
   2. the "Light cluster heatmap" switch: the overlay pass appears, a click on its target shows the heatmap in the
@@ -139,7 +139,8 @@ def has(key):
 
 
 try:
-    # ---- 1. the city in Play: clustered lights and the two occlusion phases
+    # ---- 1. the city in Play: clustered lights and the two occlusion phases (the window's section opened first)
+    click('rendergraph/largescene')
     wait(lambda: values().get('rendergraph/clustered-lights', 0) > 100 and values().get('rendergraph/occlusion-culled', 0) > 0,
          'the city with clustered lights and occlusion culling', 300)
     for key in ('pass/Light clusters', 'pass/Opaque', 'pass/Occlusion pyramid', 'pass/Opaque (occlusion tested)', 'target/Light clusters',

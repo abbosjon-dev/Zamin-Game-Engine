@@ -293,7 +293,9 @@ namespace Zamin {
         // Clustered lights and occlusion culling: the switches, the debug overlays and the last frame's numbers.
         void DrawLargeScene()
         {
-            if (!ImGui::CollapsingHeader(Tr("Yorug'lik klasterlari va okklyuziya###largescene"), ImGuiTreeNodeFlags_DefaultOpen))
+            const bool open = ImGui::CollapsingHeader(Tr("Yorug'lik klasterlari va okklyuziya###largescene"));
+            GraphLayout::RecordKey("largescene");
+            if (!open)
                 return;
             bool occlusion = Renderer3D::IsOcclusionCullingEnabled();
             if (ImGui::Checkbox(Tr("Okklyuziya bo'yicha kesish###occlusion"), &occlusion))

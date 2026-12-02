@@ -2,6 +2,7 @@
 #include <Zamin/Asset/SpriteAtlas.h>
 
 #include <Zamin/Zamin.h>
+#include <Zamin/Editor/UndoHistory.h>
 
 #include "../SceneThumbnails.h"
 
@@ -65,6 +66,10 @@ namespace Zamin {
         void SetSceneThumbnails(SceneThumbnails* thumbnails) { m_SceneThumbnails = thumbnails; }
         // Files were written here (a model's materials exported): the content browser lists them.
         std::function<void(const std::vector<std::filesystem::path>&)> OnFilesCreated;
+        // An applied asset edit wrote files - a material saved (.zmat), import settings applied (.zmeta): their texts
+        // before and after (paths relative to the assets), for the editor's Undo history. Without it, texture import
+        // settings go to the Texture Residency panel's own history (TextureImportHistory) as before.
+        std::function<void(std::string name, std::vector<FileEdit> files)> OnAssetFilesEdited;
         // Textures: the Sprite Editor is to open for the shown file.
         std::function<void(const std::filesystem::path&)> OnOpenSpriteEditor;
         // "Animatsiya oynasida ochish" of a .zanim clip.

@@ -40,6 +40,7 @@ namespace Zamin {
     struct EditorOverlayView;
     struct EditorSmokeStep;
     struct EditorSmokeTest;
+    struct EditorContentScript;
 
     class EditorLayer : public Layer
     {
@@ -151,6 +152,11 @@ namespace Zamin {
         void RestoreSmokeState();
         void FinishSmokeTest(bool completed);
         std::unique_ptr<EditorSmokeTest> m_SmokeTest;
+        // ---- the content script (EditorContentScript.cpp, ZAMIN_EDITOR_SCRIPT=<file>): import / edit / undo / save / hash /
+        // export steps run one after another (Tests/content_roundtrip_test.py).
+        void StartContentScript(const std::filesystem::path& file);
+        void UpdateContentScript(); // each frame, before the UI is drawn
+        std::unique_ptr<EditorContentScript> m_ContentScript;
         // ---- the long-session soak (EditorSoakTest.cpp, ZAMIN_EDITOR_SOAK=<seconds>): a cycle of panels, edits with
         // undo / redo, Play / Stop, hot reload, reimport, world cells and saves repeated until the time is up.
         void StartSoakTest(double seconds);
@@ -181,6 +187,9 @@ namespace Zamin {
         void RunPrefabRequest(const PrefabRequest& request);
         // One undo step for a change that also wrote files (prefab Apply, Save as prefab).
         void CommitPrefabStep(std::string name, std::vector<FileEdit> files);
+        // An asset edit of the inspector (a material saved, import settings applied) as a step of the Undo history: Undo
+        // writes the files' texts back and imports the assets again (EditorPrefabs.cpp, ApplyUndoFiles).
+        void CommitAssetFileStep(std::string name, std::vector<FileEdit> files);
         // Undo / redo of such a step: the files put back (Before / After) first.
         void ApplyUndoFiles(const std::vector<UndoHistory::FileStep>& files);
         // The editor scene's instances linked (old scenes) and brought up to date with their prefabs;

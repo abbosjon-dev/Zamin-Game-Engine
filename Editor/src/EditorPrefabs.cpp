@@ -33,6 +33,22 @@ namespace Zamin {
         UpdateWindowTitle();
     }
 
+    void EditorLayer::CommitAssetFileStep(std::string name, std::vector<FileEdit> files)
+    {
+        if (files.empty())
+            return;
+        if (m_SceneState != SceneState::Edit || !m_EditorScene)
+        {
+            // (Play mode: the scene's history waits; the file stays as written.)
+            ZM_INFO("{} - not an undo step while the game runs", name);
+            return;
+        }
+        // Whatever the scene had pending becomes its own step first.
+        CommitUndo();
+        ZM_INFO("Undo step: {}", name);
+        CommitPrefabStep(std::move(name), std::move(files));
+    }
+
     void EditorLayer::ApplyUndoFiles(const std::vector<UndoHistory::FileStep>& files)
     {
         for (const UndoHistory::FileStep& step : files)
@@ -48,6 +64,34 @@ namespace Zamin {
             if (exists != expected.has_value() || (exists && FileSystem::ReadTextFile(file) != *expected))
                 ZM_WARN("The file changed outside the editor: {} - undo/redo overwrote it", edit.Path);
             const std::optional<std::string>& text = step.Undo ? edit.Before : std::optional<std::string>(edit.After);
+            if (text && (AssetMetaFile::IsMetaFile(file) || FileSystem::HasExtension(file, ".zmat")))
+            {
+                // An asset file (a material, an asset's import settings): the exact text back, then the asset follows it.
+                if (!FileSystem::WriteTextFileAtomic(file, *text))
+                {
+                    ZM_ERROR("Undo/redo could not write {}", edit.Path);
+                    continue;
+                }
+                AssetRegistry* registry = Project::GetActive() ? Project::GetAssetRegistry() : nullptr;
+                bool failed = false;
+                if (AssetMetaFile::IsMetaFile(file))
+                {
+                    const AssetMetadata* changed = registry ? registry->OnMetaFileChanged(file) : nullptr;
+                    if (changed || !registry)
+                        AssetHotReload::ReloadAsset(AssetMetaFile::GetAssetPath(file), &failed);
+                }
+                else
+                {
+                    if (registry)
+                        registry->OnFileModified(file);
+                    AssetHotReload::ReloadAsset(file, &failed);
+                }
+                if (failed)
+                    ZM_WARN("Undo/redo wrote {}, but it could not be imported again", edit.Path);
+                m_AssetUsage.MarkDirty();
+                m_ContentBrowserPanel.Refresh();
+                continue;
+            }
             if (text)
                 m_PrefabDatabase.Write(edit.Path, *text, nullptr, true); // the exact text the step holds
             else

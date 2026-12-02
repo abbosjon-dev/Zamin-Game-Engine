@@ -1,5 +1,6 @@
 #include <Zamin/Renderer/GPUProfiler.h>
 #include "EditorLayer.h"
+#include "EditorContentScript.h"
 #include "Panels/VisualGraphLayout.h"
 #include <Zamin/Scene/TerrainStreaming.h>
 #include "EditorSmokeTest.h"
@@ -304,6 +305,7 @@ namespace Zamin {
         };
         m_AssetInspectorPanel.SetUsageCache(&m_AssetUsage);
         m_AssetInspectorPanel.OnRevealRequested = [this](const fs::path& p) { RevealAsset(p); };
+        m_AssetInspectorPanel.OnAssetFilesEdited = [this](std::string name, std::vector<FileEdit> files) { CommitAssetFileStep(std::move(name), std::move(files)); };
         m_SceneHierarchyPanel.OnAssetEditRequested = [this](const fs::path& p) { RevealAsset(p); };
         // Sub-scenes: their content under the host (the preview in edit mode, the loaded scene in play).
         m_SceneHierarchyPanel.GetSubScene = [this](Entity host) -> Ref<Scene> {
@@ -1258,6 +1260,10 @@ namespace Zamin {
         if (frame == 10)
             if (const char* smoke = std::getenv("ZAMIN_EDITOR_OPEN_ALL_PANELS"); smoke && *smoke && std::string_view(smoke) != "0")
                 StartSmokeTest();
+        // ZAMIN_EDITOR_SCRIPT=<file>: the content script (EditorContentScript.cpp) starts.
+        if (frame == 10)
+            if (const char* script = std::getenv("ZAMIN_EDITOR_SCRIPT"); script && *script)
+                StartContentScript(script);
         // ZAMIN_EDITOR_SOAK=<seconds>: the long-session soak (EditorSoakTest.cpp) - its cycles until the time is up.
         if (frame == 10)
         {
@@ -6409,6 +6415,7 @@ namespace Zamin {
         // The smoke test's next step (ZAMIN_EDITOR_OPEN_ALL_PANELS), before anything is drawn.
         UpdateSmokeTest();
         UpdateSoakTest();
+        UpdateContentScript();
         // ZAMIN_EDITOR_TEXT_LOG=<file>: every text the UI draws is appended to that file (ImGui's text log), frame
         // after frame - a tool reads what the editor really shows (for example that the English editor shows no
         // Uzbek text; with ZAMIN_EDITOR_OPEN_ALL_PANELS every window and page passes by).

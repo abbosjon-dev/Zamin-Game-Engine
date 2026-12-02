@@ -349,8 +349,16 @@ namespace Zamin {
             if (!edits.Material)
                 return false;
             edits.Material->SetData(edits.MaterialEdit);
+            const fs::path materialFile = edits.Material->GetPath();
+            std::error_code ec;
+            std::optional<std::string> before;
+            if (fs::is_regular_file(materialFile, ec))
+                before = FileSystem::ReadTextFile(materialFile);
             bool saved = edits.Material->Save();
             std::string name = Project::GetAssetRelativePath(edits.Material->GetPath());
+            if (saved && OnAssetFilesEdited)
+                if (std::string after = FileSystem::ReadTextFile(materialFile); !before || *before != after)
+                    OnAssetFilesEdited(std::format("Material saved: {}", materialFile.filename().string()), { FileEdit{ name, std::move(before), std::move(after) } });
             if (showStatus)
             {
                 m_StatusError = !saved;
@@ -383,10 +391,22 @@ namespace Zamin {
             return false;
         std::string name = meta->RelativePath;
         fs::path file = registry->ToFileSystemPath(meta->RelativePath);
+        const fs::path metaFile = AssetMetaFile::GetMetaPath(file);
+        std::error_code ec;
+        std::optional<std::string> metaBefore;
+        if (fs::is_regular_file(metaFile, ec))
+            metaBefore = FileSystem::ReadTextFile(metaFile);
         if (!registry->SetImportSettings(meta->Handle, import))
             return false;
-        // Texture import settings are undoable (the Texture Residency panel's history: Undo / Redo there).
-        if (edits.Type == AssetType::Texture)
+        // Applied import settings are steps of the editor's Undo history (the .zmeta's text before and after); without
+        // the editor's history, texture import settings go to the Texture Residency panel's own (Undo / Redo there).
+        if (OnAssetFilesEdited)
+        {
+            if (std::string after = FileSystem::ReadTextFile(metaFile); !metaBefore || *metaBefore != after)
+                OnAssetFilesEdited(std::format("Import settings: {}", fs::path(name).filename().string()),
+                                   { FileEdit{ name + std::string(AssetMetaFile::Extension), std::move(metaBefore), std::move(after) } });
+        }
+        else if (edits.Type == AssetType::Texture)
             TextureImportHistory().Push({ name, before, import, std::format("{}: import settings", fs::path(name).filename().string()) });
 
         // Imported again right away: every texture / model object made from the file updates in

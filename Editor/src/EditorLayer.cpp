@@ -7,6 +7,7 @@
 #include "Panels/WorldStreamingPanel.h"
 #include "Panels/WorldPartitionPanel.h"
 #include "Panels/TextureResidencyPanel.h"
+#include "Panels/RenderGraphPanel.h"
 #include <Zamin/Renderer/TextureStreaming.h>
 #include <Zamin/Scene/WorldPartition.h>
 #include "Panels/NetworkPanel.h"
@@ -1041,6 +1042,9 @@ namespace Zamin {
                 m_ActiveScene->GetSettings().RenderScale = std::clamp((float)std::atof(scale), Renderer::MinRenderScale, Renderer::MaxRenderScale);
             if (std::getenv("ZAMIN_EDITOR_AUTO_EXPOSURE"))
                 m_ActiveScene->GetSettings().Post.AutoExposure = true;
+            // ZAMIN_EDITOR_TEMPORAL_AA=0 / 1: temporal anti-aliasing of the open scene (not saved unless the scene is).
+            if (const char* taa = std::getenv("ZAMIN_EDITOR_TEMPORAL_AA"))
+                m_ActiveScene->GetSettings().Post.TemporalAA = std::atoi(taa) != 0;
             // ZAMIN_EDITOR_SHADOWS="atlas=2048,filter=hard|pcf3|pcf5|poisson,cascades=2,split=0.5,depth=0.001,normal=2,
             // distance=60": the open scene's shadow settings (not saved unless the scene is).
             if (const char* shadows = std::getenv("ZAMIN_EDITOR_SHADOWS"))
@@ -1718,11 +1722,22 @@ namespace Zamin {
             ResolveClickThrough();
 
         Renderer::ResetStats();
-        m_Framebuffer->Bind();
-        glm::vec4 clear = GetViewScene().GetSettings().DrawSky ? glm::vec4(0.1f, 0.1f, 0.12f, 1.0f) : GetViewScene().GetClearColor();
-        RenderCommand::SetClearColor({ std::pow(clear.r, 2.2f), std::pow(clear.g, 2.2f), std::pow(clear.b, 2.2f), clear.a }); // linear
-        RenderCommand::Clear();
-        m_Framebuffer->ClearAttachment(1, -1);
+        // The viewport's frame is a render graph (ViewFrame, the Render Graph window shows it): the scenes record their
+        // passes while they update (the scene picture cleared first), then temporal AA, post-processing, the picking
+        // readback and the editor's overlays follow, and the graph runs once everything is declared.
+        const bool neutralPost = IsDebugViewActive() && !Renderer3D::DebugViewUsesPostProcessing(m_DebugView);
+        {
+            const glm::vec4 clear = GetViewScene().GetSettings().DrawSky ? glm::vec4(0.1f, 0.1f, 0.12f, 1.0f) : GetViewScene().GetClearColor();
+            ViewFrame::Desc frameDesc;
+            frameDesc.SceneTarget = m_Framebuffer;
+            frameDesc.ClearColor = { std::pow(clear.r, 2.2f), std::pow(clear.g, 2.2f), std::pow(clear.b, 2.2f), clear.a }; // linear
+            frameDesc.ClearEntityIDs = true;
+            PixelPerfectView pixel;
+            const bool pixelUpscale = m_SceneState == SceneState::Play && GetViewScene().GetPixelPerfectView(pixel) && pixel.Upscale;
+            frameDesc.TemporalAA = GetViewScene().GetSettings().Post.TemporalAA && !neutralPost && !pixelUpscale;
+            frameDesc.OutputSize = { m_FinalFramebuffer->GetSpecification().Width, m_FinalFramebuffer->GetSpecification().Height };
+            m_ViewportFrame.BeginRecording(frameDesc);
+        }
 
         {
             // In the game's own pixels (a scaled-down fixed resolution: its full size).
@@ -1842,8 +1857,6 @@ namespace Zamin {
                     break;
             }
         }
-        // What the scene drew (the overlay shows it apart from the editor's own drawing on top).
-        m_SceneStats = Renderer::GetStats();
         if (m_OutlineCaptured)
             Renderer3D::EndCapture();
         // The open scene's sub-scenes in place (read-only), over its picture.
@@ -1852,6 +1865,17 @@ namespace Zamin {
             m_SubScenePreviews.Update(m_ActiveScene, m_EditorScenePath);
             m_SubScenePreviews.Render(m_EditorCamera, options);
         }
+        m_ViewportFrame.EndRecording();
+        RenderGraph& graph = m_ViewportFrame.GetGraph();
+        const RenderGraphResource sceneTarget = m_ViewportFrame.GetSceneTarget();
+        // What the scene drew (the overlay shows it apart from the editor's own drawing on top), once its passes ran.
+        graph.AddPass(
+            "Scene statistics",
+            [&](RenderGraphBuilder& b) {
+            b.Read(sceneTarget);
+            b.SideEffect();
+        },
+            [this](RenderGraphContext&) { m_SceneStats = Renderer::GetStats(); });
         // The order the scene's transparent surfaces were just drawn in (the overlay shows it);
         // nothing when the scene was not drawn (no camera).
         if (Renderer3D::GetEndSceneCount() != scenesDrawn)
@@ -1862,6 +1886,64 @@ namespace Zamin {
         else
             m_TransparentOrder.clear();
 
+        // Mouse picking (the viewport's pixels, bottom-left origin; on the bars around a sized game view the mouse is
+        // outside): the entity ID picture read once the scene's passes drew it.
+        graph.AddPass(
+            "Picking readback",
+            [&](RenderGraphBuilder& b) {
+            b.Read(sceneTarget);
+            b.SideEffect();
+        },
+            [this](RenderGraphContext&) {
+            const glm::vec2 mousePixel = ScreenToViewportPixel(ImGui::GetMousePos());
+            const glm::vec2 viewportSize = m_ViewportSize;
+            int mouseX = (int)std::floor(mousePixel.x), mouseY = (int)std::floor(viewportSize.y - mousePixel.y);
+            if (mousePixel.x >= 0.0f && mousePixel.y >= 0.0f && mouseX < (int)viewportSize.x && mouseY >= 0 && mouseY < (int)viewportSize.y)
+            {
+                ZM_PROFILE_SCOPE("ID readback (mouse)");
+                glm::ivec2 render = ViewportToRenderPixel({ mouseX, mouseY });
+                int pixel = m_Framebuffer->ReadPixel(1, render.x, render.y);
+                m_HoveredEntity = pixel == -1 ? Entity() : Entity((entt::entity)pixel, m_ActiveScene.get());
+                if (m_HoveredEntity && !m_HoveredEntity.IsValid())
+                    m_HoveredEntity = {};
+                m_HoveredPixel = { mouseX, mouseY };
+            }
+            else
+            {
+                m_HoveredEntity = {};
+                m_HoveredPixel = { -1, -1 };
+            }
+        });
+
+        // Post-processing into the final target (scaled to the viewport's size), then editor
+        // overlays on top. Debug views that show values (normals, albedo ...) skip the effects.
+        const auto& spec = m_Framebuffer->GetSpecification();
+        ViewFrame::PostDesc post;
+        post.Projection = GetViewScene().GetLastProjection();
+        post.OutputWidth = m_FinalFramebuffer->GetSpecification().Width;
+        post.OutputHeight = m_FinalFramebuffer->GetSpecification().Height;
+        post.DeltaTime = ts;
+        m_PlayPixelZoom = {};
+        if (PixelPerfectView pixel; m_SceneState == SceneState::Play && GetViewScene().GetPixelPerfectView(pixel) && pixel.Upscale &&
+                                    pixel.RenderSize == glm::uvec2(spec.Width, spec.Height))
+        {
+            post.PixelZoom = pixel.Zoom;
+            post.PixelOffset = PixelPerfect::GetUpscaleOffset(pixel);
+            m_PlayPixelZoom = pixel;
+        }
+        const RenderGraphResource finalTarget = graph.Import("Viewport", m_FinalFramebuffer);
+        m_ViewportFrame.AddPostProcessing(post, neutralPost ? PostProcessSettings::Neutral() : GetViewScene().GetSettings().Post, finalTarget);
+        graph.AddPass(
+            "Editor overlays",
+            [&](RenderGraphBuilder& b) {
+            b.Read(sceneTarget);
+            b.ReadWrite(finalTarget);
+        },
+            [this](RenderGraphContext&) { RenderViewportOverlays(); });
+        m_ViewportFrame.Execute();
+        m_FinalFramebuffer->Unbind();
+
+        // Play stops only now, after the frame's passes drew the game's scenes.
         if (m_StopPlayAfterException)
         {
             m_StopPlayAfterException = false;
@@ -1876,50 +1958,16 @@ namespace Zamin {
             OnSceneStop();
         }
 
-        // Mouse picking (the viewport's pixels, bottom-left origin; on the bars around a sized game
-        // view the mouse is outside)
-        const glm::vec2 mousePixel = ScreenToViewportPixel(ImGui::GetMousePos());
-        const glm::vec2 viewportSize = m_ViewportSize;
-        int mouseX = (int)std::floor(mousePixel.x), mouseY = (int)std::floor(viewportSize.y - mousePixel.y);
-        if (mousePixel.x >= 0.0f && mousePixel.y >= 0.0f && mouseX < (int)viewportSize.x && mouseY >= 0 && mouseY < (int)viewportSize.y)
-        {
-            ZM_PROFILE_SCOPE("ID readback (mouse)");
-            glm::ivec2 render = ViewportToRenderPixel({ mouseX, mouseY });
-            int pixel = m_Framebuffer->ReadPixel(1, render.x, render.y);
-            m_HoveredEntity = pixel == -1 ? Entity() : Entity((entt::entity)pixel, m_ActiveScene.get());
-            if (m_HoveredEntity && !m_HoveredEntity.IsValid())
-                m_HoveredEntity = {};
-            m_HoveredPixel = { mouseX, mouseY };
-        }
-        else
-        {
-            m_HoveredEntity = {};
-            m_HoveredPixel = { -1, -1 };
-        }
+        // The extra scene views (Window > Views), each from its own camera; a fly speed the
+        // wheel changed becomes every view's.
+        RenderSceneViews(ts);
+        SyncFlySpeed();
+        FinishViewportFrame();
+    }
 
-        // Post-processing into the final target (scaled to the viewport's size), then editor
-        // overlays on top. Debug views that show values (normals, albedo ...) skip the effects.
-        const auto& spec = m_Framebuffer->GetSpecification();
-        PostProcessInput post;
-        post.ColorTexture = m_Framebuffer->GetColorAttachmentRendererID(0);
-        post.Width = spec.Width;
-        post.Height = spec.Height;
-        post.DepthTexture = m_Framebuffer->GetDepthAttachmentRendererID();
-        post.Projection = GetViewScene().GetLastProjection();
-        post.OutputWidth = m_FinalFramebuffer->GetSpecification().Width;
-        post.OutputHeight = m_FinalFramebuffer->GetSpecification().Height;
-        post.DeltaTime = ts;
-        post.History = &m_PostHistory;
-        m_PlayPixelZoom = {};
-        if (PixelPerfectView pixel; m_SceneState == SceneState::Play && GetViewScene().GetPixelPerfectView(pixel) && pixel.Upscale &&
-                                    pixel.RenderSize == glm::uvec2(spec.Width, spec.Height))
-        {
-            post.PixelZoom = pixel.Zoom;
-            post.PixelOffset = PixelPerfect::GetUpscaleOffset(pixel);
-            m_PlayPixelZoom = pixel;
-        }
-        const bool neutralPost = IsDebugViewActive() && !Renderer3D::DebugViewUsesPostProcessing(m_DebugView);
-        PostProcessor::Apply(post, neutralPost ? PostProcessSettings::Neutral() : GetViewScene().GetSettings().Post, m_FinalFramebuffer);
+    // The editor's overlays over the viewport's finished picture (its "Editor overlays" render graph pass).
+    void EditorLayer::RenderViewportOverlays()
+    {
         m_FinalFramebuffer->Bind();
         // A pixel-perfect game's UI: over the finished picture, at the viewport's resolution.
         if (m_SceneState == SceneState::Play && m_RuntimeScenes)
@@ -1955,13 +2003,10 @@ namespace Zamin {
         // A fade between the game's scenes covers the game view (the editor's overlays too).
         if (m_SceneState == SceneState::Play && m_RuntimeScenes)
             m_RuntimeScenes->RenderTransition(m_FinalFramebuffer->GetSpecification().Width, m_FinalFramebuffer->GetSpecification().Height);
-        m_FinalFramebuffer->Unbind();
+    }
 
-        // The extra scene views (Window > Views), each from its own camera; a fly speed the
-        // wheel changed becomes every view's.
-        RenderSceneViews(ts);
-        SyncFlySpeed();
-
+    void EditorLayer::FinishViewportFrame()
+    {
         // The game's scene switches of this frame (LoadScene, async activations, DontDestroyOnLoad):
         // after its picture is finished, as the player does them.
         if (m_SceneState == SceneState::Play && m_RuntimeScenes)
@@ -4753,7 +4798,7 @@ namespace Zamin {
         // The brightness adapted to the previous scene (or to play mode) does not carry over:
         // the next frame adapts at once.
         if (newView)
-            m_PostHistory.Reset();
+            m_ViewportFrame.ResetHistory();
         // The same entities (by UUID) stay selected: play mode copies, undo snapshots.
         m_SceneHierarchyPanel.SetContext(m_ActiveScene, true);
     }
@@ -6548,6 +6593,7 @@ namespace Zamin {
             if (changed.ProjectChanged) SaveProjectSettingsNow();
         }
         if (DrawTextureResidencyPanel().ProjectChanged) SaveProjectSettingsNow();
+        DrawRenderGraphPanel();
         DrawNetworkPanel();
         {
             // Plugins: the Plugins window and the loaded plugins' own panels.
@@ -6880,6 +6926,7 @@ namespace Zamin {
             ImGui::MenuItem("World Streaming", nullptr, WorldStreamingPanelOpen());
             ImGui::MenuItem(Tr(ICON_FA_BORDER_ALL "  Dunyo (kataklar)"), nullptr, WorldPartitionPanelOpen());
             ImGui::MenuItem(ICON_FA_IMAGES "  Texture Residency", nullptr, TextureResidencyPanelOpen());
+            ImGui::MenuItem(Tr(ICON_FA_DIAGRAM_PROJECT "  Render grafi"), nullptr, RenderGraphPanelOpen());
             ImGui::MenuItem(Tr(ICON_FA_CIRCLE_NODES "  Tarmoq"), nullptr, NetworkPanelOpen());
             ImGui::MenuItem(ICON_FA_CUBES "  Plugins", nullptr, PluginsPanelOpen(), hasProject);
             if (ImGui::MenuItem(Tr(ICON_FA_CLOCK_ROTATE_LEFT "  Undo tarixi"), ShortcutLabel(EditorShortcut::UndoHistory), &m_ShowUndoHistory) && m_ShowUndoHistory)
@@ -10276,6 +10323,21 @@ namespace Zamin {
             }
             UI::PropertyLabel("");
             changed |= PresetButtons("renderScalePresets", s.RenderScale, { 0.5f, 0.75f, 1.0f, 1.5f, 2.0f });
+            UI::PropertyLabel("Vaqtli silliqlash (TAA)", "Har kadrda proyeksiya piksel ichida siljitiladi va tasvir oldingi kadrlar bilan "
+                                                         "(harakat vektorlari bo'yicha) aralashtiriladi: qirralar silliq, ingichka detallar "
+                                                         "miltillamaydi. Render masshtabi 1 dan kichik bo'lsa, TAA tasvirni ko'rinish "
+                                                         "o'lchamiga qayta tiklaydi (vaqtli kattalashtirish).");
+            changed |= ImGui::Checkbox("##temporalaa", &s.Post.TemporalAA);
+            if (s.Post.TemporalAA)
+            {
+                UI::PropertyLabel("TAA tarixi", "Piksel rangida oldingi kadrlarning ulushi: yuqoriroq - silliqroq, lekin o'zgarishga "
+                                                "sekinroq javob beradi");
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                changed |= ImGui::SliderFloat("##taafeedback", &s.Post.TemporalAAFeedback, TemporalAA::MinFeedback, TemporalAA::MaxFeedback, "%.2f");
+                UI::PropertyLabel("Kattalashtirish");
+                ImGui::TextDisabled("%s", s.RenderScale < 1.0f ? Tr("Vaqtli (TAA) - render masshtabidan ko'rinish o'lchamiga")
+                                                               : Tr("Kerak emas (render masshtabi 1 yoki undan katta)"));
+            }
             const auto& fb = m_Framebuffer->GetSpecification();
             const auto& view = m_FinalFramebuffer->GetSpecification();
             UI::PropertyLabel("Ichki o'lcham", "Viewport'ning sahna tasviri hozir chizilayotgan o'lcham (ko'rinish o'lchami qavsda)");
@@ -10449,7 +10511,7 @@ namespace Zamin {
             if (p.AutoExposure)
             {
                 float adapted = 0.0f;
-                if (m_PostHistory.ReadAdaptedEV(adapted))
+                if (m_ViewportFrame.GetPostHistory().ReadAdaptedEV(adapted))
                 {
                     ImGui::SameLine();
                     ImGui::TextDisabled(Tr("hozir: %+.1f EV, x%.2f"), adapted, p.GetAutoExposureMultiplier(adapted));

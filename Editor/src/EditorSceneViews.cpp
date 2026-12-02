@@ -302,59 +302,91 @@ namespace Zamin {
             options.DeferUI = true;      // screen-space UI belongs to the game view
             options.KeepLastView = true; // the main view's matrices stay the scene's last ones
 
-            view.SceneBuffer->Bind();
+            // The view's frame is a render graph of its own (ViewFrame): the scene's passes, the picking readback,
+            // post-processing (orthographic views get no SSAO), then the selection outline and the debug shapes.
+            const bool neutralPost = editing && m_DebugView != RenderDebugView::Lit && !Renderer3D::DebugViewUsesPostProcessing(m_DebugView);
+            if (!view.Frame)
+                view.Frame = std::make_unique<ViewFrame>(std::format("Scene view {}", i + 1));
+            ViewFrame& frame = *view.Frame;
             const glm::vec4 clear = scene.GetSettings().DrawSky ? glm::vec4(0.1f, 0.1f, 0.12f, 1.0f) : scene.GetClearColor();
-            RenderCommand::SetClearColor({ std::pow(clear.r, 2.2f), std::pow(clear.g, 2.2f), std::pow(clear.b, 2.2f), clear.a });
-            RenderCommand::Clear();
-            view.SceneBuffer->ClearAttachment(1, -1);
+            ViewFrame::Desc frameDesc;
+            frameDesc.SceneTarget = view.SceneBuffer;
+            frameDesc.ClearColor = { std::pow(clear.r, 2.2f), std::pow(clear.g, 2.2f), std::pow(clear.b, 2.2f), clear.a };
+            frameDesc.ClearEntityIDs = true;
+            frameDesc.TemporalAA = scene.GetSettings().Post.TemporalAA && !neutralPost;
+            frameDesc.OutputSize = { width, height };
+            frame.BeginRecording(frameDesc);
             scene.OnRenderEditor(view.Camera, options);
             if (m_SceneState == SceneState::Edit)
                 m_SubScenePreviews.Render(view.Camera, options);
+            frame.EndRecording();
+            RenderGraph& graph = frame.GetGraph();
+            const RenderGraphResource sceneTarget = frame.GetSceneTarget();
 
-            // What the mouse is over (the entity ID picture at the render scale).
-            view.HoveredEntity = {};
-            if (view.Hovered)
+            // What the mouse is over (the entity ID picture at the render scale), once the scene's passes drew it.
+            struct PickData
             {
+                EditorLayer* Editor;
+                int View;
+                Scene* Picked;
+                glm::uvec2 Size, RenderSize;
+            };
+            const PickData pick{ this, i, &scene, { width, height }, renderSize };
+            graph.AddPass(
+                "Picking readback",
+                [&](RenderGraphBuilder& b) {
+                b.Read(sceneTarget);
+                b.SideEffect();
+            },
+                [pick](RenderGraphContext&) {
+                ExtraSceneView& v = pick.Editor->m_ExtraViews[pick.View];
+                v.HoveredEntity = {};
+                if (!v.Hovered)
+                    return;
                 const ImVec2 mouse = ImGui::GetMousePos();
-                const float px = mouse.x - view.Bounds[0].x, py = mouse.y - view.Bounds[0].y;
-                if (px >= 0.0f && py >= 0.0f && px < (float)width && py < (float)height)
+                const float px = mouse.x - v.Bounds[0].x, py = mouse.y - v.Bounds[0].y;
+                if (px >= 0.0f && py >= 0.0f && px < (float)pick.Size.x && py < (float)pick.Size.y)
                 {
-                    const int x = std::clamp((int)std::floor(px * (float)renderSize.x / (float)width), 0, (int)renderSize.x - 1);
-                    const int y = std::clamp((int)std::floor(((float)height - py) * (float)renderSize.y / (float)height), 0, (int)renderSize.y - 1);
-                    const int id = view.SceneBuffer->ReadPixel(1, x, y);
+                    const int x = std::clamp((int)std::floor(px * (float)pick.RenderSize.x / (float)pick.Size.x), 0, (int)pick.RenderSize.x - 1);
+                    const int y = std::clamp((int)std::floor(((float)pick.Size.y - py) * (float)pick.RenderSize.y / (float)pick.Size.y), 0,
+                                             (int)pick.RenderSize.y - 1);
+                    const int id = v.SceneBuffer->ReadPixel(1, x, y);
                     if (id != -1)
-                        if (Entity e((entt::entity)id, &scene); e.IsValid())
-                            view.HoveredEntity = e;
+                        if (Entity e((entt::entity)id, pick.Picked); e.IsValid())
+                            v.HoveredEntity = e;
                 }
-            }
-            view.SceneBuffer->Unbind();
+            });
 
-            // Post-processing into the view's picture (orthographic views get no SSAO), then the
-            // selection outline and the debug shapes over it.
-            const auto& spec = view.SceneBuffer->GetSpecification();
-            PostProcessInput post;
-            post.ColorTexture = view.SceneBuffer->GetColorAttachmentRendererID(0);
-            post.Width = spec.Width;
-            post.Height = spec.Height;
-            post.DepthTexture = view.SceneBuffer->GetDepthAttachmentRendererID();
+            ViewFrame::PostDesc post;
             post.Projection = view.Camera.GetProjection();
             post.OutputWidth = width;
             post.OutputHeight = height;
             post.DeltaTime = ts;
-            post.History = &view.PostHistory;
-            const bool neutralPost = editing && m_DebugView != RenderDebugView::Lit && !Renderer3D::DebugViewUsesPostProcessing(m_DebugView);
-            PostProcessor::Apply(post, neutralPost ? PostProcessSettings::Neutral() : scene.GetSettings().Post, view.FinalBuffer);
-            view.FinalBuffer->Bind();
-            RenderSceneViewOutline(i);
-            DebugDrawView debug;
-            debug.View = view.Camera.GetViewMatrix();
-            debug.Projection = view.Camera.GetProjection();
-            debug.Width = width;
-            debug.Height = height;
-            debug.DepthTexture = view.SceneBuffer->GetDepthAttachmentRendererID();
-            debug.DepthWidth = spec.Width;
-            debug.DepthHeight = spec.Height;
-            DebugDraw::Render(debug);
+            const RenderGraphResource finalTarget = graph.Import("View", view.FinalBuffer);
+            frame.AddPostProcessing(post, neutralPost ? PostProcessSettings::Neutral() : scene.GetSettings().Post, finalTarget);
+            graph.AddPass(
+                "Editor overlays",
+                [&](RenderGraphBuilder& b) {
+                b.Read(sceneTarget);
+                b.ReadWrite(finalTarget);
+            },
+                [this, i](RenderGraphContext&) {
+                ExtraSceneView& v = m_ExtraViews[i];
+                const auto& spec = v.SceneBuffer->GetSpecification();
+                const auto& out = v.FinalBuffer->GetSpecification();
+                v.FinalBuffer->Bind();
+                RenderSceneViewOutline(i);
+                DebugDrawView debug;
+                debug.View = v.Camera.GetViewMatrix();
+                debug.Projection = v.Camera.GetProjection();
+                debug.Width = out.Width;
+                debug.Height = out.Height;
+                debug.DepthTexture = v.SceneBuffer->GetDepthAttachmentRendererID();
+                debug.DepthWidth = spec.Width;
+                debug.DepthHeight = spec.Height;
+                DebugDraw::Render(debug);
+            });
+            frame.Execute();
             view.FinalBuffer->Unbind();
         }
     }

@@ -653,6 +653,8 @@ namespace Zamin {
         Entity GetOutlineHoverEntity();
         void AppendOutlineHover(std::vector<OutlineEntity>& entities, Entity hovered);
         void RenderSelectionOutline();
+        void RenderViewportOverlays();  // the "Editor overlays" pass of the viewport's frame graph
+        void FinishViewportFrame();     // after the viewport's frame: the game's scene switches
         // DebugDraw's queue into the final viewport picture (depth tested against the scene).
         void RenderDebugDraw();
         // Picks for m_PendingClickThrough (an extra ID pass into the viewport framebuffer).
@@ -976,7 +978,7 @@ namespace Zamin {
             bool Selected = false;
         };
         std::vector<JointLabel> m_JointLabels;
-        PostProcessHistory m_PostHistory; // the viewport's auto exposure (adapted brightness)
+        ViewFrame m_ViewportFrame{ "Viewport" }; // the viewport's frame graph; auto exposure's and temporal AA's history
         // Play with a pixel-perfect camera that upscales: how the picture was blown up (mouse picking).
         PixelPerfectView m_PlayPixelZoom;
         bool m_2DMode = false;
@@ -1064,7 +1066,7 @@ namespace Zamin {
         {
             EditorCamera Camera;
             Ref<Framebuffer> SceneBuffer, FinalBuffer;
-            PostProcessHistory PostHistory;
+            std::unique_ptr<ViewFrame> Frame;       // its frame graph (and its post-processing / temporal AA history)
             glm::vec2 Size{ 0.0f };                 // the picture's size (pixels)
             glm::vec2 Bounds[2] = {};               // where it is on screen
             bool Visible = false;                   // its window was drawn last frame

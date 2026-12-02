@@ -1,0 +1,355 @@
+#include "RenderGraphPanel.h"
+#include "VisualGraphLayout.h"
+#include <Zamin/Editor/EditorLanguage.h>
+#include <Zamin/ImGui/Icons.h>
+#include <Zamin/Renderer/RenderGraph.h>
+#include <imgui.h>
+#include <algorithm>
+#include <cstdlib>
+#include <format>
+#include <string>
+#include <vector>
+
+namespace Zamin {
+    namespace {
+        struct State
+        {
+            bool Open = std::getenv("ZAMIN_EDITOR_RENDER_GRAPH") != nullptr;
+            std::string Graph = "Viewport";
+            std::string Resource;
+            uint32_t Attachment = 0;
+            int Mode = 0;
+            float Exposure = 1.0f;
+            bool ShowCulled = true;
+            bool ViewFromEnvironment = std::getenv("ZAMIN_EDITOR_RENDER_GRAPH_VIEW") != nullptr;
+        };
+        State& S()
+        {
+            static State s;
+            return s;
+        }
+
+        std::string MiB(uint64_t bytes) { return std::format("{:.2f} MiB", double(bytes) / 1048576.0); }
+
+        bool IsDepth(FramebufferTextureFormat f) { return f == FramebufferTextureFormat::DEPTH24STENCIL8 || f == FramebufferTextureFormat::DEPTH32F; }
+
+        std::string Formats(const RenderGraphTargetDesc& d)
+        {
+            std::string text;
+            for (uint32_t i = 0; i < d.AttachmentCount; i++)
+                text += (i ? " + " : "") + std::string(GetFramebufferFormatName(d.Attachments[i]));
+            return text;
+        }
+
+        // The attachments a viewer can show: colour 0.., then the depth (RenderGraphDebug::DepthAttachment).
+        std::vector<std::pair<uint32_t, std::string>> Attachments(const RenderGraphTargetDesc& d)
+        {
+            std::vector<std::pair<uint32_t, std::string>> out;
+            uint32_t color = 0;
+            for (uint32_t i = 0; i < d.AttachmentCount; i++)
+                if (IsDepth(d.Attachments[i]))
+                    out.push_back({ RenderGraphDebug::DepthAttachment, std::format("{} ({})", Tr("Chuqurlik"), GetFramebufferFormatName(d.Attachments[i])) });
+                else
+                {
+                    out.push_back({ color, std::format("{} {} ({})", Tr("Rang"), color, GetFramebufferFormatName(d.Attachments[i])) });
+                    color++;
+                }
+            return out;
+        }
+
+        void ApplyView(State& s)
+        {
+            if (s.Resource.empty())
+                RenderGraphDebug::ClearView();
+            else
+                RenderGraphDebug::SetView(s.Graph, s.Resource, s.Attachment, (RenderGraphDebug::ViewMode)s.Mode, s.Exposure);
+        }
+
+        // ZAMIN_EDITOR_RENDER_GRAPH_VIEW=<graph>/<target>[/<attachment: 0.. or depth>][/motion|alpha]: the viewer's choice.
+        void ViewFromEnvironment(State& s)
+        {
+            if (!s.ViewFromEnvironment)
+                return;
+            s.ViewFromEnvironment = false;
+            std::string text = std::getenv("ZAMIN_EDITOR_RENDER_GRAPH_VIEW");
+            std::vector<std::string> parts;
+            for (size_t start = 0;;)
+            {
+                const size_t slash = text.find('/', start);
+                parts.push_back(text.substr(start, slash == std::string::npos ? std::string::npos : slash - start));
+                if (slash == std::string::npos) break;
+                start = slash + 1;
+            }
+            if (parts.size() < 2)
+                return;
+            s.Graph = parts[0];
+            s.Resource = parts[1];
+            s.Attachment = parts.size() > 2 ? (parts[2] == "depth" ? RenderGraphDebug::DepthAttachment : (uint32_t)std::atoi(parts[2].c_str())) : 0;
+            if (parts.size() > 3)
+                s.Mode = parts[3] == "motion" ? (int)RenderGraphDebug::ViewMode::Motion : parts[3] == "alpha" ? (int)RenderGraphDebug::ViewMode::Alpha
+                                                                                                              : 0;
+            ApplyView(s);
+        }
+
+        void DrawPasses(const RenderGraphSnapshot& g, State& s)
+        {
+            std::vector<const RenderGraphSnapshot::Pass*> rows;
+            for (const auto& p : g.Passes)
+                if (s.ShowCulled || !p.Culled)
+                    rows.push_back(&p);
+            std::stable_sort(rows.begin(), rows.end(), [](const auto* a, const auto* b) {
+                return (a->Order < 0 ? 1 << 30 : a->Order) < (b->Order < 0 ? 1 << 30 : b->Order);
+            });
+            auto names = [&](const std::vector<uint32_t>& list) {
+                std::string text;
+                for (uint32_t r : list)
+                    if (r < g.Resources.size())
+                        text += (text.empty() ? "" : ", ") + g.Resources[r].Name;
+                return text.empty() ? std::string("-") : text;
+            };
+            const float height = std::max(140.0f, ImGui::GetContentRegionAvail().y * 0.42f);
+            if (ImGui::BeginTable("###passes", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_Resizable,
+                                  ImVec2(0, height)))
+            {
+                ImGui::TableSetupScrollFreeze(0, 1);
+                ImGui::TableSetupColumn("#", ImGuiTableColumnFlags_WidthFixed, 28);
+                ImGui::TableSetupColumn(Tr("Render o'tishi"), ImGuiTableColumnFlags_WidthStretch, 1.4f);
+                ImGui::TableSetupColumn(Tr("O'qiydi"), ImGuiTableColumnFlags_WidthStretch, 1.6f);
+                ImGui::TableSetupColumn(Tr("Yozadi"), ImGuiTableColumnFlags_WidthStretch, 1.2f);
+                ImGui::TableSetupColumn("GPU ms", ImGuiTableColumnFlags_WidthFixed, 62);
+                ImGui::TableSetupColumn("CPU ms", ImGuiTableColumnFlags_WidthFixed, 62);
+                ImGui::TableHeadersRow();
+                for (const auto* p : rows)
+                {
+                    ImGui::TableNextRow();
+                    ImGui::TableSetColumnIndex(0);
+                    if (p->Culled)
+                        ImGui::TextDisabled("-");
+                    else
+                        ImGui::Text("%d", p->Order + 1);
+                    ImGui::TableSetColumnIndex(1);
+                    if (p->Culled)
+                        ImGui::TextDisabled("%s", std::format("{}  ({})", p->Name, Tr("olib tashlangan")).c_str());
+                    else
+                        ImGui::TextUnformatted(p->Name.c_str());
+                    if (p->SideEffect && ImGui::IsItemHovered())
+                        ImGui::SetTooltip("%s", Tr("Hech kim o'qimasa ham ishlaydi (o'qib olish, debug)"));
+                    GraphLayout::RecordKey("pass/" + p->Name);
+                    ImGui::TableSetColumnIndex(2);
+                    ImGui::TextDisabled("%s", names(p->Reads).c_str());
+                    ImGui::TableSetColumnIndex(3);
+                    ImGui::TextUnformatted(names(p->Writes).c_str());
+                    ImGui::TableSetColumnIndex(4);
+                    if (!p->Culled && p->Timing.GPUSamples)
+                        ImGui::Text("%.3f", p->Timing.GPUMilliseconds);
+                    else
+                        ImGui::TextDisabled("-");
+                    ImGui::TableSetColumnIndex(5);
+                    if (!p->Culled)
+                        ImGui::Text("%.3f", p->Timing.CPUMilliseconds);
+                    else
+                        ImGui::TextDisabled("-");
+                }
+                ImGui::EndTable();
+            }
+        }
+
+        void DrawResources(const RenderGraphSnapshot& g, State& s)
+        {
+            const float height = std::max(120.0f, ImGui::GetContentRegionAvail().y * 0.4f);
+            if (ImGui::BeginTable("###targets", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_Resizable,
+                                  ImVec2(0, height)))
+            {
+                ImGui::TableSetupScrollFreeze(0, 1);
+                ImGui::TableSetupColumn(Tr("Nishon"), ImGuiTableColumnFlags_WidthStretch, 1.3f);
+                ImGui::TableSetupColumn(Tr("O'lcham"), ImGuiTableColumnFlags_WidthFixed, 78);
+                ImGui::TableSetupColumn(Tr("Format"), ImGuiTableColumnFlags_WidthStretch, 1.2f);
+                ImGui::TableSetupColumn(Tr("Framebuffer"), ImGuiTableColumnFlags_WidthFixed, 86);
+                ImGui::TableSetupColumn(Tr("Yashash"), ImGuiTableColumnFlags_WidthFixed, 60);
+                ImGui::TableSetupColumn("MiB", ImGuiTableColumnFlags_WidthFixed, 52);
+                ImGui::TableHeadersRow();
+                for (const auto& r : g.Resources)
+                {
+                    ImGui::TableNextRow();
+                    ImGui::TableSetColumnIndex(0);
+                    ImGui::PushID(r.Name.c_str());
+                    const bool selected = s.Resource == r.Name;
+                    if (ImGui::Selectable(r.Name.c_str(), selected, ImGuiSelectableFlags_SpanAllColumns))
+                    {
+                        s.Resource = r.Name;
+                        const auto list = Attachments(r.Desc);
+                        s.Attachment = list.empty() ? 0 : list.front().first;
+                        if (s.Attachment == RenderGraphDebug::DepthAttachment || r.Name.find("Velocity") == std::string::npos)
+                            s.Mode = 0;
+                        else
+                            s.Mode = (int)RenderGraphDebug::ViewMode::Motion;
+                        ApplyView(s);
+                    }
+                    GraphLayout::RecordKey("target/" + r.Name);
+                    ImGui::PopID();
+                    ImGui::TableSetColumnIndex(1);
+                    ImGui::Text("%ux%u", r.Desc.Width, r.Desc.Height);
+                    ImGui::TableSetColumnIndex(2);
+                    ImGui::TextUnformatted(Formats(r.Desc).c_str());
+                    ImGui::TableSetColumnIndex(3);
+                    if (r.Imported)
+                        ImGui::TextDisabled("%s", Tr("tashqi"));
+                    else if (r.Physical < 0)
+                        ImGui::TextDisabled("%s", Tr("yaratilmagan"));
+                    else
+                        ImGui::Text("#%d", r.Physical + 1);
+                    ImGui::TableSetColumnIndex(4);
+                    if (r.FirstPass >= 0)
+                        ImGui::Text("%d-%d", r.FirstPass + 1, r.LastPass + 1);
+                    else
+                        ImGui::TextDisabled("-");
+                    ImGui::TableSetColumnIndex(5);
+                    ImGui::Text("%.2f", double(r.Bytes) / 1048576.0);
+                }
+                ImGui::EndTable();
+            }
+        }
+
+        void DrawViewer(const RenderGraphSnapshot& g, State& s)
+        {
+            ImGui::SeparatorText(Tr(ICON_FA_EYE "  Oraliq nishonni ko'rish"));
+            const RenderGraphSnapshot::Resource* resource = nullptr;
+            for (const auto& r : g.Resources)
+                if (r.Name == s.Resource)
+                    resource = &r;
+            if (!resource)
+            {
+                ImGui::TextDisabled("%s", Tr("Ro'yxatdan nishonni tanlang: uni oxirgi yozgan o'tishdan keyingi holati shu yerda ko'rinadi"));
+                return;
+            }
+            const auto list = Attachments(resource->Desc);
+            std::string current;
+            for (const auto& [index, label] : list)
+                if (index == s.Attachment)
+                    current = label;
+            ImGui::SetNextItemWidth(180);
+            if (ImGui::BeginCombo("###attachment", current.c_str()))
+            {
+                for (const auto& [index, label] : list)
+                    if (ImGui::Selectable(label.c_str(), index == s.Attachment))
+                    {
+                        s.Attachment = index;
+                        ApplyView(s);
+                    }
+                ImGui::EndCombo();
+            }
+            GraphLayout::RecordKey("attachment");
+            ImGui::SameLine();
+            const char* modes[] = { Tr("Avtomatik"), Tr("Rang"), Tr("Alfa"), Tr("Harakat vektorlari") };
+            ImGui::SetNextItemWidth(150);
+            if (ImGui::Combo("###mode", &s.Mode, modes, IM_ARRAYSIZE(modes)))
+                ApplyView(s);
+            GraphLayout::RecordKey("mode");
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(120);
+            if (ImGui::SliderFloat("###exposure", &s.Exposure, 0.05f, 8.0f, Tr("Ekspozitsiya %.2f"), ImGuiSliderFlags_Logarithmic))
+                ApplyView(s);
+            GraphLayout::RecordKey("exposure");
+            const uint32_t texture = RenderGraphDebug::GetViewTexture();
+            const bool fresh = texture && RenderGraphDebug::GetViewGraph() == s.Graph && RenderGraphDebug::GetViewResource() == s.Resource;
+            GraphLayout::RecordValue("rendergraph/view-texture", fresh ? 1.0 : 0.0);
+            GraphLayout::RecordValue("rendergraph/view-target", s.Resource);
+            if (!fresh)
+            {
+                ImGui::TextDisabled("%s", Tr("Hali yozilmagan (keyingi kadrda ko'rinadi)"));
+                return;
+            }
+            ImGui::TextDisabled("%s", TrFormat("{}x{}, yozgan o'tish: {}", RenderGraphDebug::GetViewWidth(), RenderGraphDebug::GetViewHeight(),
+                                               RenderGraphDebug::GetViewPass())
+                                          .c_str());
+            const ImVec2 avail = ImGui::GetContentRegionAvail();
+            const float w = float(RenderGraphDebug::GetViewWidth()), h = float(RenderGraphDebug::GetViewHeight());
+            const float scale = std::max(0.05f, std::min(avail.x / std::max(1.0f, w), std::max(80.0f, avail.y - 4.0f) / std::max(1.0f, h)));
+            ImGui::Image((ImTextureID)(uintptr_t)texture, ImVec2(w * scale, h * scale), ImVec2(0, 1), ImVec2(1, 0));
+            GraphLayout::RecordKey("viewer");
+        }
+    }
+
+    bool* RenderGraphPanelOpen() { return &S().Open; }
+
+    void DrawRenderGraphPanel()
+    {
+        State& s = S();
+        RenderGraphDebug::SetCapturing(s.Open);
+        if (!s.Open)
+        {
+            if (RenderGraphDebug::HasView())
+                RenderGraphDebug::ClearView();
+            return;
+        }
+        ViewFromEnvironment(s);
+        ImGui::SetNextWindowSize(ImVec2(760, 720), ImGuiCond_FirstUseEver);
+        if (!ImGui::Begin(Tr(ICON_FA_DIAGRAM_PROJECT "  Render grafi###RenderGraph"), &s.Open))
+        {
+            ImGui::End();
+            return;
+        }
+        GraphLayout::PushScope("rendergraph");
+        const auto& snapshots = RenderGraphDebug::GetSnapshots();
+        if (snapshots.empty())
+        {
+            ImGui::TextDisabled("%s", Tr("Hali hech qanday graf ishlamadi"));
+            GraphLayout::PopScope();
+            ImGui::End();
+            return;
+        }
+        const RenderGraphSnapshot* graph = RenderGraphDebug::FindSnapshot(s.Graph);
+        if (!graph)
+        {
+            graph = &snapshots.front();
+            s.Graph = graph->Name;
+        }
+        ImGui::SetNextItemWidth(220);
+        if (ImGui::BeginCombo("###graph", s.Graph.c_str()))
+        {
+            for (const auto& g : snapshots)
+                if (ImGui::Selectable(g.Name.c_str(), g.Name == s.Graph))
+                {
+                    s.Graph = g.Name;
+                    s.Resource.clear();
+                    ApplyView(s);
+                }
+            ImGui::EndCombo();
+        }
+        GraphLayout::RecordKey("graph");
+        ImGui::SameLine();
+        ImGui::Checkbox(Tr("Olib tashlanganlarni ko'rsatish###culled"), &s.ShowCulled);
+        GraphLayout::RecordKey("show-culled");
+
+        int running = 0, culled = 0, transient = 0;
+        for (const auto& p : graph->Passes)
+            (p.Culled ? culled : running)++;
+        for (const auto& r : graph->Resources)
+            transient += !r.Imported && r.Physical >= 0;
+        const RenderTargetPool::Stats pool = RenderTargetPool::GetStats();
+        ImGui::TextUnformatted(TrFormat("{} o'tish ishladi, {} olib tashlandi  |  GPU {:.2f} ms, CPU {:.2f} ms", running, culled, graph->GPUMilliseconds,
+                                        graph->CPUMilliseconds)
+                                   .c_str());
+        ImGui::TextDisabled("%s", TrFormat("{} vaqtinchalik nishon -> {} framebuffer ({}; aliasingsiz {})  |  pul: {} framebuffer, {}", transient,
+                                           graph->PhysicalTargets, MiB(graph->TransientBytes), MiB(graph->UnaliasedBytes), pool.Framebuffers, MiB(pool.Bytes))
+                                      .c_str());
+        GraphLayout::RecordValue("rendergraph/graph-name", graph->Name);
+        GraphLayout::RecordValue("rendergraph/passes", double(running));
+        GraphLayout::RecordValue("rendergraph/culled", double(culled));
+        GraphLayout::RecordValue("rendergraph/transient", double(transient));
+        GraphLayout::RecordValue("rendergraph/physical", double(graph->PhysicalTargets));
+        GraphLayout::RecordValue("rendergraph/graphs", double(snapshots.size()));
+        double gpuTimed = 0;
+        for (const auto& p : graph->Passes)
+            gpuTimed += p.Timing.GPUSamples > 0 ? 1 : 0;
+        GraphLayout::RecordValue("rendergraph/gpu-timed-passes", gpuTimed);
+
+        ImGui::SeparatorText(Tr("O'tishlar (bajarilish tartibida)"));
+        DrawPasses(*graph, s);
+        ImGui::SeparatorText(Tr("Nishonlar"));
+        DrawResources(*graph, s);
+        DrawViewer(*graph, s);
+        GraphLayout::PopScope();
+        ImGui::End();
+    }
+}

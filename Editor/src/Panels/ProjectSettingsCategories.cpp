@@ -118,9 +118,26 @@ namespace Zamin {
                 ImGui::PopID();
             }
             // One row per setting; on / off cells toggle with a click.
-            enum Row { Shadows, Atlas, Filter, Cascades, Distance, SSAO, Bloom, FXAA, AutoExposure, Scale, Anisotropy, Textures, RowCount };
+            enum Row
+            {
+                Shadows,
+                Atlas,
+                Filter,
+                Cascades,
+                Distance,
+                SSAO,
+                Bloom,
+                FXAA,
+                AutoExposure,
+                TemporalAA,
+                Scale,
+                Anisotropy,
+                Textures,
+                RowCount
+            };
             static const char* s_RowLabels[RowCount] = { "Soyalar", "Soya atlasi", "Soya filtri", "Kaskadlar", "Soya masofasi", "SSAO", "Bloom",
-                                                         "FXAA", "Avto ekspozitsiya", "Render masshtabi", "Anizotropik filtr", "Tekstura sifati" };
+                                                         "FXAA", "Avto ekspozitsiya", "Vaqtli silliqlash (TAA)", "Render masshtabi", "Anizotropik filtr",
+                                                         "Tekstura sifati" };
             for (int row = 0; row < RowCount; row++)
             {
                 ImGui::TableNextRow();
@@ -164,6 +181,7 @@ namespace Zamin {
                             case Bloom:        flag(l.Bloom); break;
                             case FXAA:         flag(l.FXAA); break;
                             case AutoExposure: flag(l.AutoExposure); break;
+                            case TemporalAA:   flag(l.TemporalAA); break;
                             case Scale:        value(std::format("x{:.2f}", l.RenderScale)); break;
                             case Anisotropy:   value(s_AnisotropyLabels[AnisotropyIndex(l.Anisotropy)]); break;
                             case Textures:     value(s_TextureLabels[std::clamp(l.TextureQuality, 0, 3)]); break;
@@ -182,6 +200,7 @@ namespace Zamin {
                     case Bloom:        l.Bloom = !l.Bloom; break;
                     case FXAA:         l.FXAA = !l.FXAA; break;
                     case AutoExposure: l.AutoExposure = !l.AutoExposure; break;
+                    case TemporalAA:   l.TemporalAA = !l.TemporalAA; break;
                     default:           break;
                 }
                 select = toggleLevel;
@@ -244,6 +263,9 @@ namespace Zamin {
             changed |= UI::PropertyBool("Bloom", level.Bloom);
             changed |= UI::PropertyBool("FXAA", level.FXAA);
             changed |= UI::PropertyBool("Avto ekspozitsiya", level.AutoExposure);
+            changed |= UI::PropertyBool("Vaqtli silliqlash (TAA)", level.TemporalAA);
+            if (ImGui::IsItemHovered())
+                UI::Tooltip("Sahna yoqqan vaqtli silliqlash (TAA) va TAA bilan kattalashtirish shu darajada ishlaydimi");
             changed |= PropertySliderFloat(Tr("Render masshtabi"), level.RenderScale, QualityLevel::MinScale, QualityLevel::MaxScale, "x%.2f");
             if (ImGui::IsItemHovered())
                 UI::Tooltip("Sahnaning render masshtabiga ko'paytiriladi (natija 0.5 .. 2 oralig'ida): 0.75 - tezroq, xiraroq");

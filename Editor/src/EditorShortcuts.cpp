@@ -2,6 +2,7 @@
 // keys pressed each frame dispatched through it, and the shortcuts window (Help > Keyboard
 // shortcuts) that lists, searches and rebinds them.
 #include "EditorLayer.h"
+#include "Panels/TextureResidencyPanel.h"
 #include "UI.h"
 #include "Zamin/ImGui/KeyChordPress.h"
 
@@ -142,9 +143,10 @@ namespace Zamin {
         m_Shortcuts.Bind(E::SaveScene, [save]() { save(false); });
         m_Shortcuts.Bind(E::SaveSceneAs, [save]() { save(true); });
         m_Shortcuts.Bind(E::OpenProject, [this]() { OpenProjectDialog(); });
-        m_Shortcuts.Bind(E::Undo, [this, clipUndo]() { clipUndo() ? (void)m_AnimationPanel.Undo() : Undo(); });
-        m_Shortcuts.Bind(E::Redo, [this, clipUndo]() { clipUndo() ? (void)m_AnimationPanel.Redo() : Redo(); });
-        m_Shortcuts.Bind(E::RedoAlt, [this, clipUndo]() { clipUndo() ? (void)m_AnimationPanel.Redo() : Redo(); });
+        // The Texture Residency panel has its own history (texture import settings): its Ctrl+Z / Ctrl+Y while it has focus.
+        m_Shortcuts.Bind(E::Undo, [this, clipUndo]() { TextureResidencyPanelFocused() ? (void)UndoTextureImport() : clipUndo() ? (void)m_AnimationPanel.Undo() : Undo(); });
+        m_Shortcuts.Bind(E::Redo, [this, clipUndo]() { TextureResidencyPanelFocused() ? (void)RedoTextureImport() : clipUndo() ? (void)m_AnimationPanel.Redo() : Redo(); });
+        m_Shortcuts.Bind(E::RedoAlt, [this, clipUndo]() { TextureResidencyPanelFocused() ? (void)RedoTextureImport() : clipUndo() ? (void)m_AnimationPanel.Redo() : Redo(); });
         m_Shortcuts.Bind(E::UndoHistory, [this]() {
             m_ShowUndoHistory = !m_ShowUndoHistory;
             m_UndoHistoryScroll = true;

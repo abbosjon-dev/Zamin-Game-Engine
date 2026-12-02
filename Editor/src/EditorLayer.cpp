@@ -5,6 +5,8 @@
 #include "EditorSmokeTest.h"
 #include "Panels/WorldStreamingPanel.h"
 #include "Panels/WorldPartitionPanel.h"
+#include "Panels/TextureResidencyPanel.h"
+#include <Zamin/Renderer/TextureStreaming.h>
 #include <Zamin/Scene/WorldPartition.h>
 #include "Panels/NetworkPanel.h"
 #include "Panels/PluginsPanel.h"
@@ -6538,6 +6540,7 @@ namespace Zamin {
             }
             if (changed.ProjectChanged) SaveProjectSettingsNow();
         }
+        if (DrawTextureResidencyPanel().ProjectChanged) SaveProjectSettingsNow();
         DrawNetworkPanel();
         {
             // Plugins: the Plugins window and the loaded plugins' own panels.
@@ -6865,6 +6868,7 @@ namespace Zamin {
             ImGui::MenuItem(Tr("Map tayyorlash (Terrain)"), nullptr, &m_ShowTerrain);
             ImGui::MenuItem("World Streaming", nullptr, WorldStreamingPanelOpen());
             ImGui::MenuItem(Tr(ICON_FA_BORDER_ALL "  Dunyo (kataklar)"), nullptr, WorldPartitionPanelOpen());
+            ImGui::MenuItem(ICON_FA_IMAGES "  Texture Residency", nullptr, TextureResidencyPanelOpen());
             ImGui::MenuItem(Tr(ICON_FA_CIRCLE_NODES "  Tarmoq"), nullptr, NetworkPanelOpen());
             ImGui::MenuItem(ICON_FA_CUBES "  Plugins", nullptr, PluginsPanelOpen(), hasProject);
             if (ImGui::MenuItem(Tr(ICON_FA_CLOCK_ROTATE_LEFT "  Undo tarixi"), ShortcutLabel(EditorShortcut::UndoHistory), &m_ShowUndoHistory) && m_ShowUndoHistory)
@@ -7488,6 +7492,13 @@ namespace Zamin {
                 if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
                     ImGui::SetTooltip("%s", Tr(s_DebugViews[i].Tooltip));
             }
+            ImGui::SeparatorText(ICON_FA_IMAGES "  Textures");
+            bool mips = TextureStreaming::IsDebugView();
+            if (ImGui::Checkbox("Mip levels (texture residency)###texture-mips", &mips))
+                TextureStreaming::SetDebugView(mips);
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
+                ImGui::SetTooltip("Streamed textures draw as a colour: green at the wanted mip, blue finer, yellow one mip coarser, red two or "
+                                  "more coarser (the budget or streaming in), grey not streamed (Window > Texture Residency)");
             ImGui::SeparatorText(Tr(ICON_FA_DRAW_POLYGON "  Wireframe"));
             auto wireOption = [&](const char* label, WireframeMode mode, const char* tooltip) {
                 if (ImGui::RadioButton(label, m_Wireframe == mode))

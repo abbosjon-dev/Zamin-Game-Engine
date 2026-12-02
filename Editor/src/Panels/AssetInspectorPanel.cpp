@@ -1,5 +1,7 @@
 #include "Zamin/Scripting/Visual/VisualGraph.h"
 #include "AssetInspectorPanel.h"
+#include "TextureResidencyPanel.h"
+#include <Zamin/Asset/ImportSettingsHistory.h>
 #include "ContentBrowserPanel.h"
 #include "SceneHierarchyPanel.h"
 #include "../AssetUsageCache.h"
@@ -86,6 +88,10 @@ namespace Zamin {
             case ImageFormat::RGB8:    return "RGB8";
             case ImageFormat::RGBA8:   return "RGBA8";
             case ImageFormat::RGBA32F: return "RGBA32F";
+            case ImageFormat::BC1:     return "BC1";
+            case ImageFormat::BC3:     return "BC3";
+            case ImageFormat::BC4:     return "BC4";
+            case ImageFormat::BC5:     return "BC5";
             default:                   return "?";
         }
     }
@@ -365,6 +371,7 @@ namespace Zamin {
         if (!meta)
             return false;
         AssetImportSettings import = meta->Import; // keys of other tools stay
+        const AssetImportSettings before = meta->Import;
         if (edits.Type == AssetType::Texture)
             AssetImporter::WriteTextureSettings(edits.Texture, import);
         else if (edits.Type == AssetType::Model)
@@ -377,6 +384,9 @@ namespace Zamin {
         fs::path file = registry->ToFileSystemPath(meta->RelativePath);
         if (!registry->SetImportSettings(meta->Handle, import))
             return false;
+        // Texture import settings are undoable (the Texture Residency panel's history: Undo / Redo there).
+        if (edits.Type == AssetType::Texture)
+            TextureImportHistory().Push({ name, before, import, std::format("{}: import settings", fs::path(name).filename().string()) });
 
         // Imported again right away: every texture / model object made from the file updates in
         // place (the watcher's event for the .zmeta then finds nothing new).
@@ -1026,6 +1036,12 @@ namespace Zamin {
                 UI::PropertyLabel("Video xotira", "Taxminiy: barcha mip darajalari bilan.");
                 ImGui::TextUnformatted(AssetFiles::FormatSize(AssetInfo::EstimateTextureMemory(spec.Width, spec.Height,
                                                                                               BytesPerPixel(spec.Format), spec.GenerateMips)).c_str());
+                if (texture->GetStreamIndex() >= 0)
+                {
+                    UI::PropertyLabel("Resident", "Texture residency: the mip level its GPU object starts at now and its exact bytes "
+                                                  "(Window > Texture Residency).");
+                    ImGui::Text("mip %u  |  %s", texture->GetResidentMip(), AssetFiles::FormatSize(texture->GetResidentBytes()).c_str());
+                }
             }
             if (environment)
             {
@@ -1097,6 +1113,26 @@ namespace Zamin {
             UI::PropertyLabel("sRGB (rang)", "Rasm ranglari sRGB'da saqlangan (fotolar, sprite, albedo / emissive). "
                                              "Ma'lumot teksturalari (maska, lookup) uchun o'chiring - qiymatlar o'zgarmay ishlatiladi.");
             ImGui::Checkbox("##srgb", &m_TextureEdit.SRGB);
+
+            const uint32_t sizes[] = { 0, 4096, 2048, 1024, 512, 256, 128, 64, 32 };
+            const char* sizeNames[] = { "No limit", "4096", "2048", "1024", "512", "256", "128", "64", "32" };
+            int sizeIndex = 0;
+            for (int i = 0; i < IM_ARRAYSIZE(sizes); i++)
+                if (sizes[i] == m_TextureEdit.MaxSize) sizeIndex = i;
+            UI::PropertyLabel("Max size", "The largest size the texture is ever resident and cooked at: larger mip levels are never loaded.");
+            if (ImGui::Combo("##maxsize", &sizeIndex, sizeNames, IM_ARRAYSIZE(sizeNames)))
+                m_TextureEdit.MaxSize = sizes[sizeIndex];
+            const TextureCompression compressions[] = { TextureCompression::Auto, TextureCompression::None, TextureCompression::BC1, TextureCompression::BC3,
+                                                        TextureCompression::BC4, TextureCompression::BC5 };
+            int compression = (int)(std::find(std::begin(compressions), std::end(compressions), m_TextureEdit.Compression) - std::begin(compressions));
+            const char* compressionNames[6];
+            for (int i = 0; i < 6; i++) compressionNames[i] = AssetImporter::GetCompressionName(compressions[i]);
+            UI::PropertyLabel("Compression", "What the export cooks: Auto - BC1 opaque, BC3 with alpha, BC4 one channel (mip-mapped, linear "
+                                             "textures); None - lossless.");
+            if (ImGui::Combo("##compression", &compression, compressionNames, 6))
+                m_TextureEdit.Compression = compressions[compression];
+            UI::PropertyLabel("Streaming", "Mip streaming within the project's texture budget: small mips first, larger ones by on-screen size.");
+            ImGui::Checkbox("##streaming", &m_TextureEdit.Streaming);
             UI::EndPropertyGrid();
         }
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));

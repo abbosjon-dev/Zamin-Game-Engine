@@ -266,6 +266,15 @@ namespace Zamin {
             }
             if (ImGui::IsItemHovered())
                 UI::Tooltip("Eng katta mip darajalari tashlab ketiladi: 1/2 - teksturalar ikki baravar kichik o'lchamda o'qiladi");
+            int budget = level.TextureBudgetMiB;
+            if (UI::PropertyInt("Texture budget (MiB)", budget))
+            {
+                level.TextureBudgetMiB = std::clamp(budget, 0, QualityLevel::MaxTextureBudgetMiB);
+                changed = true;
+            }
+            if (ImGui::IsItemHovered())
+                UI::Tooltip("Texture residency: textures stream their mip levels by on-screen size and stay within this many MiB "
+                            "(the least-needed drop mips first; the smallest mips always stay). 0: no budget - textures load whole.");
             UI::EndPropertyGrid();
         }
 

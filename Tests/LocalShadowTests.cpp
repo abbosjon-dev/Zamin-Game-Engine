@@ -48,6 +48,7 @@ namespace {
     }
 }
 
+// ------------------------------------------------------------------ local light shadows: budget, atlas, cache
 TEST(LocalShadowsSelectTheBestLightsWithinTheBudget)
 {
     // Twenty lights along a line from the camera, every third hidden, one with no priority, one far but important.

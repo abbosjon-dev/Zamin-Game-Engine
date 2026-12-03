@@ -1,7 +1,9 @@
 #include <Zamin/Zamin.h>
 #include <Zamin/Editor/EditorLanguage.h>
 #include <Zamin/ImGui/Icons.h>
-#include <Zamin/ImGui/KeyChordPress.h>
+#if __has_include(<imgui.h>)
+    #include <Zamin/ImGui/KeyChordPress.h>
+#endif
 #include "TestAssertions.h"
 #include <algorithm>
 #include <array>
@@ -523,6 +525,7 @@ TEST(ShortcutRegistryLookup)
     CHECK(found("konsol nusxa").size() == 1);
 }
 
+#if __has_include(<imgui.h>) // (a build without ImGui - ZAMIN_WITH_IMGUI off - has no key chord trail)
 // A chord reads the modifiers held when its key went down, not those after the frame's events: xdotool (and a quick
 // Ctrl+S on a slow frame) lets go of Ctrl in the same frame right after the S (Zamin/ImGui/KeyChordPress.h).
 TEST(KeyChordAtPress)
@@ -598,6 +601,7 @@ TEST(KeyChordAtPress)
     ImGui::DestroyContext(context);
     ImGui::SetCurrentContext(previous);
 }
+#endif
 
 TEST(RecentFilesMRU)
 {

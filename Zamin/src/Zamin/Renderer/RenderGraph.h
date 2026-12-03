@@ -87,6 +87,56 @@ namespace Zamin {
         bool operator==(const RenderGraphBufferDesc&) const = default;
     };
 
+    /// What a pass is: graphics (draws into targets, the default) or compute (dispatches compute shaders that read and
+    /// write buffers and images; shown as such in the Render Graph window).
+    enum class RenderGraphPassKind : uint8_t
+    {
+        Graphics = 0,
+        Compute,
+    };
+
+    /// How a pass touches a resource: which of the GPU's paths read or write its data. The graph uses it for the memory
+    /// barriers between passes: data a shader stored (Storage / Image: shader storage buffers, image stores - not
+    /// ordered with the rest of the pipeline) is made visible to the later passes that use it, through the paths they
+    /// declare (one glMemoryBarrier right after the storing pass with the bits of every such use). A combination of flags.
+    enum class RenderGraphUsage : uint16_t
+    {
+        Default = 0,          ///< graphics: Attachment | Texture (a target), Texture | Vertex | Index | Indirect | Uniform | Transfer (a buffer); compute: Storage | Image | Texture | Uniform
+        Attachment = 1 << 0,  ///< a framebuffer attachment (draws, clears, blits)
+        Texture = 1 << 1,     ///< sampled or fetched by a shader (textures, buffer textures)
+        Storage = 1 << 2,     ///< a shader storage buffer (read and written by shaders: incoherent)
+        Image = 1 << 3,       ///< image load / store (incoherent)
+        Uniform = 1 << 4,     ///< a uniform buffer
+        Indirect = 1 << 5,    ///< draw / dispatch indirect commands
+        Vertex = 1 << 6,      ///< vertex attributes (instance data)
+        Index = 1 << 7,       ///< an index buffer
+        Transfer = 1 << 8,    ///< uploads, copies and readbacks (glBufferSubData, glGetBufferSubData, pixel buffers)
+    };
+    constexpr RenderGraphUsage operator|(RenderGraphUsage a, RenderGraphUsage b) { return RenderGraphUsage(uint16_t(a) | uint16_t(b)); }
+    constexpr RenderGraphUsage operator&(RenderGraphUsage a, RenderGraphUsage b) { return RenderGraphUsage(uint16_t(a) & uint16_t(b)); }
+    constexpr bool Any(RenderGraphUsage usage) { return usage != RenderGraphUsage::Default; }
+
+    /// The memory barriers a pass waits for (the graph's own bits; RenderGraph::ToGLBarrierBits makes glMemoryBarrier's).
+    enum RenderGraphBarrier : uint32_t
+    {
+        RenderGraphBarrier_None = 0,
+        RenderGraphBarrier_Storage = 1u << 0,       ///< GL_SHADER_STORAGE_BARRIER_BIT
+        RenderGraphBarrier_Image = 1u << 1,         ///< GL_SHADER_IMAGE_ACCESS_BARRIER_BIT
+        RenderGraphBarrier_TextureFetch = 1u << 2,  ///< GL_TEXTURE_FETCH_BARRIER_BIT
+        RenderGraphBarrier_Uniform = 1u << 3,       ///< GL_UNIFORM_BARRIER_BIT
+        RenderGraphBarrier_Command = 1u << 4,       ///< GL_COMMAND_BARRIER_BIT
+        RenderGraphBarrier_VertexAttrib = 1u << 5,  ///< GL_VERTEX_ATTRIB_ARRAY_BARRIER_BIT
+        RenderGraphBarrier_ElementArray = 1u << 6,  ///< GL_ELEMENT_ARRAY_BARRIER_BIT
+        RenderGraphBarrier_BufferUpdate = 1u << 7,  ///< GL_BUFFER_UPDATE_BARRIER_BIT
+        RenderGraphBarrier_PixelBuffer = 1u << 8,   ///< GL_PIXEL_BUFFER_BARRIER_BIT
+        RenderGraphBarrier_TextureUpdate = 1u << 9, ///< GL_TEXTURE_UPDATE_BARRIER_BIT
+        RenderGraphBarrier_Framebuffer = 1u << 10,  ///< GL_FRAMEBUFFER_BARRIER_BIT
+    };
+    /// The barrier bits a use of data stored by a shader needs (a usage's flags, Default resolved first).
+    uint32_t GetRenderGraphBarrierBits(RenderGraphUsage usage);
+    /// Short names of barrier bits ("storage, texture fetch"; "-" for none).
+    std::string GetRenderGraphBarrierNames(uint32_t barriers);
+
     class RenderGraph;
     class RenderGraphContext;
     struct RenderGraphBufferObject;
@@ -168,6 +218,12 @@ namespace Zamin {
         RenderGraphResource Write(RenderGraphResource resource);
         /// The pass adds to what is there (blending, depth testing against earlier passes): a read and a write.
         RenderGraphResource ReadWrite(RenderGraphResource resource);
+        /// The same with how the pass touches it (the barriers: see RenderGraphUsage). Default: the pass kind's.
+        RenderGraphResource Read(RenderGraphResource resource, RenderGraphUsage usage);
+        RenderGraphResource Write(RenderGraphResource resource, RenderGraphUsage usage);
+        RenderGraphResource ReadWrite(RenderGraphResource resource, RenderGraphUsage usage);
+        /// Whether the pass being declared is a compute pass (AddComputePass).
+        bool IsCompute() const;
         /// An explicit order: this pass runs after `pass` (whatever they touch).
         void After(RenderGraphPass pass);
         /// The pass is never culled, even when nothing reads what it writes (a readback, a debug capture).
@@ -234,6 +290,8 @@ namespace Zamin {
             std::string Name;
             bool Culled = false;
             bool SideEffect = false;
+            bool Compute = false;                 ///< a compute pass (AddComputePass)
+            uint32_t Barriers = 0;                ///< RenderGraphBarrier bits of the memory barrier right after it
             int Order = -1;                       ///< position in the execution order (-1 culled)
             std::vector<uint32_t> Reads, Writes;  ///< resource indices
             RenderGraphPassTiming Timing;
@@ -257,6 +315,8 @@ namespace Zamin {
         uint32_t PhysicalBuffers = 0;             ///< GL buffers the transient buffers needed
         uint64_t TransientBytes = 0;              ///< bytes of those framebuffers and buffers
         uint64_t UnaliasedBytes = 0;              ///< what the transient targets and buffers would take one each
+        uint32_t ComputePasses = 0;               ///< running compute passes
+        uint32_t BarrierPasses = 0;               ///< running passes followed by a memory barrier
         double GPUMilliseconds = 0.0, CPUMilliseconds = 0.0; ///< the passes' sum
     };
 
@@ -309,7 +369,24 @@ namespace Zamin {
         template<typename Setup, typename Execute>
         RenderGraphPass AddPass(std::string_view name, Setup&& setup, Execute&& execute)
         {
+            return AddPassOfKind(RenderGraphPassKind::Graphics, name, std::forward<Setup>(setup), std::forward<Execute>(execute));
+        }
+
+        /// Adds a compute pass: like AddPass, but its work dispatches compute shaders over the buffers and images it
+        /// declares (their default usage: Storage | Image | Texture | Uniform). The graph puts the memory barrier after
+        /// it for the passes that use what it stored (glMemoryBarrier with the bits of their declared usages) - the
+        /// pass's own dispatches only need barriers between each other.
+        template<typename Setup, typename Execute>
+        RenderGraphPass AddComputePass(std::string_view name, Setup&& setup, Execute&& execute)
+        {
+            return AddPassOfKind(RenderGraphPassKind::Compute, name, std::forward<Setup>(setup), std::forward<Execute>(execute));
+        }
+
+        template<typename Setup, typename Execute>
+        RenderGraphPass AddPassOfKind(RenderGraphPassKind kind, std::string_view name, Setup&& setup, Execute&& execute)
+        {
             const uint32_t index = NewPass(name);
+            m_Passes[index].Kind = kind;
             RenderGraphBuilder builder(*this, index);
             setup(builder);
             m_Passes[index].Run.Assign(std::forward<Execute>(execute));
@@ -346,6 +423,14 @@ namespace Zamin {
         /// The running passes in execution order.
         const std::vector<uint32_t>& GetOrder() const { return m_Order; }
         bool IsCulled(RenderGraphPass pass) const;
+        RenderGraphPassKind GetPassKind(RenderGraphPass pass) const;
+        /// The RenderGraphBarrier bits of the memory barrier Compile put right after a pass (it stored data through a
+        /// shader that later passes use: the bits of their uses; 0: none).
+        uint32_t GetBarriers(RenderGraphPass pass) const;
+        /// glMemoryBarrier's bits for RenderGraphBarrier bits.
+        static uint32_t ToGLBarrierBits(uint32_t barriers);
+        /// Memory barriers issued by graphs since start (tests, statistics).
+        static uint64_t GetBarrierCounter();
         /// A transient target's pooled framebuffer slot (equal numbers: aliased), a transient buffer's pooled buffer slot
         /// (numbered on their own), -1 for imported or unused resources.
         int GetPhysicalIndex(RenderGraphResource resource) const;
@@ -394,6 +479,7 @@ namespace Zamin {
         {
             uint32_t Resource;
             bool Read, Write;
+            uint16_t ReadUsage = 0, WriteUsage = 0; // RenderGraphUsage flags (0: the pass kind's default)
         };
         struct PassData
         {
@@ -401,10 +487,12 @@ namespace Zamin {
             std::vector<Access> Accesses;
             std::vector<uint32_t> ExplicitAfter;
             RenderGraphExecuteFunction Run;
+            RenderGraphPassKind Kind = RenderGraphPassKind::Graphics;
             bool SideEffect = false;
             // compile results
             bool Culled = false;
             int Order = -1;
+            uint32_t Barriers = 0;
         };
         struct ResourceData
         {
@@ -429,7 +517,9 @@ namespace Zamin {
         uint32_t NewPass(std::string_view name);
         void* AllocateBytes(size_t size, size_t alignment);
         uint32_t NewResource(std::string_view name, ResourceKind kind);
-        void AddAccess(uint32_t pass, uint32_t resource, bool read, bool write);
+        void AddAccess(uint32_t pass, uint32_t resource, bool read, bool write, RenderGraphUsage usage = RenderGraphUsage::Default);
+        RenderGraphUsage ResolveUsage(const PassData& pass, uint32_t resource, uint16_t usage, bool write) const;
+        void PlanBarriers();
         bool Fail(std::string error);
         void CaptureDebug(uint32_t resource, uint32_t pass);
 
@@ -461,6 +551,7 @@ namespace Zamin {
         };
         std::vector<PhysicalBufferSlot> m_PhysicalBuffers;
         std::vector<uint32_t> m_SortScratch;
+        std::vector<int> m_Writer;                // barrier planning: per resource the pass whose shader stored it last (-1: none)
 
         // execution
         uint32_t m_BoundFramebuffer = 0;

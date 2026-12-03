@@ -369,6 +369,86 @@ TEST(RenderGraphBufferResourcesOrderCullAndAlias)
     CHECK(std::string(GetBufferFormatName(RenderGraphBufferFormat::RGBA32UI)) == "RGBA32UI");
 }
 
+TEST(RenderGraphComputePassesGetMemoryBarriersForTheirReaders)
+{
+    // The light cluster build: an upload, a compute pass storing the records and indices (incoherent), then the mesh
+    // passes fetching them through a buffer texture. One barrier right after the compute pass, with the bits of every
+    // later use; the upload (coherent) gets none.
+    RenderGraph graph("Test");
+    RenderGraphResource scene = graph.Import("Scene", nullptr);
+    RenderGraphResource clusters = graph.CreateBuffer("Light clusters", { 64 * 1024, RenderGraphBufferFormat::RGBA32UI });
+    RenderGraphResource input = graph.CreateBuffer("Light cluster input", { 4096, RenderGraphBufferFormat::None });
+    bool sawCompute = false, sawGraphics = true;
+    graph.AddPass("Light clusters", [&](RenderGraphBuilder& b) { sawGraphics = !b.IsCompute(); b.Write(clusters); }, None);
+    const RenderGraphPass build = graph.AddComputePass("Light cluster build", [&](RenderGraphBuilder& b) {
+        sawCompute = b.IsCompute();
+        b.Write(input, RenderGraphUsage::Transfer | RenderGraphUsage::Storage);
+        b.ReadWrite(clusters, RenderGraphUsage::Storage);
+    }, None);
+    graph.AddPass("Opaque", [&](RenderGraphBuilder& b) { b.Read(clusters, RenderGraphUsage::Texture); b.ReadWrite(scene); }, None);
+    graph.AddPass("Transparent", [&](RenderGraphBuilder& b) { b.Read(clusters, RenderGraphUsage::Texture | RenderGraphUsage::Uniform); b.ReadWrite(scene); }, None);
+    CHECK(graph.Compile());
+    CHECK(sawCompute && sawGraphics);
+    CHECK((Order(graph) == std::vector<std::string>{ "Light clusters", "Light cluster build", "Opaque", "Transparent" }));
+    CHECK(graph.GetPassKind(build) == RenderGraphPassKind::Compute && graph.GetPassKind(graph.FindPass("Opaque")) == RenderGraphPassKind::Graphics);
+    CHECK(graph.GetBarriers(graph.FindPass("Light clusters")) == 0);
+    CHECK(graph.GetBarriers(graph.FindPass("Opaque")) == 0 && graph.GetBarriers(graph.FindPass("Transparent")) == 0);
+    // Both readers' bits; the buffers still hold stored data at the end: the next frame's upload into the pooled buffer.
+    CHECK(graph.GetBarriers(build) == (RenderGraphBarrier_TextureFetch | RenderGraphBarrier_Uniform | RenderGraphBarrier_BufferUpdate));
+    CHECK(GetRenderGraphBarrierNames(graph.GetBarriers(build)) == "texture fetch, uniform, buffer update");
+    CHECK(GetRenderGraphBarrierNames(0) == "-");
+    RenderGraphSnapshot snapshot;
+    graph.FillSnapshot(snapshot);
+    CHECK(snapshot.ComputePasses == 1 && snapshot.BarrierPasses == 1);
+    CHECK(snapshot.Passes[build.Index].Compute && snapshot.Passes[build.Index].Barriers == graph.GetBarriers(build));
+    CHECK(!snapshot.Passes[graph.FindPass("Opaque").Index].Compute);
+
+    // Foliage culling: a compute pass storing the instances and indirect commands into an imported buffer the shadow and
+    // opaque passes draw from (vertex attributes, indirect commands). A later coherent write (an upload) ends what the
+    // barrier covers: a read after it (the texture fetch of the overlay) adds nothing.
+    RenderGraph foliage("Test");
+    RenderGraphResource target = foliage.Import("Scene", nullptr);
+    RenderGraphResource instances = foliage.ImportBuffer("Foliage instances", 0, 0, {});
+    const RenderGraphPass cull = foliage.AddComputePass("Foliage culling", [&](RenderGraphBuilder& b) { b.Write(instances, RenderGraphUsage::Storage); }, None);
+    foliage.AddPass("Shadows", [&](RenderGraphBuilder& b) { b.Read(instances, RenderGraphUsage::Vertex | RenderGraphUsage::Indirect); b.ReadWrite(target); }, None);
+    foliage.AddPass("Opaque", [&](RenderGraphBuilder& b) { b.Read(instances, RenderGraphUsage::Vertex); b.ReadWrite(target); }, None);
+    foliage.AddPass("Refill", [&](RenderGraphBuilder& b) { b.Write(instances, RenderGraphUsage::Transfer); }, None);
+    foliage.AddPass("Overlay", [&](RenderGraphBuilder& b) { b.Read(instances, RenderGraphUsage::Texture); b.ReadWrite(target); }, None);
+    CHECK(foliage.Compile());
+    // (The refill's upload is a use too: it may not overwrite the stored data before the store is done - transfer bits.)
+    CHECK(foliage.GetBarriers(cull) == (RenderGraphBarrier_VertexAttrib | RenderGraphBarrier_Command | RenderGraphBarrier_BufferUpdate |
+                                        RenderGraphBarrier_PixelBuffer | RenderGraphBarrier_TextureUpdate));
+    for (const char* name : { "Shadows", "Opaque", "Refill", "Overlay" })
+        CHECK(foliage.GetBarriers(foliage.FindPass(name)) == 0);
+
+    // The defaults: a compute pass stores (storage, image) and reads every way a shader can; graphics passes never
+    // store. Compute after compute: the reader's bits on the writer; an imported result left stored: an upload's and a
+    // shader's next read.
+    RenderGraph chain("Test");
+    RenderGraphResource out = chain.ImportBuffer("Result", 0, 0, {});
+    RenderGraphResource middle = chain.CreateBuffer("Middle", { 4096, RenderGraphBufferFormat::None });
+    const RenderGraphPass a = chain.AddComputePass("A", [&](RenderGraphBuilder& b) { b.Write(middle); }, None);
+    const RenderGraphPass c = chain.AddComputePass("B", [&](RenderGraphBuilder& b) { b.Read(middle); b.Write(out); }, None);
+    CHECK(chain.Compile());
+    CHECK(chain.GetBarriers(a) == (RenderGraphBarrier_Storage | RenderGraphBarrier_Image | RenderGraphBarrier_TextureFetch | RenderGraphBarrier_Uniform |
+                                   RenderGraphBarrier_BufferUpdate));
+    CHECK(chain.GetBarriers(c) == (RenderGraphBarrier_BufferUpdate | RenderGraphBarrier_Storage));
+    CHECK(GetRenderGraphBarrierBits(RenderGraphUsage::Indirect | RenderGraphUsage::Index) == (RenderGraphBarrier_Command | RenderGraphBarrier_ElementArray));
+    CHECK(GetRenderGraphBarrierBits(RenderGraphUsage::Attachment) == RenderGraphBarrier_Framebuffer);
+
+    // Only graphics passes: no barrier anywhere (the graph never calls glMemoryBarrier for them).
+    RenderGraph plain("Test");
+    RenderGraphResource o = plain.Import("Output", nullptr);
+    RenderGraphResource t = plain.CreateTarget("T", HDR());
+    RenderGraphResource buf = plain.CreateBuffer("Buf", { 4096, RenderGraphBufferFormat::RGBA32UI });
+    plain.AddPass("Make", [&](RenderGraphBuilder& b) { b.Write(t); b.Write(buf); }, None);
+    plain.AddPass("Use", [&](RenderGraphBuilder& b) { b.Read(t); b.Read(buf); b.Write(o); }, None);
+    CHECK(plain.Compile());
+    RenderGraphSnapshot none;
+    plain.FillSnapshot(none);
+    CHECK(none.ComputePasses == 0 && none.BarrierPasses == 0);
+}
+
 // ------------------------------------------------------------------ temporal anti-aliasing: CPU side
 TEST(TemporalAAJitterIsALowDiscrepancySequenceInsideThePixel)
 {

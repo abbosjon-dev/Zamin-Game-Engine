@@ -17,6 +17,7 @@ namespace Zamin {
 
     namespace {
         uint64_t s_FrameCounter = 0;
+        uint64_t s_BarrierCounter = 0;
         bool s_RendererShutDown = false; // graphs kept past the renderer (and its GL context) delete no GL objects
         const std::string s_Empty;
 
@@ -118,6 +119,60 @@ namespace Zamin {
         return size;
     }
 
+    // ------------------------------------------------------------------ barriers
+
+    uint32_t GetRenderGraphBarrierBits(RenderGraphUsage usage)
+    {
+        const uint16_t u = uint16_t(usage);
+        uint32_t bits = 0;
+        if (u & uint16_t(RenderGraphUsage::Attachment)) bits |= RenderGraphBarrier_Framebuffer;
+        if (u & uint16_t(RenderGraphUsage::Texture)) bits |= RenderGraphBarrier_TextureFetch;
+        if (u & uint16_t(RenderGraphUsage::Storage)) bits |= RenderGraphBarrier_Storage;
+        if (u & uint16_t(RenderGraphUsage::Image)) bits |= RenderGraphBarrier_Image;
+        if (u & uint16_t(RenderGraphUsage::Uniform)) bits |= RenderGraphBarrier_Uniform;
+        if (u & uint16_t(RenderGraphUsage::Indirect)) bits |= RenderGraphBarrier_Command;
+        if (u & uint16_t(RenderGraphUsage::Vertex)) bits |= RenderGraphBarrier_VertexAttrib;
+        if (u & uint16_t(RenderGraphUsage::Index)) bits |= RenderGraphBarrier_ElementArray;
+        if (u & uint16_t(RenderGraphUsage::Transfer)) bits |= RenderGraphBarrier_BufferUpdate | RenderGraphBarrier_PixelBuffer | RenderGraphBarrier_TextureUpdate;
+        return bits;
+    }
+
+    std::string GetRenderGraphBarrierNames(uint32_t barriers)
+    {
+        static constexpr std::pair<uint32_t, const char*> names[] = {
+            { RenderGraphBarrier_Storage, "storage" },           { RenderGraphBarrier_Image, "image" },
+            { RenderGraphBarrier_TextureFetch, "texture fetch" }, { RenderGraphBarrier_Uniform, "uniform" },
+            { RenderGraphBarrier_Command, "command" },           { RenderGraphBarrier_VertexAttrib, "vertex attrib" },
+            { RenderGraphBarrier_ElementArray, "element array" }, { RenderGraphBarrier_BufferUpdate, "buffer update" },
+            { RenderGraphBarrier_PixelBuffer, "pixel buffer" },  { RenderGraphBarrier_TextureUpdate, "texture update" },
+            { RenderGraphBarrier_Framebuffer, "framebuffer" },
+        };
+        std::string text;
+        for (const auto& [bit, name] : names)
+            if (barriers & bit)
+                text += (text.empty() ? "" : ", ") + std::string(name);
+        return text.empty() ? std::string("-") : text;
+    }
+
+    uint32_t RenderGraph::ToGLBarrierBits(uint32_t barriers)
+    {
+        uint32_t gl = 0;
+        if (barriers & RenderGraphBarrier_Storage) gl |= GL_SHADER_STORAGE_BARRIER_BIT;
+        if (barriers & RenderGraphBarrier_Image) gl |= GL_SHADER_IMAGE_ACCESS_BARRIER_BIT;
+        if (barriers & RenderGraphBarrier_TextureFetch) gl |= GL_TEXTURE_FETCH_BARRIER_BIT;
+        if (barriers & RenderGraphBarrier_Uniform) gl |= GL_UNIFORM_BARRIER_BIT;
+        if (barriers & RenderGraphBarrier_Command) gl |= GL_COMMAND_BARRIER_BIT;
+        if (barriers & RenderGraphBarrier_VertexAttrib) gl |= GL_VERTEX_ATTRIB_ARRAY_BARRIER_BIT;
+        if (barriers & RenderGraphBarrier_ElementArray) gl |= GL_ELEMENT_ARRAY_BARRIER_BIT;
+        if (barriers & RenderGraphBarrier_BufferUpdate) gl |= GL_BUFFER_UPDATE_BARRIER_BIT;
+        if (barriers & RenderGraphBarrier_PixelBuffer) gl |= GL_PIXEL_BUFFER_BARRIER_BIT;
+        if (barriers & RenderGraphBarrier_TextureUpdate) gl |= GL_TEXTURE_UPDATE_BARRIER_BIT;
+        if (barriers & RenderGraphBarrier_Framebuffer) gl |= GL_FRAMEBUFFER_BARRIER_BIT;
+        return gl;
+    }
+
+    uint64_t RenderGraph::GetBarrierCounter() { return s_BarrierCounter; }
+
     // ------------------------------------------------------------------ builder
 
     RenderGraphResource RenderGraphBuilder::Read(RenderGraphResource resource)
@@ -137,6 +192,26 @@ namespace Zamin {
         m_Graph.AddAccess(m_Pass, resource.Index, true, true);
         return resource;
     }
+
+    RenderGraphResource RenderGraphBuilder::Read(RenderGraphResource resource, RenderGraphUsage usage)
+    {
+        m_Graph.AddAccess(m_Pass, resource.Index, true, false, usage);
+        return resource;
+    }
+
+    RenderGraphResource RenderGraphBuilder::Write(RenderGraphResource resource, RenderGraphUsage usage)
+    {
+        m_Graph.AddAccess(m_Pass, resource.Index, false, true, usage);
+        return resource;
+    }
+
+    RenderGraphResource RenderGraphBuilder::ReadWrite(RenderGraphResource resource, RenderGraphUsage usage)
+    {
+        m_Graph.AddAccess(m_Pass, resource.Index, true, true, usage);
+        return resource;
+    }
+
+    bool RenderGraphBuilder::IsCompute() const { return m_Graph.m_Passes[m_Pass].Kind == RenderGraphPassKind::Compute; }
 
     void RenderGraphBuilder::After(RenderGraphPass pass) { m_Graph.m_Passes[m_Pass].ExplicitAfter.push_back(pass.Index); }
 
@@ -302,6 +377,8 @@ namespace Zamin {
             p.SideEffect = false;
             p.Culled = false;
             p.Order = -1;
+            p.Kind = RenderGraphPassKind::Graphics;
+            p.Barriers = 0;
         }
         for (uint32_t i = 0; i < m_ResourceCount; i++)
         {
@@ -348,6 +425,8 @@ namespace Zamin {
         p.SideEffect = false;
         p.Culled = false;
         p.Order = -1;
+        p.Kind = RenderGraphPassKind::Graphics;
+        p.Barriers = 0;
         return m_PassCount++;
     }
 
@@ -421,17 +500,73 @@ namespace Zamin {
         return { index };
     }
 
-    void RenderGraph::AddAccess(uint32_t pass, uint32_t resource, bool read, bool write)
+    void RenderGraph::AddAccess(uint32_t pass, uint32_t resource, bool read, bool write, RenderGraphUsage usage)
     {
         auto& accesses = m_Passes[pass].Accesses;
+        const uint16_t u = uint16_t(usage);
         for (Access& a : accesses)
             if (a.Resource == resource)
             {
                 a.Read |= read;
                 a.Write |= write;
+                if (read) a.ReadUsage |= u;
+                if (write) a.WriteUsage |= u;
                 return;
             }
-        accesses.push_back({ resource, read, write });
+        accesses.push_back({ resource, read, write, read ? u : uint16_t(0), write ? u : uint16_t(0) });
+    }
+
+    RenderGraphUsage RenderGraph::ResolveUsage(const PassData& pass, uint32_t resource, uint16_t usage, bool write) const
+    {
+        if (usage)
+            return RenderGraphUsage(usage);
+        if (pass.Kind == RenderGraphPassKind::Compute)
+            return write ? RenderGraphUsage::Storage | RenderGraphUsage::Image
+                         : RenderGraphUsage::Storage | RenderGraphUsage::Image | RenderGraphUsage::Texture | RenderGraphUsage::Uniform;
+        if (IsBufferKind(m_Resources[resource].Kind))
+            return write ? RenderGraphUsage::Transfer
+                         : RenderGraphUsage::Texture | RenderGraphUsage::Vertex | RenderGraphUsage::Index | RenderGraphUsage::Indirect |
+                               RenderGraphUsage::Uniform | RenderGraphUsage::Transfer;
+        return RenderGraphUsage::Attachment | RenderGraphUsage::Texture;
+    }
+
+    // The memory barriers: a pass that stores into a resource through a shader (Storage / Image) is followed by one
+    // glMemoryBarrier with the bits of every later use of what it stored (the passes after it, until something writes
+    // the resource again; a use within the pass itself is its own business). Data still in a buffer at the end of the
+    // graph gets the bits of an upload as well (the pool hands the buffer to the next frame's upload) and, imported,
+    // of a shader's next read. Right after the writer rather than before each reader: one flush however many passes
+    // read the data, before the next passes are queued (a software rasterizer finishes its queued work there).
+    void RenderGraph::PlanBarriers()
+    {
+        const uint32_t r = m_ResourceCount;
+        m_Writer.assign(r, -1);
+        constexpr uint16_t incoherent = uint16_t(RenderGraphUsage::Storage) | uint16_t(RenderGraphUsage::Image);
+        for (uint32_t p : m_Order)
+            m_Passes[p].Barriers = 0;
+        for (uint32_t p : m_Order)
+        {
+            PassData& pass = m_Passes[p];
+            for (const Access& a : pass.Accesses)
+            {
+                const int writer = m_Writer[a.Resource];
+                if (writer < 0 || writer == int(p))
+                    continue;
+                uint32_t bits = 0;
+                if (a.Read)
+                    bits |= GetRenderGraphBarrierBits(ResolveUsage(pass, a.Resource, a.ReadUsage, false));
+                if (a.Write)
+                    bits |= GetRenderGraphBarrierBits(ResolveUsage(pass, a.Resource, a.WriteUsage, true));
+                m_Passes[size_t(writer)].Barriers |= bits;
+            }
+            for (const Access& a : pass.Accesses)
+                if (a.Write)
+                    m_Writer[a.Resource] = (uint16_t(ResolveUsage(pass, a.Resource, a.WriteUsage, true)) & incoherent) ? int(p) : -1;
+        }
+        for (uint32_t i = 0; i < r; i++)
+            if (m_Writer[i] >= 0)
+                m_Passes[size_t(m_Writer[i])].Barriers |= IsTransientKind(m_Resources[i].Kind)
+                                                              ? uint32_t(RenderGraphBarrier_BufferUpdate)
+                                                              : uint32_t(RenderGraphBarrier_BufferUpdate | RenderGraphBarrier_Storage);
     }
 
     bool RenderGraph::Fail(std::string error)
@@ -675,6 +810,7 @@ namespace Zamin {
             m_PhysicalBuffers[size_t(slot)].Last = res.Last;
             res.Physical = slot;
         }
+        PlanBarriers();
         m_Compiled = true;
         return true;
     }
@@ -735,6 +871,11 @@ namespace Zamin {
             m_Timers->PassBegin(timing);
             if (pass.Run)
                 pass.Run(ctx);
+            if (pass.Barriers && glMemoryBarrier)
+            {
+                glMemoryBarrier(ToGLBarrierBits(pass.Barriers));
+                s_BarrierCounter++;
+            }
             m_Timers->PassEnd();
             const double cpu = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
             RenderGraphPassTiming& t = m_Timers->Timings[timing].Timing;
@@ -840,6 +981,16 @@ namespace Zamin {
 
     bool RenderGraph::IsCulled(RenderGraphPass pass) const { return pass.Index >= m_PassCount || m_Passes[pass.Index].Culled; }
 
+    RenderGraphPassKind RenderGraph::GetPassKind(RenderGraphPass pass) const
+    {
+        return pass.Index < m_PassCount ? m_Passes[pass.Index].Kind : RenderGraphPassKind::Graphics;
+    }
+
+    uint32_t RenderGraph::GetBarriers(RenderGraphPass pass) const
+    {
+        return pass.Index < m_PassCount && !m_Passes[pass.Index].Culled ? m_Passes[pass.Index].Barriers : 0u;
+    }
+
     int RenderGraph::GetPhysicalIndex(RenderGraphResource resource) const
     {
         return resource.Index < m_ResourceCount ? m_Resources[resource.Index].Physical : -1;
@@ -895,6 +1046,7 @@ namespace Zamin {
         out.Passes.resize(m_PassCount);
         out.Resources.resize(m_ResourceCount);
         out.GPUMilliseconds = out.CPUMilliseconds = 0.0;
+        out.ComputePasses = out.BarrierPasses = 0;
         for (uint32_t i = 0; i < m_PassCount; i++)
         {
             const PassData& p = m_Passes[i];
@@ -902,6 +1054,8 @@ namespace Zamin {
             s.Name = p.Name;
             s.Culled = p.Culled;
             s.SideEffect = p.SideEffect;
+            s.Compute = p.Kind == RenderGraphPassKind::Compute;
+            s.Barriers = p.Culled ? 0u : p.Barriers;
             s.Order = p.Order;
             s.Reads.clear();
             s.Writes.clear();
@@ -911,6 +1065,8 @@ namespace Zamin {
                 if (a.Write) s.Writes.push_back(a.Resource);
             }
             s.Timing = p.Culled ? RenderGraphPassTiming{} : GetTiming(p.Name);
+            out.ComputePasses += !p.Culled && s.Compute ? 1u : 0u;
+            out.BarrierPasses += s.Barriers ? 1u : 0u;
             out.GPUMilliseconds += s.Timing.GPUMilliseconds;
             out.CPUMilliseconds += s.Timing.CPUMilliseconds;
         }

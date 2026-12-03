@@ -35045,8 +35045,9 @@ TEST(CrashHandlerReports)
     CHECK(CrashHandler::ReadReport(file, summary));
     CHECK(summary.Application == "Sinov Player" && summary.Product == "Sinov O'yini" && summary.Version == "2.1.0");
     CHECK(summary.Reason.starts_with("SIGSEGV") && summary.LogFile == "/tmp/sinov.log" && summary.Engine.starts_with("Zamin Engine"));
-    // The handler's own frame comes first - after a sanitizer's backtrace() interceptor in a sanitizer build.
-    const size_t firstFrames = std::min<size_t>(summary.Backtrace.size(), 2);
+    // The handler's own frames come first: WriteReport, and the internal writer it calls (no symbol of its own) - after
+    // a sanitizer's backtrace() interceptor in a sanitizer build.
+    const size_t firstFrames = std::min<size_t>(summary.Backtrace.size(), 3);
     CHECK(std::any_of(summary.Backtrace.begin(), summary.Backtrace.begin() + (ptrdiff_t)firstFrames,
                       [](const std::string& line) { return line.find("Zamin::CrashHandler::WriteReport(") != std::string::npos; }));
     CHECK(!summary.LastLog.empty() && summary.LastLog.back().find("crash sinovi marker 7") != std::string::npos);

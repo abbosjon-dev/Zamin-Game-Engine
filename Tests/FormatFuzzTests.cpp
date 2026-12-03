@@ -240,10 +240,12 @@ namespace {
                 if (node.is_object() && !keys.empty())
                     node[keys[rng.Below(keys.size())]] = rng.Chance(50) ? RandomScalar(rng) : nlohmann::json::array({ RandomScalar(rng) });
                 break;
-            case 5: // nested deeper (rarely very deep)
+            case 5: // nested deeper (rarely very deep: once a document - stacked 3 000-level nestings overflowed the
+                    // harness's own copy of the tree under ASan; deeper documents are the deep probe's, as text)
             {
+                const bool veryDeep = rng.Chance(5) && Depth(root) < 64;
                 nlohmann::json inner = node;
-                for (size_t i = 0, n = rng.Chance(95) ? 1 + rng.Below(8) : 3000; i < n; i++)
+                for (size_t i = 0, n = veryDeep ? 3000 : 1 + rng.Below(8); i < n; i++)
                     inner = rng.Chance(50) ? nlohmann::json::array({ std::move(inner) }) : nlohmann::json{ { "a", std::move(inner) } };
                 node = std::move(inner);
                 break;

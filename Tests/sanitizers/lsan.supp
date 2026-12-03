@@ -35,3 +35,9 @@ leak:Zamin::OpenGLRendererAPI::DrawIndexed(
 # (run 42960033500), WorldWorkshop2D: 2 x 56 bytes, 16 vendor frames followed by
 # OpenGLRendererAPI.cpp:63, raw glDrawArrays. No allocator in this wrapper.
 leak:Zamin::OpenGLRendererAPI::DrawArrays(
+
+# The same Mesa 25.2.8 llvmpipe JIT retention for an instanced draw (P8, a 4-minute ASan player session of
+# NightCity, docs/QualityGate.md#leak-checks): 2 x 56-byte indirect calloc blocks, 18 frames of the unloaded
+# driver, then OpenGLRendererAPI.cpp:48, the raw glDrawElementsInstanced call (Renderer3D's shadow casters).
+# The wrapper binds a VAO and calls GL; it allocates nothing. Match the instanced GL call only.
+leak:Zamin::OpenGLRendererAPI::DrawIndexedInstanced(

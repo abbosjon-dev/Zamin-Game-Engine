@@ -149,6 +149,9 @@ namespace Zamin {
         // and popup opened in turn for a few frames; errors (log, OpenGL, ImGui checks) counted, exit code 1.
         void StartSmokeTest();
         std::vector<EditorSmokeStep> BuildSmokeSteps();
+        // Every window of the Window menu that has an open flag, by name (the smoke test opens each; the soak opens and
+        // closes all of them every cycle). The ImGui demo is last.
+        std::vector<std::pair<const char*, bool*>> GetWindowToggles();
         void UpdateSmokeTest(); // each frame, before the UI is drawn
         void CollectSmokeErrors();
         void RecordSmokeFailure(std::string message);

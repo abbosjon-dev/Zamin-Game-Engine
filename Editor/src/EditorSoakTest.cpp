@@ -1,6 +1,7 @@
 // The editor's long-session soak: ZAMIN_EDITOR_SOAK=<seconds> (Tests/soak.py --editor, docs/Quality.md#long-sessions).
 // One cycle of ordinary editor work is repeated until the time is up, then the editor closes itself:
-//   panels    - most windows opened together for a few frames, then put back as they were
+//   panels    - every window of the Window menu (and the extra scene views) opened together for a few frames, then
+//               put back as they were
 //   edit      - an entity moved and duplicated (two undo steps), undone, redone and undone again (the scene ends as
 //               it began)
 //   play      - Play for ZAMIN_EDITOR_SOAK_PLAY_FRAMES frames (120), Stop
@@ -12,12 +13,18 @@
 //   world     - with the World panel open (ZAMIN_EDITOR_WORLD_PARTITION=1) on a world: every cell unloaded, then
 //               every cell loaded
 //   save      - the scene saved (Ctrl+S: its cells too) and an autosave copy written
+//   reopen    - the saved scene opened again from its file: the same number of entities must come back
+//   scene     - another scene of the project opened, then the soak's own again
 // After every cycle a soak sample (ZAMIN_SOAK_FILE / the SOAK log line) with the cycle's counters. The layout file
 // gets "soak/cycle", "soak/phase" and "soak/state" values: the test follows the soak (and clicks) through them.
 #include "EditorLayer.h"
 #include "EditorSoakTest.h"
+#include "Panels/NetworkPanel.h"
+#include "Panels/PluginsPanel.h"
+#include "Panels/TextureResidencyPanel.h"
 #include "Panels/VisualGraphLayout.h"
 #include "Panels/WorldPartitionPanel.h"
+#include "Panels/WorldStreamingPanel.h"
 
 #include <Zamin/Scene/WorldPartition.h>
 #include <Zamin/Utils/FileSystem.h>
@@ -110,22 +117,37 @@ namespace Zamin {
     {
         EditorSoakTest& t = *m_SoakTest;
         std::vector<EditorSoakStep> steps;
+        // Every window of the Window menu (the smoke test's list, the world / network / plugin / residency windows and
+        // the extra scene views) opened together for a few frames, then each put back as it was.
         steps.push_back({ "panels", [this, &t] {
-                             t.SavedFlags.clear();
-                             for (bool* flag : { &m_ShowHierarchy, &m_ShowInspector, &m_ShowContentBrowser, &m_ShowConsole, &m_ShowSceneSettings,
-                                                 &m_ShowScenes, &m_ShowStats, &m_ShowSceneStatistics, &m_ShowProfiler, &m_ShowAudioMixer,
-                                                 &m_ShowAnimation, &m_ShowUndoHistory, &m_ShowSpriteEditor, &m_ShowBuildOutput, &m_ShowLayouts })
-                             {
-                                 t.SavedFlags.emplace_back(flag, *flag);
-                                 *flag = true;
-                             }
-                         },
-                          [&t] {
-                              for (auto& [flag, value] : t.SavedFlags)
-                                  *flag = value;
-                              t.SavedFlags.clear();
-                          },
-                          {}, 8 });
+            t.SavedFlags.clear();
+            std::vector<bool*> flags;
+            for (const auto& [name, flag] : GetWindowToggles())
+                if (flag != &m_ShowImGuiDemo)
+                    flags.push_back(flag);
+            for (bool* flag : { &m_ShowVisualScriptProfiler, PluginsPanelOpen(), NetworkPanelOpen(), WorldStreamingPanelOpen(),
+                                TextureResidencyPanelOpen(), WorldPartitionPanelOpen() })
+                flags.push_back(flag);
+            for (bool* flag : flags)
+            {
+                t.SavedFlags.emplace_back(flag, *flag);
+                *flag = true;
+            }
+            t.SavedViews.clear();
+            for (int i = 0; i < SceneViewSettings::Count; i++)
+            {
+                t.SavedViews.push_back(m_ViewSettings.SceneViews[i].Open);
+                OpenSceneView(i, true);
+            }
+            t.PanelOpens++;
+        }, [this, &t] {
+            for (auto& [flag, value] : t.SavedFlags)
+                *flag = value;
+            t.SavedFlags.clear();
+            for (int i = 0; i < (int)t.SavedViews.size(); i++)
+                OpenSceneView(i, t.SavedViews[(size_t)i]);
+            t.SavedViews.clear();
+        }, {}, 10 });
         if (!t.EditTarget.empty())
         {
             const std::string& name = t.EditTarget;
@@ -233,14 +255,30 @@ namespace Zamin {
                              },
                               [this] { m_ShowVisualGraph = false; }, {}, 8 });
         steps.push_back({ "save", [this, &t] {
-                             if (!m_EditorScenePath.empty())
-                             {
-                                 SaveScene();
-                                 t.Saves++;
-                             }
-                             WriteAutosave(true);
-                         },
-                          {}, {}, 4 });
+            if (!m_EditorScenePath.empty())
+            {
+                SaveScene();
+                t.Saves++;
+            }
+            WriteAutosave(true);
+        }, {}, {}, 4 });
+        // The scene just saved read back from its file (the open scene replaced by it): the same entities must come back.
+        steps.push_back({ "reopen", [this, &t] {
+            if (m_EditorScenePath.empty() || !m_EditorScene)
+                return;
+            const size_t before = m_EditorScene->GetRegistry().view<IDComponent>().size();
+            const std::filesystem::path path = m_EditorScenePath;
+            if (!OpenScene(path) || !m_EditorScene)
+            {
+                ZM_ERROR("Editor soak: the saved scene {} did not open again", path.string());
+                return;
+            }
+            const size_t after = m_EditorScene->GetRegistry().view<IDComponent>().size();
+                             // (A world's cells load on their own schedule after the open: the count is compared without one.)
+            if (after != before && !EditorWorldPartition().IsOpen())
+                ZM_ERROR("Editor soak: the saved scene came back with {} entities, {} were saved", after, before);
+            t.SceneReloads++;
+        }, {}, {}, 6 });
         // Another scene of the project opened (the saved one closes), then the soak's own again.
         if (!t.OtherScenes.empty() && !t.HomeScene.empty())
             steps.push_back({ "scene", [this, &t] {
@@ -287,6 +325,8 @@ namespace Zamin {
                                     { "saves", double(t.Saves) },
                                     { "scene_switches", double(t.SceneSwitches) },
                                     { "prefab_stages", double(t.PrefabStages) },
+                                    { "panel_opens", double(t.PanelOpens) },
+                                    { "scene_reloads", double(t.SceneReloads) },
                                     { "undo_entries", double(m_UndoHistory.GetEntries().size()) },
                                     { "undo_mib", double(m_UndoHistory.GetMemoryUsage()) / (1024.0 * 1024.0) } });
                     if (Since(t.Start) >= t.Seconds)

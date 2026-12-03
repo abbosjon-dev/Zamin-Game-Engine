@@ -44,8 +44,9 @@ namespace Zamin {
         size_t NextScene = 0;
         std::string Prefab;                              // the "prefab" step's prefab (relative to Assets)
         std::filesystem::path CodeFile, GraphFile;       // the "code" / "graph" steps' files
-        uint64_t SceneSwitches = 0, PrefabStages = 0;
+        uint64_t SceneSwitches = 0, PrefabStages = 0, PanelOpens = 0, SceneReloads = 0;
         std::vector<std::pair<bool*, bool>> SavedFlags;
+        std::vector<bool> SavedViews; // the extra scene views' open state before the "panels" step
         bool Finished = false;
     };
 

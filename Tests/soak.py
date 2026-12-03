@@ -24,6 +24,9 @@ assertion line in a log, or a process that did not end as it should.
     python3 Tests/soak.py --only player --games Breakout    one game
     python3 Tests/soak.py --parallel                        the modes at the same time (long runs; noisier frame times)
     python3 Tests/soak.py --out DIR                         the samples, logs, report and plots there (default <build>/Soak)
+    python3 Tests/soak.py --gate --minutes 1 --parallel     the quality gate's set (ctest SoakGate, docs/QualityGate.md): the slices,
+                                                            Brookside2D / 3D and Night City in the player and the editor
+    ZAMIN_SOAK_MINUTES=12 python3 Tests/soak.py --gate --jobs 5   its long run: 12 minutes a scenario, five at a time (~30 min)
     python3 Tests/soak.py --build build-asan --sanitizer    a sanitizer build (Tests/sanitize.sh's ASAN_OPTIONS ...): any report
                                                             fails, the RSS / heap gates are off (ASan's own allocator)
 
@@ -35,6 +38,8 @@ the slope catches a slow leak in a long run, the growth floor keeps the noise of
   file descriptors any growth over 2 above the first steady sample (no slope: a descriptor leak is a step)
   threads          any growth over 2 above the first steady sample
   frame time p95   the last third's median over 1.5 x the first third's + 5 ms (a session that gets slower)
+  GL objects by kind (textures, buffers, vertex arrays, framebuffers, programs, queries, syncs): the GL limits, per kind
+  entities         per scene: growth over the steady window above 50 (or 20 % of the scene's median count)
 The steady window starts after the warm-up: 20 % of the run (at least 20 s - 60 s in a run under 10 minutes -, at most
 10 minutes) - first loads, shader compiles, caches filling. A run under 10 minutes (the short profile: ctest, CI) is a
 smoke run: its growth floors are three times the ones above; the leak evidence is the long profile. Plots
@@ -63,6 +68,7 @@ THRESHOLDS = {
     "gl": {"slope_per_hour": 30.0, "growth": 8.0, "unit": "objects"},
 }
 STEP_LIMITS = {"fds": 2, "threads": 2}
+ENTITY_GROWTH = 50  # entities a scene may gain over the steady window (or 20 % of its median count, the larger)
 FORBIDDEN = re.compile(r"(\bERROR\b|\bCRITICAL\b|Assertion failed|ZM_ASSERT|Sanitizer|runtime error:|GL_INVALID_|Smoke error)")
 # A short profile fits a CI job; the long one is the evidence run (docs/Quality.md).
 PROFILES = {
@@ -74,11 +80,28 @@ PLAYER_GAMES = {
     "LanternKeeper": ("284x160", "Low", "attract loop: menu, Orchards, Crypt, victory; shrine saves, transfer save/load"),
     "BeaconPass": ("284x160", "Low", "attract loop: menu, the Pass, victory; checkpoint saves"),
     "Breakout": ("480x270", None, "C++ module bot"),
+    # the P8 quality gate's samples (--gate)
+    "Brookside2D": ("480x270", None, "content sample: the camera's path over the tilemap, atlas sprites and props"),
+    "Brookside3D": ("480x270", None, "content sample: the orbit camera over terrain, packed foliage and PBR props"),
+    "NightCity": ("480x270", None, "large scene: the fly-through; scripted keys (O, L, B, H, Space - each pressed twice) every few seconds"),
+}
+# Scripted input for a player without a bot: (keys pressed in turn, seconds between two, the keys that write a log line,
+# the line they write) - L, B and Space change views / the fly-through silently.
+PLAYER_INPUT = {
+    "NightCity": (["o", "o", "l", "l", "b", "b", "h", "h", "space", "space"], 3.0, ("o", "h"), r"Occlusion culling (on|off)|Lamp shadows (on|off)"),
 }
 EDITOR_PROJECTS = {
     "Showcase3D": "panels, edits + undo/redo, Play/Stop (+ real clicks), hot reload, reimport, save/autosave",
     "WorldWorkshop3D": "the same + every world cell unloaded and loaded each cycle",
+    # the P8 quality gate's projects (--gate): the slices and samples
+    "LanternKeeper": "2D slice: every window, edits + undo/redo, Play/Stop (+ clicks), save, reload, scene switches (Orchards, Crypt)",
+    "BeaconPass": "3D slice: the same, scene switch to the Pass",
+    "NightCity": "large scene: the same; Play builds the city (C++ module, hot reloaded each cycle)",
+    "Brookside2D": "2D content sample: the same, reimport of an atlas sprite",
+    "Brookside3D": "3D content sample: the same, terrain / foliage scene",
 }
+GATE_GAMES = "LanternKeeper,BeaconPass,Brookside2D,Brookside3D,NightCity"
+GATE_PROJECTS = "LanternKeeper,BeaconPass,NightCity,Brookside2D,Brookside3D"
 
 
 # ------------------------------------------------------------------------------------------------ analysis
@@ -122,7 +145,9 @@ SANITIZER = False  # --sanitizer: ASan's allocator and quarantine make RSS / hea
 def analyse(samples, duration):
     """The verdict on one process's samples: per metric slope, growth and pass / fail."""
     out = {"samples": len(samples), "metrics": {}, "failures": []}
-    if len(samples) < (2 if SANITIZER else 4):  # (a sanitizer build is several times slower: fewer editor cycles)
+    # (a sanitizer build is several times slower: fewer editor cycles; a short run's editor - one sample a cycle, ~50 s a
+    # cycle for Beacon Pass in the Debug build next to a player - is a smoke run)
+    if len(samples) < (2 if SANITIZER else 3 if duration < SHORT_RUN else 4):
         out["failures"].append(f"only {len(samples)} samples")
         return out
     warm = warmup_seconds(duration)
@@ -143,6 +168,33 @@ def analyse(samples, duration):
                                "limit": limit, "ok": not failed}
         if failed:
             out["failures"].append(f"{key} grows {slope:.2f} {limit['unit']}/h ({growth:.2f} {limit['unit']} over the steady window)")
+    # The GL objects by kind (textures, buffers, programs, framebuffers ...): a leak of one kind can hide in the total
+    # when another shrinks; the same limits as the total.
+    kinds = sorted({k for s in steady for k in s.get("gl_kinds", {})})
+    limit = THRESHOLDS["gl"]
+    for kind in kinds:
+        points = [(s["t"] / 3600.0, float(s.get("gl_kinds", {}).get(kind, 0))) for s in steady]
+        slope, _ = fit(points)
+        growth = slope * span_h
+        floor = limit["growth"] * (SHORT_FLOOR if duration < SHORT_RUN else 1.0)
+        failed = slope > limit["slope_per_hour"] and growth > floor
+        out["metrics"][f"gl.{kind}"] = {"first": points[0][1], "last": points[-1][1], "max": max(p[1] for p in points),
+                                        "slope_per_hour": round(slope, 3), "growth": round(growth, 2), "ok": not failed}
+        if failed:
+            out["failures"].append(f"GL {kind} grow {slope:.1f} /h ({growth:.1f} over the steady window)")
+    # Entities: within one scene the count may move (spawns, pickups) but must not climb - a slope per scene.
+    for scene in sorted({s["scene"] for s in steady}):
+        points = [(s["t"] / 3600.0, float(s["entities"])) for s in steady if s["scene"] == scene]
+        if len(points) < 6:
+            continue
+        slope, _ = fit(points)
+        growth = slope * max(points[-1][0] - points[0][0], 1e-9)
+        allowed = max(ENTITY_GROWTH, 0.2 * median([p[1] for p in points]))
+        failed = growth > allowed
+        out["metrics"][f"entities.{scene or '-'}"] = {"first": points[0][1], "last": points[-1][1], "slope_per_hour": round(slope, 1),
+                                                       "growth": round(growth, 1), "ok": not failed}
+        if failed:
+            out["failures"].append(f"entities in {scene} grow {growth:.0f} over the window (allowed {allowed:.0f})")
     for key, step in STEP_LIMITS.items():
         first = steady[0][key]
         top = max(s[key] for s in steady)
@@ -234,11 +286,12 @@ def crash_reports(*folders):
 
 
 class Display:
-    """An X server of its own when there is no DISPLAY (Xvfb), so the editor's clicks have a screen."""
+    """An X server of its own when there is no DISPLAY (Xvfb), so the editor's clicks have a screen; `own`: always a new one
+    (with --parallel the editor gets a screen of its own - a player window over its toolbar would take the Play clicks)."""
 
-    def __init__(self, size="1280x800x24"):
+    def __init__(self, size="1280x800x24", own=False):
         self.proc = None
-        self.display = os.environ.get("DISPLAY")
+        self.display = None if own else os.environ.get("DISPLAY")
         if self.display:
             return
         r, w = os.pipe()
@@ -281,8 +334,22 @@ def run_player(args, out, game, seconds, interval, display):
     print(f"[soak] {name}: {seconds} s - {what}", flush=True)
     started = time.time()
     console = out / f"{name}.console.log"  # (stdout / stderr: a sanitizer's reports go there, not to the log file)
+    keys_sent = 0
     with open(console, "w") as consolef:
-        proc = subprocess.run(cmd, env=env, stdout=consolef, stderr=subprocess.STDOUT, timeout=seconds + 300)
+        proc = subprocess.Popen(cmd, env=env, stdout=consolef, stderr=subprocess.STDOUT)
+        script = PLAYER_INPUT.get(game)
+        deadline = time.time() + seconds + 300
+        next_key = time.time() + 15.0  # (after the start and the first scene)
+        while proc.poll() is None and time.time() < deadline:
+            if script and time.time() >= next_key:
+                keys, every = script[0], script[1]
+                send_key(display, proc.pid, keys[keys_sent % len(keys)])
+                keys_sent += 1
+                next_key = time.time() + every
+            time.sleep(0.2)
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait()
     text = (log.read_text(errors="replace") if log.exists() else "") + "\n" + "\n".join(
         line for line in console.read_text(errors="replace").splitlines() if re.search(r"Sanitizer|runtime error:", line))
     samples = read_samples(samples_file)
@@ -297,10 +364,25 @@ def run_player(args, out, game, seconds, interval, display):
     reports = crash_reports(home)
     if reports:
         failures.append(f"crash report: {reports[0]}")
+    if PLAYER_INPUT.get(game):
+        keys, _, logged, line = PLAYER_INPUT[game]
+        expected = sum(1 for n in range(keys_sent) if keys[n % len(keys)] in logged)
+        seen = len(re.findall(line, text))
+        if expected and seen < expected - 1:  # (the last one may land as the game closes)
+            failures.append(f"scripted input: {expected} logged keys sent, only {seen} reached the game")
     scenes = sorted({s["scene"] for s in samples})
-    result.update(scene_changes=len(re.findall(r"Scene loaded: ", text)), saves=len(re.findall(r"SaveData saved|SLICE_SAVED|Game saved", text)),
+    result.update(keys_sent=keys_sent, scene_changes=len(re.findall(r"Scene loaded: ", text)), saves=len(re.findall(r"SaveData saved|SLICE_SAVED|Game saved", text)),
                   loads=len(re.findall(r"SLICE_RESUMED|Game loaded|SaveData loaded", text)), scenes=scenes, failures=failures)
     return result
+
+
+def send_key(display, pid, key):
+    """One key press to the player's window (focused first: there is no window manager on the test's X server)."""
+    env = dict(os.environ, DISPLAY=display)
+    found = subprocess.run(["xdotool", "search", "--pid", str(pid)], env=env, capture_output=True, text=True).stdout.split()
+    if found:
+        subprocess.run(["xdotool", "windowfocus", found[-1]], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.run(["xdotool", "key", key], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 # ------------------------------------------------------------------------------------------------ editor
@@ -350,7 +432,7 @@ def run_editor(args, out, project, seconds, interval, display):
         samples_file, log = out / f"{name}.jsonl", out / f"{name}.log"
         for f in (samples_file, log):
             f.unlink(missing_ok=True)
-        env = base_env(home, {"DISPLAY": display, "ZAMIN_EDITOR_SOAK": str(seconds), "ZAMIN_EDITOR_SOAK_EXTERNAL": "90" if SANITIZER else "1",
+        env = base_env(home, {"DISPLAY": display, "ZAMIN_EDITOR_SOAK": str(seconds), "ZAMIN_EDITOR_SOAK_EXTERNAL": "90" if SANITIZER or args.jobs > 1 else "45" if args.parallel else "1",
                               "ZAMIN_EDITOR_SOAK_PLAY_FRAMES": "60", "ZAMIN_EDITOR_VISUAL_LAYOUT": str(layout), "ZAMIN_MAX_FRAMES": "100000000",
                               "ZAMIN_SOAK_FILE": str(samples_file), "ZAMIN_EDITOR_WORLD_PARTITION": "1"})
         print(f"[soak] {name}: {seconds} s - {EDITOR_PROJECTS[project]}", flush=True)
@@ -365,9 +447,9 @@ def run_editor(args, out, project, seconds, interval, display):
                 cycle = values.get("soak/cycle")
                 if values.get("soak/phase") == "external" and cycle is not None and cycle != handled:
                     handled = cycle
-                    ok = click_play(display, layout) and wait_layout(layout, lambda d: d.get("Values", {}).get("soak/state") == "play", 60 if SANITIZER else 15)
+                    ok = click_play(display, layout) and wait_layout(layout, lambda d: d.get("Values", {}).get("soak/state") == "play", 60 if SANITIZER or args.jobs > 1 else 40 if args.parallel else 15)
                     time.sleep(1.0)
-                    ok = ok and click_play(display, layout) and wait_layout(layout, lambda d: d.get("Values", {}).get("soak/state") == "edit", 60 if SANITIZER else 15)
+                    ok = ok and click_play(display, layout) and wait_layout(layout, lambda d: d.get("Values", {}).get("soak/state") == "edit", 60 if SANITIZER or args.jobs > 1 else 40 if args.parallel else 15)
                     clicks += 1 if ok else 0
                     missed += 0 if ok else 1
                 time.sleep(0.3)
@@ -396,7 +478,7 @@ def run_editor(args, out, project, seconds, interval, display):
             failures.append("no world cell cycle ran")
         last = samples[-1] if samples else {}
         result.update(cycles=int(finished.group(1)) if finished else 0, counters={k: last.get(k) for k in (
-            "plays", "external_plays", "reloads", "reimports", "world_cycles", "saves", "undo_entries", "undo_mib")}, failures=failures)
+            "plays", "external_plays", "reloads", "reimports", "world_cycles", "saves", "scene_reloads", "panel_opens", "scene_switches", "undo_entries", "undo_mib")}, failures=failures)
         return result
     finally:
         shutil.rmtree(work, ignore_errors=True)
@@ -524,13 +606,28 @@ def main():
     p.add_argument("--out", type=Path)
     p.add_argument("--profile", choices=sorted(PROFILES), default="short")
     p.add_argument("--minutes", type=float, help="every scenario this long (overrides the profile)")
+    p.add_argument("--editor-minutes", type=float, help="the editor's scenarios this long (default: --minutes; the gate's short run: "
+                   "at least 2 - the editor samples once a cycle, ~10-20 s in the Debug build)")
     p.add_argument("--interval", type=float, help="seconds between samples (the profile's: 5 short, 30 long)")
     p.add_argument("--only", default="player,editor,net", help="modes: player,editor,net")
-    p.add_argument("--games", default=",".join(PLAYER_GAMES))
-    p.add_argument("--projects", default=",".join(EDITOR_PROJECTS))
+    p.add_argument("--games", default=",".join(list(PLAYER_GAMES)[:3]))
+    p.add_argument("--projects", default=",".join(list(EDITOR_PROJECTS)[:2]))
     p.add_argument("--parallel", action="store_true", help="the modes at the same time")
+    p.add_argument("--jobs", type=int, default=1, help="up to N scenarios at the same time, each editor on an X server of its own "
+                   "(the long gate run: --gate --jobs 5, ZAMIN_SOAK_MINUTES=12)")
     p.add_argument("--sanitizer", action="store_true", help="a sanitizer build: no RSS / heap gates, longer waits; any report fails")
+    p.add_argument("--gate", action="store_true", help="the P8 quality gate's set (docs/QualityGate.md): the slices, Brookside2D / 3D and "
+                   "Night City in the player and the editor; ZAMIN_SOAK_MINUTES=<n> sets the time per scenario (the long run)")
     args = p.parse_args()
+    if args.gate:
+        if args.games == ",".join(list(PLAYER_GAMES)[:3]):
+            args.games = GATE_GAMES
+        if args.projects == ",".join(list(EDITOR_PROJECTS)[:2]):
+            args.projects = GATE_PROJECTS
+        if args.only == "player,editor,net":
+            args.only = "player,editor"
+    if os.environ.get("ZAMIN_SOAK_MINUTES"):  # (wins over --minutes: the long run of a ctest entry such as SoakGate)
+        args.minutes = float(os.environ["ZAMIN_SOAK_MINUTES"])
     global SANITIZER
     SANITIZER = args.sanitizer
     args.build = args.build.resolve()
@@ -546,18 +643,42 @@ def main():
     if args.minutes:
         for k in ("player", "editor", "net"):
             profile[k] = int(args.minutes * 60)
+    if args.gate and not args.editor_minutes and profile["editor"] < 120:
+        args.editor_minutes = 2.0
+    if args.editor_minutes:
+        profile["editor"] = int(args.editor_minutes * 60)
     interval = args.interval or profile["interval"]
     display = Display()
+    editor_display = Display(own=True) if args.parallel and "editor" in modes and len(modes) > 1 else display
     results = []
     try:
         jobs = []
         if "player" in modes:
             jobs.append(lambda: [run_player(args, out, g, profile["player"], interval, display.display) for g in args.games.split(",") if g])
         if "editor" in modes:
-            jobs.append(lambda: [run_editor(args, out, pr, profile["editor"], interval, display.display) for pr in args.projects.split(",") if pr])
+            jobs.append(lambda: [run_editor(args, out, pr, profile["editor"], interval, editor_display.display) for pr in args.projects.split(",") if pr])
         if "net" in modes:
             jobs.append(lambda: [run_net(args, out, profile["net"], interval, profile["reconnect"])])
-        if args.parallel:
+        if args.jobs > 1:
+            # Every scenario on its own, up to --jobs at a time; each editor gets an X server of its own (its clicks).
+            import concurrent.futures
+
+            def editor_alone(pr):
+                own = Display(own=True)
+                try:
+                    return run_editor(args, out, pr, profile["editor"], interval, own.display)
+                finally:
+                    own.close()
+            single = []
+            if "player" in modes:
+                single += [lambda g=g: run_player(args, out, g, profile["player"], interval, display.display) for g in args.games.split(",") if g]
+            if "editor" in modes:
+                single += [lambda pr=pr: editor_alone(pr) for pr in args.projects.split(",") if pr]
+            if "net" in modes:
+                single.append(lambda: run_net(args, out, profile["net"], interval, profile["reconnect"]))
+            with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
+                results += list(pool.map(lambda job: job(), single))
+        elif args.parallel:
             import concurrent.futures
             with concurrent.futures.ThreadPoolExecutor(len(jobs)) as pool:
                 for part in pool.map(lambda job: job(), jobs):
@@ -567,6 +688,8 @@ def main():
                 results += job()
     finally:
         display.close()
+        if editor_display is not display:
+            editor_display.close()
     for r in results:
         if plot(r["scenario"], r["series"], out / f"soak-{r['scenario']}.png", f"{r['scenario']} ({r['seconds']} s)"):
             r["plot"] = str(out / f"soak-{r['scenario']}.png")

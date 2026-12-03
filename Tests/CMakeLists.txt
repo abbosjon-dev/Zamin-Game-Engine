@@ -313,6 +313,15 @@ if(TARGET ZaminPlayer AND ZAMIN_BUILD_EXAMPLES AND Python3_Interpreter_FOUND)
         add_test(NAME Soak COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/Tests/soak.py --build ${CMAKE_BINARY_DIR}
             --out ${CMAKE_BINARY_DIR}/Soak WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
         set_tests_properties(Soak PROPERTIES LABELS "soak;gui;slow" TIMEOUT 2400 RUN_SERIAL TRUE)
+        # The P8 quality gate's long-session set, short (~11 minutes: 1 minute a player scenario and 2 an editor one -
+        # it samples once a cycle -, the player and the editor side by side): the slices, Brookside2D / 3D and Night City
+        # in the player (demo pilots, scripted keys) and in the editor (every window, edits with undo / redo, Play / Stop
+        # with real clicks, save, reload, scene switches) - leaks judged by slope as in Soak, GL objects by kind, entities
+        # per scene (docs/QualityGate.md#long-sessions). The long run: ZAMIN_SOAK_MINUTES=12 Tests/soak.py --gate --jobs 5
+        # (or ZAMIN_SOAK_MINUTES=30 ctest -R SoakGate).
+        add_test(NAME SoakGate COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/Tests/soak.py --build ${CMAKE_BINARY_DIR} --gate
+            --minutes 1 --interval 3 --parallel --out ${CMAKE_BINARY_DIR}/SoakGate WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+        set_tests_properties(SoakGate PROPERTIES LABELS "soak;gui;slow" TIMEOUT 7200 RUN_SERIAL TRUE)
         # Fault injection: SIGKILL in the middle of saves, imports, cell saves and cooks, a full disk, corrupt files,
         # a game module that crashes / throws during Play, the player's crash report (Tests/crash_recovery_test.py).
         add_test(NAME CrashRecovery COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/Tests/crash_recovery_test.py

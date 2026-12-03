@@ -231,17 +231,9 @@ namespace Zamin {
             FinishSmokeTest(false);
     }
 
-    std::vector<EditorSmokeStep> EditorLayer::BuildSmokeSteps()
+    std::vector<std::pair<const char*, bool*>> EditorLayer::GetWindowToggles()
     {
-        std::vector<EditorSmokeStep> steps;
-        auto add = [&](std::string name, std::function<void()> open, std::function<void()> close = {}, int frames = 3, bool shot = false) {
-            steps.push_back({ std::move(name), std::move(open), std::move(close), frames, shot });
-        };
-        const bool hasProject = Project::GetActive() != nullptr;
-
-        // ---- every window on its own (the others as they were)
-        struct WindowEntry { const char* Name; bool* Flag; };
-        const WindowEntry windows[] = {
+        return {
             { "Hierarchy", &m_ShowHierarchy },
             { "Inspector", &m_ShowInspector },
             { "Content", &m_ShowContentBrowser },
@@ -270,6 +262,25 @@ namespace Zamin {
             { "Engine versions", EngineVersionsPanelOpen() },
             { "ImGui demo", &m_ShowImGuiDemo },
         };
+    }
+
+    std::vector<EditorSmokeStep> EditorLayer::BuildSmokeSteps()
+    {
+        std::vector<EditorSmokeStep> steps;
+        auto add = [&](std::string name, std::function<void()> open, std::function<void()> close = {}, int frames = 3, bool shot = false) {
+            steps.push_back({ std::move(name), std::move(open), std::move(close), frames, shot });
+        };
+        const bool hasProject = Project::GetActive() != nullptr;
+
+        // ---- every window on its own (the others as they were)
+        struct WindowEntry
+        {
+            const char* Name;
+            bool* Flag;
+        };
+        std::vector<WindowEntry> windows;
+        for (const auto& [name, flag] : GetWindowToggles())
+            windows.push_back({ name, flag });
         for (const WindowEntry& w : windows)
         {
             bool* flag = w.Flag;
@@ -500,5 +511,4 @@ namespace Zamin {
         add("Edit mode (end)", {}, {}, 4);
         return steps;
     }
-
 }

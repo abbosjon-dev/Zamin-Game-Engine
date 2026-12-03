@@ -289,6 +289,8 @@ namespace Zamin {
         static bool IsGPUOcclusionEnabled();
         /// Whether the GPU test runs: enabled and supported by the context (compiles its programs on the first call).
         static bool IsGPUOcclusionActive();
+        /// Whether the context runs the GPU occlusion test (GL 4.3 compute shaders), enabled or not.
+        static bool IsGPUOcclusionSupported();
         /// Tests only: every GPU test is read back and compared with OcclusionDrawList::Resolve on the same pyramid (a
         /// wait); RenderStatistics::OcclusionValidated / OcclusionMismatches count it, and OcclusionCulled is exact.
         static void SetOcclusionValidation(bool enabled);
@@ -298,6 +300,8 @@ namespace Zamin {
         static bool IsGPULightClustersEnabled();
         /// Enabled and supported by the context.
         static bool IsGPULightClustersActive();
+        /// Whether the context runs it (GL 4.3 compute shaders), enabled or not.
+        static bool IsGPULightClustersSupported();
         /// Tests: every GPU build is read back and compared with the CPU build of the same grid (statistics
         /// LightClusterValidated / LightClusterMismatches). A wait per build: off by default.
         static void SetLightClusterValidation(bool enabled);

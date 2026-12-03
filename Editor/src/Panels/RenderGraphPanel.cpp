@@ -110,7 +110,7 @@ namespace Zamin {
                 return text.empty() ? std::string("-") : text;
             };
             const float height = std::max(140.0f, ImGui::GetContentRegionAvail().y * 0.42f);
-            if (ImGui::BeginTable("###passes", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_Resizable,
+            if (ImGui::BeginTable("###passes", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_Resizable,
                                   ImVec2(0, height)))
             {
                 ImGui::TableSetupScrollFreeze(0, 1);
@@ -118,6 +118,7 @@ namespace Zamin {
                 ImGui::TableSetupColumn(Tr("Render o'tishi"), ImGuiTableColumnFlags_WidthStretch, 1.4f);
                 ImGui::TableSetupColumn(Tr("O'qiydi"), ImGuiTableColumnFlags_WidthStretch, 1.6f);
                 ImGui::TableSetupColumn(Tr("Yozadi"), ImGuiTableColumnFlags_WidthStretch, 1.2f);
+                ImGui::TableSetupColumn(Tr("Keyingi to'siq"), ImGuiTableColumnFlags_WidthStretch, 0.9f);
                 ImGui::TableSetupColumn("GPU ms", ImGuiTableColumnFlags_WidthFixed, 62);
                 ImGui::TableSetupColumn("CPU ms", ImGuiTableColumnFlags_WidthFixed, 62);
                 ImGui::TableHeadersRow();
@@ -130,6 +131,16 @@ namespace Zamin {
                     else
                         ImGui::Text("%d", p->Order + 1);
                     ImGui::TableSetColumnIndex(1);
+                    if (p->Compute)
+                    {
+                        // A compute pass: a gear before its name.
+                        ImGui::TextColored(ImVec4(0.45f, 0.75f, 1.0f, 1.0f), ICON_FA_GEARS);
+                        if (ImGui::IsItemHovered())
+                            ImGui::SetTooltip("%s", Tr("Compute o'tishi: buferlar va tasvirlarni shader'da yozadi; uning natijasini o'qiydigan o'tishlar "
+                                                       "uchun graf undan keyin glMemoryBarrier qo'yadi"));
+                        GraphLayout::RecordValue("rendergraph/pass-compute/" + p->Name, 1.0);
+                        ImGui::SameLine(0.0f, 4.0f);
+                    }
                     if (p->Culled)
                         ImGui::TextDisabled("%s", std::format("{}  ({})", p->Name, Tr("olib tashlangan")).c_str());
                     else
@@ -137,16 +148,31 @@ namespace Zamin {
                     if (p->SideEffect && ImGui::IsItemHovered())
                         ImGui::SetTooltip("%s", Tr("Hech kim o'qimasa ham ishlaydi (o'qib olish, debug)"));
                     GraphLayout::RecordKey("pass/" + p->Name);
+                    if (!p->Culled)
+                    {
+                        GraphLayout::RecordValue("rendergraph/pass-gpu-timed/" + p->Name, p->Timing.GPUSamples > 0 ? 1.0 : 0.0);
+                        GraphLayout::RecordValue("rendergraph/pass-barrier/" + p->Name, p->Barriers ? GetRenderGraphBarrierNames(p->Barriers) : std::string());
+                    }
                     ImGui::TableSetColumnIndex(2);
                     ImGui::TextDisabled("%s", names(p->Reads).c_str());
                     ImGui::TableSetColumnIndex(3);
                     ImGui::TextUnformatted(names(p->Writes).c_str());
                     ImGui::TableSetColumnIndex(4);
+                    if (!p->Culled && p->Barriers)
+                    {
+                        ImGui::TextUnformatted(GetRenderGraphBarrierNames(p->Barriers).c_str());
+                        if (ImGui::IsItemHovered())
+                            ImGui::SetTooltip("%s", Tr("Bu o'tishdan keyingi glMemoryBarrier bitlari: u yozgan buferlar va tasvirlarni keyingi o'tishlar "
+                                                       "qanday o'qishiga qarab"));
+                    }
+                    else
+                        ImGui::TextDisabled("-");
+                    ImGui::TableSetColumnIndex(5);
                     if (!p->Culled && p->Timing.GPUSamples)
                         ImGui::Text("%.3f", p->Timing.GPUMilliseconds);
                     else
                         ImGui::TextDisabled("-");
-                    ImGui::TableSetColumnIndex(5);
+                    ImGui::TableSetColumnIndex(6);
                     if (!p->Culled)
                         ImGui::Text("%.3f", p->Timing.CPUMilliseconds);
                     else
@@ -323,12 +349,12 @@ namespace Zamin {
             GraphLayout::RecordKey("occlusion");
             ImGui::SameLine();
             bool gpu = Renderer3D::IsGPUOcclusionEnabled();
-            ImGui::BeginDisabled(!Renderer3D::IsGPUOcclusionActive() && !gpu);
+            ImGui::BeginDisabled(!Renderer3D::IsGPUOcclusionSupported()); // (off: it can be ticked again)
             if (ImGui::Checkbox(Tr("GPU'da tekshirish###occlusion-gpu"), &gpu))
                 Renderer3D::SetGPUOcclusion(gpu);
             ImGui::EndDisabled();
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-                ImGui::SetTooltip("%s", Renderer3D::IsGPUOcclusionActive() || !gpu
+                ImGui::SetTooltip("%s", Renderer3D::IsGPUOcclusionSupported()
                                             ? Tr("Piramida va test compute o'tishlarida: ikkinchi bosqich indirect chizishlar bilan, CPU natijani kutmaydi. "
                                                  "O'chirilsa piramida CPU'ga o'qiladi (kadr o'rtasida GPU kutiladi)")
                                             : Tr("Bu kontekstda compute shader'lar yo'q: piramida CPU'ga o'qiladi"));
@@ -347,6 +373,18 @@ namespace Zamin {
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("%s", Tr("Tekshirilgan obyektlarning qutilari: qizil - yashirilgan (chizilmadi), yashil - ko'rindi"));
             GraphLayout::RecordKey("occlusion-overlay");
+            bool clusterGPU = Renderer3D::IsGPULightClustersEnabled();
+            const bool clusterGPUSupported = Renderer3D::IsGPULightClustersSupported();
+            ImGui::BeginDisabled(!clusterGPUSupported);
+            if (ImGui::Checkbox(Tr("Klasterlarni GPU'da qurish###cluster-gpu"), &clusterGPU))
+                Renderer3D::SetGPULightClusters(clusterGPU);
+            ImGui::EndDisabled();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip("%s", clusterGPUSupported
+                                            ? Tr("Har klaster yorug'liklar ro'yxati \"Light cluster build\" compute o'tishida tuziladi (CPU bilan bir xil ro'yxatlar). "
+                                                 "O'chirilsa CPU quradi")
+                                            : Tr("Bu kontekstda compute shader'lar yo'q: klasterlarni CPU quradi"));
+            GraphLayout::RecordKey("cluster-gpu");
             const RenderStatistics& stats = Renderer::GetStats();
             ImGui::TextDisabled("%s", TrFormat("Yorug'liklar: {} ta, {} tasi ko'rinishda; klasterda eng ko'pi {}, havolalar {}, tashlab ketilgan {}  |  {:.2f} ms",
                                                stats.LocalLights, stats.ClusteredLights, stats.LightClusterMax, stats.LightClusterReferences,
@@ -356,6 +394,8 @@ namespace Zamin {
                                                stats.OcclusionCandidates, stats.OcclusionOccluders, stats.OcclusionTested, stats.OcclusionCulled,
                                                stats.OcclusionCulledProxies, stats.OcclusionMilliseconds)
                                           .c_str());
+            if (stats.LightClusterGPUBuilds)
+                ImGui::TextDisabled("%s", Tr("Klasterlar GPU'da qurildi; ularning soni 1-2 kadr kechikadi (asinxron o'qish)"));
             if (stats.OcclusionGPUScenes)
                 ImGui::TextDisabled("%s", TrFormat("GPU testi: {} indirect chizish; yashirilganlar soni {} kadr kechikadi (asinxron o'qish)",
                                                    stats.OcclusionIndirectDraws, stats.OcclusionLatency)
@@ -375,6 +415,8 @@ namespace Zamin {
             GraphLayout::RecordValue("rendergraph/occlusion-culled", double(stats.OcclusionCulled));
             GraphLayout::RecordValue("rendergraph/occlusion-tested", double(stats.OcclusionTested));
             GraphLayout::RecordValue("rendergraph/heatmap-overlay", heatmap ? 1.0 : 0.0);
+            GraphLayout::RecordValue("rendergraph/cluster-gpu", clusterGPU ? 1.0 : 0.0);
+            GraphLayout::RecordValue("rendergraph/cluster-gpu-builds", double(stats.LightClusterGPUBuilds));
             GraphLayout::RecordValue("rendergraph/occlusion-overlay", overlay ? 1.0 : 0.0);
         }
     }
@@ -453,6 +495,11 @@ namespace Zamin {
         for (const auto& p : graph->Passes)
             gpuTimed += p.Timing.GPUSamples > 0 ? 1 : 0;
         GraphLayout::RecordValue("rendergraph/gpu-timed-passes", gpuTimed);
+        GraphLayout::RecordValue("rendergraph/compute-passes", double(graph->ComputePasses));
+        GraphLayout::RecordValue("rendergraph/barrier-passes", double(graph->BarrierPasses));
+        if (graph->ComputePasses)
+            ImGui::TextDisabled("%s", TrFormat("{} compute o'tish, {} o'tishdan keyin xotira to'sig'i (glMemoryBarrier)", graph->ComputePasses, graph->BarrierPasses)
+                                          .c_str());
 
         DrawLargeScene();
         ImGui::SeparatorText(Tr("O'tishlar (bajarilish tartibida)"));

@@ -1390,10 +1390,12 @@ void main()
     void Renderer3D::SetGPULightClusters(bool enabled) { GPULightClusters::SetEnabled(enabled); }
     bool Renderer3D::IsGPULightClustersEnabled() { return GPULightClusters::IsEnabled(); }
     bool Renderer3D::IsGPULightClustersActive() { return GPULightClusters::IsActive(); }
+    bool Renderer3D::IsGPULightClustersSupported() { return GPULightClusters::IsSupported(); }
 
     void Renderer3D::SetGPUOcclusion(bool enabled) { s_GPUOcclusion = enabled; }
     bool Renderer3D::IsGPUOcclusionEnabled() { return s_GPUOcclusion; }
     bool Renderer3D::IsGPUOcclusionActive() { return s_GPUOcclusion && GPUOcclusion::IsSupported(); }
+    bool Renderer3D::IsGPUOcclusionSupported() { return GPUOcclusion::IsSupported(); }
     void Renderer3D::SetOcclusionValidation(bool enabled) { s_OcclusionValidation = enabled; }
 
     void Renderer3D::SetOcclusionCulling(bool enabled) { s_OcclusionCulling = enabled; }
@@ -3821,11 +3823,11 @@ void main()
                 if (readsAtlas && localAtlas.IsValid())
                     b.Read(localAtlas);
                 if (d.Clusters.IsValid())
-                    b.Read(d.Clusters);
+                    b.Read(d.Clusters, RenderGraphUsage::Texture); // (a buffer texture)
                 if (after.IsValid())
                     b.Read(after);
                 if (d.Commands.IsValid())
-                    b.Read(d.Commands);
+                    b.Read(d.Commands, RenderGraphUsage::Indirect | RenderGraphUsage::Vertex);
                 if (readsClusters && foliageInstances.IsValid())
                     b.Read(foliageInstances, drawsFoliage);
                 b.ReadWrite(scene);
@@ -3998,9 +4000,9 @@ void main()
             if (atlas.IsValid())
                 b.Read(atlas);
             if (last.Clusters.IsValid())
-                b.Read(last.Clusters);
+                b.Read(last.Clusters, RenderGraphUsage::Texture);
             if (last.Commands.IsValid())
-                b.Read(last.Commands);
+                b.Read(last.Commands, RenderGraphUsage::Indirect | RenderGraphUsage::Vertex);
             b.ReadWrite(scene);
         },
             [last, scene](RenderGraphContext& ctx) {
@@ -4028,7 +4030,7 @@ void main()
                 "Light cluster heatmap",
                 [&](RenderGraphBuilder& b) {
                 b.Read(heatmap.Scene);
-                b.Read(heatmap.Clusters);
+                b.Read(heatmap.Clusters, RenderGraphUsage::Texture);
                 b.Write(heatmap.Target);
             },
                 [heatmap](RenderGraphContext& ctx) { DrawHeatmap(ctx, heatmap); });
@@ -4056,7 +4058,7 @@ void main()
                 "Occlusion overlay",
                 [&](RenderGraphBuilder& b) {
                 if (o.Visible.IsValid())
-                    b.Read(o.Visible);
+                    b.Read(o.Visible, RenderGraphUsage::Transfer); // (read back)
                 b.ReadWrite(scene);
             },
                 [o, scene](RenderGraphContext& ctx) {

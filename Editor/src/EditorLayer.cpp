@@ -10423,6 +10423,28 @@ namespace Zamin {
             ImGui::SetNextItemWidth(-FLT_MIN);
             changed |= ImGui::SliderFloat("##normalbias", &sh.NormalBias, 0.0f, ShadowSettings::MaxNormalBias, "x%.2f",
                                           ImGuiSliderFlags_AlwaysClamp);
+
+            // Point and spot light shadows (the lights whose "Soya beradi" is on).
+            int localLights = (int)sh.LocalLights;
+            UI::PropertyLabel("Lokal soyalar", "Kadrda ko'pi bilan nechta nuqtali / spot yorug'lik soya oladi (eng yaqin va eng "
+                                               "muhimlari tanlanadi). 0 - lokal soyalar o'chiq.");
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            if (ImGui::SliderInt("##locallights", &localLights, 0, (int)LocalShadowPlanner::MaxLights, "%d", ImGuiSliderFlags_AlwaysClamp))
+            {
+                sh.LocalLights = (uint32_t)localLights;
+                changed = true;
+            }
+            GraphLayout::RecordKey("scene/local-shadow-lights");
+            int localAtlas = sh.LocalAtlasSize <= 1024 ? 0 : sh.LocalAtlasSize <= 2048 ? 1
+                                                                                       : 2;
+            UI::PropertyLabel("Lokal soya atlasi", "Nuqtali va spot yorug'liklar soyalari atlasi tomoni (tekselda): nuqtali yorug'lik 6 ta, "
+                                                   "spot 1 ta bo'lak oladi; joy yetmasa bo'laklar kichrayadi (2048: 16 MB).");
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            if (ImGui::Combo("##localatlas", &localAtlas, atlasSizes, 3))
+            {
+                sh.LocalAtlasSize = 1024u << localAtlas;
+                changed = true;
+            }
             UI::PropertyLabel("");
             if (ImGui::SmallButton(Tr(ICON_FA_ROTATE_LEFT "  Standart sifat")))
             {

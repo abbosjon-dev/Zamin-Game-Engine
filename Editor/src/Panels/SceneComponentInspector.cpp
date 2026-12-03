@@ -2189,11 +2189,61 @@ namespace Zamin {
             return changed;
         }, true, modified);
 
+        // A point / spot light's shadow: the switch, its priority and the static cache, and what the renderer did with it in
+        // the last frame (shadowed, its tile size, kept; or left without one by the budget / the atlas).
+        auto lightShadow = [&](bool& cast, float& priority, bool& isStatic, bool point) {
+            UI::PropertyLabel("Soya beradi", point ? "Yorug'lik soya tashlaydi: kubning 6 tomoni lokal soya atlasiga chiziladi (6 ko'rinish). "
+                                                     "Kadrda ko'pi bilan sahna sozlamalaridagi 'Lokal soyalar' sonicha yorug'lik soya oladi."
+                                                   : "Yorug'lik soya tashlaydi: konus bitta perspektiv ko'rinish bo'lib lokal soya atlasiga "
+                                                     "chiziladi. Kadrda ko'pi bilan sahna sozlamalaridagi 'Lokal soyalar' sonicha yorug'lik soya oladi.");
+            bool changed = ImGui::Checkbox("##castshadows", &cast);
+            GraphLayout::RecordKey("light/cast-shadows");
+            if (!cast)
+                return changed;
+            UI::PropertyLabel("Soya ustuvorligi", "Byudjet tanlashidagi og'irlik: ball = ustuvorlik / (1 + kameradan yorug'lik radiusigacha "
+                                                  "masofa / radius). Kattaroq - uzoqda ham soya oladi; 0 - hech qachon.");
+            changed |= ImGui::DragFloat("##shadowpriority", &priority, 0.05f, 0.0f, 1000.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+            GraphLayout::RecordKey("light/shadow-priority");
+            UI::PropertyLabel("Statik soya", "Soya bir marta chiziladi va yorug'lik siljimaguncha yoki o'zgarmaguncha atlasda saqlanadi "
+                                             "(har kadr qayta chizilmaydi). Uning nurida harakatlanayotgan narsalar soyasi yangilanmaydi.");
+            changed |= ImGui::Checkbox("##staticshadow", &isStatic);
+            GraphLayout::RecordKey("light/static-shadow");
+            // The last frame's result for this light.
+            const uint64_t key = uint64_t(entity.GetUUID());
+            const Renderer3D::LocalShadowInfo* info = nullptr;
+            for (const auto& l : Renderer3D::GetLastLocalShadows())
+                if (l.Key == key)
+                    info = &l;
+            std::string status;
+            if (!Renderer3D::AreLocalShadowsSupported())
+                status = Tr("Soya yo'q: GPU da teksturalar bloki yetarli emas (17 ta kerak)");
+            else if (!info)
+                status = Tr("Soya: hali chizilmagan");
+            else if (info->Shadowed && info->Cached)
+                status = TrFormat("Soya: atlasda, {} px (saqlangan)", info->TileSize);
+            else if (info->Shadowed)
+                status = TrFormat("Soya: atlasda, {} px", info->TileSize);
+            else if (!info->Visible)
+                status = Tr("Soya yo'q: yorug'lik ko'rinishdagi hech narsani yoritmaydi");
+            else
+                status = Tr("Soya yo'q: byudjetdan yoki atlasdan tashqarida");
+            UI::PropertyLabel("");
+            ImGui::TextDisabled("%s", status.c_str());
+            GraphLayout::RecordKey("light/shadow-status");
+            GraphLayout::RecordValue("light/shadow-status", info && info->Shadowed ? (info->Cached ? std::string("cached") : std::string("shadowed"))
+                                                            : info                 ? std::string("none")
+                                                                                   : std::string("unknown"));
+            GraphLayout::RecordValue("light/shadow-tile", double(info ? info->TileSize : 0));
+            return changed;
+        };
+
         AddSection<PointLightComponent>(ICON_FA_LIGHTBULB, "Point Light", entity, [&](PointLightComponent& c) {
             InactiveComponentNote(entity, Tr("Obyekt nofaol: yorug'lik hisobga olinmaydi (yoritmaydi, joy egallamaydi)"));
             bool changed = UI::PropertyColor3("Rang", c.Color);
             changed |= UI::PropertyFloat("Kuch", c.Intensity, 0.05f, 0.0f, 1000.0f);
             changed |= UI::PropertyFloat("Radius", c.Radius, 0.05f, 0.0f, 1000.0f);
+            changed |= lightShadow(c.CastShadows, c.ShadowPriority, c.StaticShadow, true);
+            GraphLayout::RecordValue("light/cast-shadows", c.CastShadows ? 1.0 : 0.0);
             return changed;
         }, true, modified);
 
@@ -2222,6 +2272,8 @@ namespace Zamin {
             ImGui::PushTextWrapPos(0.0f); // wraps inside the value column
             ImGui::TextDisabled("%s", Tr(ICON_FA_CIRCLE_INFO "  Obyektning -Z o'qi bo'ylab nur sochadi"));
             ImGui::PopTextWrapPos();
+            changed |= lightShadow(c.CastShadows, c.ShadowPriority, c.StaticShadow, false);
+            GraphLayout::RecordValue("light/cast-shadows", c.CastShadows ? 1.0 : 0.0);
             return changed;
         }, true, modified);
 

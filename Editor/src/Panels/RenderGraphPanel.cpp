@@ -286,6 +286,23 @@ namespace Zamin {
             const float scale = std::max(0.05f, std::min(avail.x / std::max(1.0f, w), std::max(160.0f, avail.y - 4.0f) / std::max(1.0f, h)));
             ImGui::Image((ImTextureID)(uintptr_t)texture, ImVec2(w * scale, h * scale), ImVec2(0, 1), ImVec2(1, 0));
             GraphLayout::RecordKey("viewer");
+            // The local shadow atlas: each shadowed light's tiles outlined (yellow: drawn this frame, cyan: kept).
+            if (s.Resource.starts_with("Local shadow atlas") && Renderer3D::GetLocalShadowAtlasSize() == uint32_t(w))
+            {
+                const ImVec2 min = ImGui::GetItemRectMin();
+                ImDrawList* draw = ImGui::GetWindowDrawList();
+                uint32_t blocks = 0;
+                for (const auto& l : Renderer3D::GetLastLocalShadows())
+                {
+                    if (!l.Shadowed)
+                        continue;
+                    const ImVec2 a(min.x + float(l.Block.X) * scale, min.y + (h - float(l.Block.Y + l.Block.Height)) * scale);
+                    const ImVec2 b(a.x + float(l.Block.Width) * scale, a.y + float(l.Block.Height) * scale);
+                    draw->AddRect(a, b, l.Cached ? IM_COL32(80, 220, 255, 255) : IM_COL32(255, 220, 60, 255));
+                    blocks++;
+                }
+                GraphLayout::RecordValue("rendergraph/local-atlas-blocks", double(blocks));
+            }
         }
     }
 
@@ -345,6 +362,14 @@ namespace Zamin {
                                               .c_str());
             else if (stats.OcclusionCandidates)
                 ImGui::TextDisabled("%s", Tr("Piramida CPU'ga o'qildi (kadr o'rtasida GPU kutildi)"));
+            if (stats.LocalShadowCandidates)
+                ImGui::TextDisabled("%s", TrFormat("Lokal soyalar: {} / {} yorug'lik ({} tasi qoldi, {} tasi saqlangan), {} ko'rinish, {} chizish  |  {:.2f} ms",
+                                                   stats.LocalShadowLights, stats.LocalShadowCandidates, stats.LocalShadowSkipped, stats.LocalShadowCached,
+                                                   stats.LocalShadowViews, stats.LocalShadowCasters, stats.LocalShadowMilliseconds)
+                                              .c_str());
+            GraphLayout::RecordValue("rendergraph/local-shadow-lights", double(stats.LocalShadowLights));
+            GraphLayout::RecordValue("rendergraph/local-shadow-views", double(stats.LocalShadowViews));
+            GraphLayout::RecordValue("rendergraph/local-shadow-cached", double(stats.LocalShadowCached));
             GraphLayout::RecordValue("rendergraph/occlusion-gpu", double(stats.OcclusionGPUScenes));
             GraphLayout::RecordValue("rendergraph/clustered-lights", double(stats.ClusteredLights));
             GraphLayout::RecordValue("rendergraph/occlusion-culled", double(stats.OcclusionCulled));

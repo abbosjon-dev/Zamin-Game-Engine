@@ -15,6 +15,15 @@ milestone starts, add a section for it ([CONTRIBUTING.md](CONTRIBUTING.md#9-the-
 
 2026-11-08 · tasks 481–500 · from `670faf9` on (the newest milestone)
 
+- **Release v2 - P7, Linux** (2026-12-03, [docs/Release.md](docs/Release.md#distribution-formats)): a `.deb` (CPack;
+  `/opt/zamin` with `/usr/bin` links, Depends measured from the binaries, a desktop entry, icons and a `.zproject` MIME
+  type so a double-click opens the editor; lintian clean) and an AppImage (appimagetool, runtime + mksquashfs, or the
+  AppDir alone); signed update feeds (`zamin-release feed create`, `set-feed`, `check-update`, `update --feed` over
+  http:// / file / https:// via curl, with replay, minimum-updater and downgrade checks, a resumed and retried download
+  checked against the feed's SHA-256, then the v1 install, health check and rollback); key rotation statements and
+  numbered revocation lists in a multi-key trust store; the launcher's engine versions (switch or roll back after a
+  confirmation, "Update available" from the feed). `ReleaseUpdate`, `ReleaseKeys`, `ReleaseDeb`, `ReleaseAppImage` and
+  `EngineVersionsEditor` tests.
 - **Release, update and crash reports v1 - P7, Linux** (2026-12-03, [docs/Release.md](docs/Release.md)): the engine's
   own release package (`cmake --install --component Engine`, CPack `.tar.gz` + `.sha256`, relocatable with RUNPATH
   `$ORIGIN`, stripped, the compiler-free samples), `release-manifest.json` with every file's SHA-256 and a

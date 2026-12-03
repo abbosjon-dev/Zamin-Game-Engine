@@ -14,11 +14,15 @@ Linux x86_64 only. Windows and macOS packages are not started (on request: this 
 3. [The manifest](#3-the-manifest)
 4. [Signing keys and verifying](#4-signing-keys-and-verifying)
 5. [Installing, updating and rolling back](#5-installing-updating-and-rolling-back)
-6. [System requirements](#system-requirements)
-7. [Third-party licences](#third-party-licences)
-8. [Crash reports and telemetry](#crash-reports-and-telemetry)
-9. [Tests](#9-tests)
-10. [Limits](#limits)
+6. [Update feeds](#update-feeds)
+7. [Key rotation and revocation](#key-rotation-and-revocation)
+8. [Distribution formats](#distribution-formats) (.deb, AppImage)
+9. [The editor's engine versions](#the-editors-engine-versions)
+10. [System requirements](#system-requirements)
+11. [Third-party licences](#third-party-licences)
+12. [Crash reports and telemetry](#crash-reports-and-telemetry)
+13. [Tests](#9-tests)
+14. [Limits](#limits)
 
 ---
 
@@ -152,6 +156,155 @@ An install or update:
 unless `--replace`. `status` lists the versions, which is current / previous / failed, the trusted keys and stale
 staging folders. Exit codes: 0 done, 1 refused or failed, 2 wrong usage.
 
+## Update feeds
+
+An update feed is one JSON file per channel that lists the released versions, signed with the release key. The
+updater reads it, picks a version, downloads the package and installs it the same way as `update <package>`. The
+package's own signature, the health check and the automatic rollback (section 5) all still apply.
+
+```bash
+# release machine: the feed for the packages of this release (URLs relative to the feed, or --url-prefix)
+zamin-release feed create --key ~/keys/zamin-release.key --out site/stable/feed.json --channel stable --serial 7 \
+    [--minimum-updater 0.1.0] [--notes "..."] [--rotation r.json]... [--revocations list.json]... Zamin-0.2.0-linux-x86_64.tar.gz
+# user: once per install root (or ZAMIN_UPDATE_FEED=<url> for one run)
+zamin-release set-feed --root ~/.local/opt/zamin https://example.org/zamin/stable/feed.json
+zamin-release check-update --root ~/.local/opt/zamin [--json]
+zamin-release update --root ~/.local/opt/zamin [--feed <file-or-url>] [--version 0.2.0] [--allow-downgrade]
+```
+
+```
+feed.json      {"Format": 1, "Product": "Zamin Engine", "Channel": "stable", "Serial": 7, "Published": "...",
+                "MinimumUpdaterVersion": "0.1.0",
+                "Releases": [{"Version": "0.2.0", "Platform": "linux-x86_64", "Url": "Zamin-0.2.0-linux-x86_64.tar.gz",
+                              "Size": 31457280, "Sha256": "...", "Published": "...", "Notes": "..."}],
+                "KeyRotations": [...], "Revocations": [...]}
+feed.json.sig  Ed25519 over "zamin-release:feed:1\n" + feed.json (the manifest signature's three-line format)
+```
+
+When reading a feed, the updater checks these in order:
+
+1. **The signature.** It must verify with a key in the root's trust store that is not revoked. A feed signed by any
+   other key is refused, and nothing is downloaded.
+2. **The serial (replay).** A feed with a lower `Serial` than the last one accepted (`<root>/update-state.json`) is
+   refused. Without this, someone could serve an old, correctly signed feed again.
+3. **The updater version.** If `MinimumUpdaterVersion` (for the feed or for one release) is newer than the running
+   `zamin-release`, the feed is refused ("... older than the feed needs").
+4. **No downgrade.** A version older than `current` is refused unless `--allow-downgrade` is given. Rolling back to an
+   installed version is `rollback` / `switch`.
+5. **The download.** It goes to `<root>/downloads/<file>.part`. A cut-off transfer is resumed with an HTTP `Range`
+   request. There are 4 attempts, a 30 s timeout per read, and redirects are followed. The result must match the
+   feed's `Size` and `Sha256`; if it does not, it is downloaded once more from the start and then refused.
+6. **The install.** `Install()` verifies the package's own signature again, then switches, health-checks and, if the
+   check fails, rolls back.
+
+A version that is already installed is switched to rather than downloaded again. The feed's key rotations and
+revocation lists are applied to the trust store before the signature check (next section). This is why a feed can be
+signed by a key it introduces itself.
+
+Transport: http:// uses a small built-in HTTP/1.1 client, plain paths and file:// read local files, and https://
+goes through the system's `curl` program when it is installed. The engine has no other network code. The tests run
+everything against a local `python3 -m http.server`-style server on 127.0.0.1.
+
+## Key rotation and revocation
+
+The trust store is `<root>/trusted-keys/`, or `/usr/share/zamin/trusted-keys/` for the .deb and the AppImage:
+
+```
+trusted-keys/<id>.pub                every trusted public key (the first one comes with `install --trust`)
+trusted-keys/rotations/<new id>.json the rotation statement that introduced a key (its evidence)
+trusted-keys/revocations/<n>.json    every accepted revocation list
+```
+
+```bash
+zamin-release keygen ~/keys/zamin-release-2027
+zamin-release rotate-key --old ~/keys/zamin-release.key --new ~/keys/zamin-release-2027.pub --out rotate-2027.json --reason "yearly"
+zamin-release revoke-keys --key ~/keys/zamin-release-2027.key --serial 1 --out revocations-1.json 8f32fa0d282644fd="retired"
+zamin-release feed create --key ~/keys/zamin-release-2027.key --rotation rotate-2027.json --revocations revocations-1.json ...
+zamin-release trust --root R [list | add-rotation rotate-2027.json | revoke revocations-1.json]   # by hand, offline
+```
+
+- **Rotation statement.** The old, trusted key signs a statement that introduces the new key. Any installer that trusts
+  the old key accepts the new one from a file passed along with an update. A statement whose signature does not verify
+  with its stated old key is refused. So is a statement whose old key is not trusted, or is revoked.
+- **Revocation list.** It names keys that are no longer trusted. It is signed by a trusted key; a key may revoke
+  itself. Lists are numbered. A list with the same or a lower serial is not accepted again. A revoked key stays
+  revoked, because later lists can only add to the set. Nothing signed by a revoked key is accepted any more:
+  packages (install, update, rollback, `switch`, `verify-installed`), feeds, and rotation statements. `install --trust`
+  of a revoked key is refused.
+- **Domain separation.** Signatures are domain-separated: `zamin-release:<feed|key-rotation|key-revocation-list>:1\n` +
+  the canonical JSON. A signature made for one kind of file never verifies as another kind.
+- **Order of rotation and revocation.** Rotate first. Ship the new key's packages and a feed that carries the
+  rotation. Revoke the old key only once installs have picked up the rotation. An install that never saw the rotation
+  needs `zamin-release trust add-rotation` or a new `--trust` by hand.
+
+## Distribution formats
+
+Besides the `.tar.gz` and the per-user install root (sections 1 and 5), there are two more formats. Both are built
+from the same signed package folder.
+
+**The .deb** (`cmake --build build-release --target package_deb`, i.e. `cpack -G DEB`): `zamin_<version>_amd64.deb`
+plus `.sha256`, about 30 MB (about 96 MB installed).
+
+| Path | What |
+|---|---|
+| `/opt/zamin/` | the package folder, unchanged (its signed manifest still verifies: `zamin-release verify --keys-dir /usr/share/zamin/trusted-keys /opt/zamin`) |
+| `/usr/bin/zamin-editor`, `zamin-player`, `zamin-release` | symbolic links into `/opt/zamin` |
+| `/usr/share/applications/zamin-editor.desktop` | the menu entry (`Exec=zamin-editor %f`, `MimeType=application/x-zamin-project;`) |
+| `/usr/share/mime/packages/zamin-project.xml` | the `.zproject` MIME type (`*.zproject`, a sub-class of JSON); double-clicking a project opens the editor |
+| `/usr/share/icons/hicolor/{16..256,scalable}/{apps,mimetypes}/` | the editor and project icons |
+| `/usr/share/metainfo/zamin-editor.metainfo.xml` | the AppStream entry |
+| `/usr/share/man/man1/zamin-{editor,player,release}.1.gz`, `/usr/share/doc/zamin/{copyright,changelog.gz}` | Debian policy files |
+| `/usr/share/zamin/trusted-keys/<id>.pub` | the release public key the package was signed with |
+
+- `Depends` / `Recommends` / `Suggests` are **measured**, not written by hand. `Tools/release/system_requirements.py
+  --debian` reads the packaged binaries (the newest `GLIBC_` / `GLIBCXX_` symbol versions, `DT_NEEDED`, the libraries
+  GLFW opens with `dlopen`) and maps them to Debian packages, so `libc6 (>= 2.38)`, `libstdc++6 (>= 13.2)`,
+  `libgl1`, the X11 libraries and so on follow the build.
+- lintian is clean apart from two documented overrides in `/usr/share/lintian/overrides/zamin`: files in `/opt`, and
+  the bundled DejaVu font.
+- The maintainer is `ZAMIN_PACKAGE_MAINTAINER`.
+- apt / dpkg own `/opt/zamin`, so update a .deb install with a newer .deb. `zamin-release update` and the engine
+  versions view (below) manage per-user install roots.
+
+**The AppImage** (`cmake --build build-release --target package_appimage`, i.e. `Tools/release/make_appimage.py`):
+`Zamin-<version>-x86_64.AppImage`, one file of about 28 MB that runs the editor on any distribution with glibc 2.38+.
+
+- `./Zamin-*.AppImage` starts the editor and passes through the editor's arguments.
+- `--player ...` and `--release ...` run the player and the release tool.
+- `--verify` checks the bundled engine against the bundled key.
+- Without FUSE, add `--appimage-extract-and-run`.
+- Inside: `AppRun`, the desktop entry and icon at the top, `usr/lib/zamin/` = the signed package folder,
+  `usr/share/` = the desktop entry, icons, MIME type, AppStream file and the release key.
+
+The image is built by the first of these that is available:
+
+1. `appimagetool`: `ZAMIN_APPIMAGETOOL`, or on `PATH`. With `ZAMIN_APPIMAGE_RUNTIME` it downloads nothing.
+2. A type 2 runtime file plus `mksquashfs`: the runtime, then a squashfs image of the AppDir.
+3. Neither: **only the AppDir**, `Zamin-<version>-x86_64.AppDir/`. It is complete and runs the same way through
+   `Zamin-*.AppDir/AppRun`, and you can pack it on a machine that has the tool. The build says so and still succeeds.
+   The `ReleaseAppImage` test then checks and runs the AppDir only.
+
+Neither tool is in the repository, and the build never downloads them. To get them, fetch
+[appimagetool](https://github.com/AppImage/appimagetool/releases) and its
+[runtime](https://github.com/AppImage/type2-runtime/releases) once and set the two cache variables.
+
+## The editor's engine versions
+
+When the editor runs from an install root (it was started through `<root>/bin/zamin-editor`, or `ZAMIN_INSTALL_ROOT`
+names the root), the launcher's sidebar and **Help > Engine versions** show:
+
+- the installed versions, marked current, previous, health check failed, and *running* (this editor);
+- **Use** on a version, and **Roll back to <previous>**. Both open a confirmation dialog. The version's signature and
+  files are verified first, then `current` is switched atomically (`zamin-release switch` / `rollback`). The editor
+  that is running keeps running, and the next start uses the new version;
+- with a feed configured (`set-feed`, or `ZAMIN_UPDATE_FEED`), a background check of the feed: **Update available:
+  <version>** with **Install** (also confirmed first; the same steps as `zamin-release update`), "Up to date", or the
+  reason the feed was refused. **Check** checks again.
+
+![Engine versions in the launcher](images/release-engine-versions.jpg)
+
+The `EngineVersionsEditor` test drives it with real clicks: Cancel, switch, roll back, and install from a local feed.
+
 ## System requirements
 
 Measured from the binaries of a Release package by `Tools/release/system_requirements.py <folder>` (objdump -T, readelf -d,
@@ -278,14 +431,25 @@ Zamin::Release::SetCrashUploadSink(std::make_shared<StudioSink>());
 | `ReleasePackage` | `release;slow` | `Tests/release_package_test.py`: CPack with a throw-away key, the `.sha256`, the package's own `zamin-release` verifying it, refusing an attacker key, install v1, update to v2, refusing a tampered / unsigned / attacker-signed / symlinked v3, a broken v4 rolling back by itself, explicit rollback, `verify-installed` finding a changed file, the `bin/` launchers |
 | `ReleaseInstall` | `release;gui;slow` | `Tests/release_install_test.py`, the **clean-machine test**: install into a fresh prefix, then - in a mount namespace with the repository hidden under an empty tmpfs, `env -i` and its own X server - ldd, the editor smoke test on the packaged Brookside2D, an export of it, the exported game's `--version` and benchmark, a deliberate crash listed by `zamin-release crashes` with the right build ID, upload off by default and the local sink after opting in, the Crash Reports window; then the system requirements check of this page |
 | `CrashReportsEditor` | `release;gui` | `Tests/crash_reports_editor_test.py`: the Crash Reports window driven with real clicks (xdotool) on real crash reports |
+| `ZaminTests` (`ReleaseKeyRotationAndRevocation`, `ReleaseUpdateFeedFromFile`) | `unit` | rotation statements (accepted, forged, untrusted old key), revocation lists (serials, a revoked key refusing packages and rotations); a feed file: signature, replay, minimum updater, downgrade, install and switch |
+| `ReleaseUpdate` | `release` | `Tests/release_update_test.py`, against a local HTTP server on 127.0.0.1 (no other network): `check-update`, `update --feed`, relative URLs after a redirect, a downgrade refused unless `--allow-downgrade`, a feed signed by the wrong key refused, a replayed older feed refused, a too-new `MinimumUpdaterVersion`, a cut-off download resumed (`Range`), one cut off every time refused, a corrupted one refused, the health check and automatic rollback of section 5 |
+| `ReleaseKeys` | `release` | `Tests/release_keys_test.py`: a package signed by a rotated-in key accepted, one signed by a revoked key refused, a forged rotation statement refused, revocation serials, a feed signed by a new key that carries its own rotation |
+| `ReleaseDeb` | `release;gui;slow` | `Tests/release_deb_test.py`: `cpack -G DEB`, `dpkg-deb --info` (Depends = the measured requirements) / `--contents`, lintian, desktop-file-validate, `dpkg --root` install and `--verify`, the MIME type and default application (update-mime-database, update-desktop-database, gio); then in a mount namespace with the installed `/opt/zamin` read-only and its own X server: the `/usr/bin` links, `verify`, the desktop entry's Exec line on a `.zproject` running the editor smoke test, a sample opened from the launcher as a writable copy |
+| `ReleaseAppImage` | `release;gui;slow` | `Tests/release_appimage_test.py`: the AppDir's contents, the AppImage magic, `--verify` / `--player --version` / `--release version` and the editor drawing its launcher under xvfb, through the AppImage (`--appimage-extract-and-run`) and through `AppRun`; the AppDir alone when no tool is configured |
+| `EngineVersionsEditor` | `release;gui` | `Tests/engine_versions_editor_test.py`: the launcher's engine versions with real clicks - the list, "Update available" from a local feed, a switch cancelled then confirmed, a rollback, installing the update |
 
 ## Limits
 
 - Linux x86_64 only: Windows and macOS packages, installers and signing are not started (on request).
-- A `.tar.gz` and a per-user install root only: no `.deb` / `.rpm` / AppImage / Flatpak, no desktop menu entry, no
-  system-wide install.
-- No update server or channel: an update is a package you give the tool. The installer does not download anything.
-- One signature, no key rotation or revocation list yet (remove a key file from `trusted-keys/` by hand).
+- Formats: `.tar.gz`, a per-user install root, `.deb` and AppImage. There is no `.rpm`, Flatpak, Snap or apt
+  repository. The `.deb` is not in an archive, so updates are by hand, and dpkg owns it.
+- The AppImage needs appimagetool or the runtime provided from outside the repository. Without them the result is the
+  AppDir. The AppImage is not signed with AppImage's own (gpg) signature; its engine folder carries the release
+  signature (`--verify`).
+- Update feeds have no hosting, CDN, delta updates or background service. The editor checks when the launcher opens
+  and on **Check**. https:// needs the system's `curl`.
+- Keys are files on the release machine: there is no HSM, threshold signing or transparency log. An install that
+  missed a rotation and then has the old key revoked needs a new `--trust` by hand.
 - The package has no C++ SDK (headers, CMake config): projects with C++ scripts need an engine built from source; the
   packaged samples are the compiler-free ones.
 - Crash upload is an interface only: no service, no network sink, no symbol server. Symbolizing a stripped report

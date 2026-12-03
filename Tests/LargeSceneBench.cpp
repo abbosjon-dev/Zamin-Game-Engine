@@ -9,6 +9,7 @@
 // The cases (16 x 16 blocks, 2048 lights by default):
 //   city                 every light, clustered; occlusion culling on (the renderer's defaults)
 //   city-noocclusion     the same without occlusion culling (what it saves)
+//   city-readback        the same with the depth pyramid read back and tested on the CPU (the GPU test off: a mid-frame wait)
 //   city-256             256 lights, clustered (16 x 9 x 24), occlusion culling on
 //   city-256-oneloop     256 lights in a 1 x 1 x 1 grid: every lit pixel loops over all lights that touch the view (what a
 //                        plain forward loop costs; at most 256 a cluster)
@@ -50,6 +51,7 @@ namespace {
         int Lights;            // -1: --lights
         bool Occlusion;
         glm::uvec3 Grid;
+        bool Readback = false; // occlusion culling's readback path (the GPU test off)
     };
 
     struct LargeSceneResult
@@ -139,6 +141,7 @@ int RunLargeSceneBench(int argc, char** argv)
     std::vector<LargeSceneCase> cases;
     cases.push_back({ "city", -1, true, clustered });
     cases.push_back({ "city-noocclusion", -1, false, clustered });
+    cases.push_back({ "city-readback", -1, true, clustered, true });
     cases.push_back({ "city-256", 256, true, clustered });
     cases.push_back({ "city-256-oneloop", 256, true, { 1, 1, 1 } });
     cases.push_back({ "city-32", 32, true, clustered });
@@ -162,6 +165,7 @@ int RunLargeSceneBench(int argc, char** argv)
         scene->OnViewportResize(w, h);
         scene->OnRuntimeStart();
         Renderer3D::SetOcclusionCulling(c.Occlusion);
+        Renderer3D::SetGPUOcclusion(!c.Readback);
         LightClusterGrid::SetRendererDimensions(c.Grid.x, c.Grid.y, c.Grid.z);
         ViewFrame viewFrame("Large scene benchmark");
         LargeSceneResult r;
@@ -214,7 +218,8 @@ int RunLargeSceneBench(int argc, char** argv)
             occlusionMs.push_back(s.OcclusionMilliseconds);
             culled.push_back(double(s.OcclusionCulled));
             tested.push_back(double(s.OcclusionTested));
-            meshes.push_back(double(s.MeshCount));
+            // (The GPU test's phase two issues every tested mesh: its hidden count - a few frames late - is not drawn.)
+            meshes.push_back(double(s.MeshCount) - (s.OcclusionGPUScenes ? double(s.OcclusionCulled) : 0.0));
             r.Overflow += s.LightClusterOverflow;
             r.Culled += s.OcclusionCulled;
             r.Last = s;
@@ -235,9 +240,11 @@ int RunLargeSceneBench(int argc, char** argv)
         std::printf("%-17s CPU %7.2f ms (p95 %7.2f) | frame %7.2f / %7.2f / %7.2f / %7.2f ms | %u draw calls, %.0f meshes drawn on average\n", c.Name,
                     r.CpuAverage, r.CpuP95, r.FrameAverage, r.FrameMedian, r.FrameP95, r.FrameMax, s.DrawCalls, r.MeshesAverage);
         std::printf("%-17s   lights: %u, %u in view, %u references, at most %u a cluster, %llu dropped, %.3f ms | occlusion: %u candidates, "
-                    "%u occluders, %.0f tested, %.0f culled on average, %.3f ms\n",
+                    "%u occluders, %.0f tested, %.0f culled on average, %.3f ms (%s)\n",
                     "", s.LocalLights, s.ClusteredLights, s.LightClusterReferences, s.LightClusterMax, (unsigned long long)r.Overflow, r.ClusterMs,
-                    s.OcclusionCandidates, s.OcclusionOccluders, r.TestedAverage, r.CulledAverage, r.OcclusionMs);
+                    s.OcclusionCandidates, s.OcclusionOccluders, r.TestedAverage, r.CulledAverage, r.OcclusionMs,
+                    !c.Occlusion ? "off" : s.OcclusionGPUScenes ? "GPU test"
+                                                                : "readback");
         // The checks: no light lost to a full cluster (the 1 x 1 x 1 grid's limit is the case's point), and occlusion culling
         // hides part of a dense city.
         if (r.Overflow > 0 && c.Grid.x > 1)
@@ -253,6 +260,7 @@ int RunLargeSceneBench(int argc, char** argv)
         results.push_back(r);
     }
     Renderer3D::SetOcclusionCulling(true);
+    Renderer3D::SetGPUOcclusion(true);
     LightClusterGrid::SetRendererDimensions(clustered.x, clustered.y, clustered.z);
     if (!json.empty())
     {

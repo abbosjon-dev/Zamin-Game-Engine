@@ -220,17 +220,22 @@ namespace Zamin {
     const Ref<VertexArray>& Mesh::GetInstancedVertexArray(const Ref<VertexBuffer>& instanceBuffer) const
     {
         EnsureUploaded();
-        if (!m_InstancedVertexArray || m_InstanceBuffer != instanceBuffer)
-        {
-            // The same vertex and index buffers as the plain vertex array (locations 0..2), then
-            // the instance attributes.
-            m_InstancedVertexArray = VertexArray::Create();
-            m_InstancedVertexArray->AddVertexBuffer(m_VertexBuffer);
-            m_InstancedVertexArray->AddVertexBuffer(instanceBuffer);
-            m_InstancedVertexArray->SetIndexBuffer(m_IndexBuffer);
-            m_InstanceBuffer = instanceBuffer;
-        }
-        return m_InstancedVertexArray;
+        for (uint32_t i = 0; i < 2; i++)
+            if (m_InstancedVertexArrays[i] && m_InstanceBuffers[i] == instanceBuffer)
+            {
+                m_InstancedLast = i;
+                return m_InstancedVertexArrays[i];
+            }
+        // The same vertex and index buffers as the plain vertex array (locations 0..2), then the instance attributes; in
+        // the slot not used last.
+        const uint32_t slot = m_InstancedVertexArrays[0] ? 1 - m_InstancedLast : 0;
+        m_InstancedVertexArrays[slot] = VertexArray::Create();
+        m_InstancedVertexArrays[slot]->AddVertexBuffer(m_VertexBuffer);
+        m_InstancedVertexArrays[slot]->AddVertexBuffer(instanceBuffer);
+        m_InstancedVertexArrays[slot]->SetIndexBuffer(m_IndexBuffer);
+        m_InstanceBuffers[slot] = instanceBuffer;
+        m_InstancedLast = slot;
+        return m_InstancedVertexArrays[slot];
     }
 
     const char* PrimitiveMeshToString(PrimitiveMesh type)

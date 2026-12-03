@@ -257,8 +257,24 @@ namespace Zamin {
         /// holds something nearer, so nothing visible is ever dropped (a camera cut or a fast move only makes phase one
         /// bigger). HLOD proxies (WorldHLODBatch) and foliage HLOD cells are tested one by one in phase two; packed
         /// foliage batches as a whole (their instances are culled by FoliageBatch). Shadow casters are not affected.
+        ///
+        /// Where the test runs: with compute shaders (GPUOcclusion::IsSupported - OpenGL 4.3, or the ARB compute and
+        /// storage buffer extensions) on the GPU - the pyramid's levels and the test are compute passes ("Occlusion
+        /// pyramid", "Occlusion test") that write phase two's indirect draws (OcclusionDrawList): each draw's instance
+        /// count and its visible instances packed in order, so phase two never waits for a result; the pyramid and the
+        /// counts come back asynchronously (a few frames late) for the next frames' split and the statistics. HLOD proxies,
+        /// foliage HLOD cells and packed foliage batches are then drawn in phase one, untested. Without compute shaders
+        /// (or SetGPUOcclusion(false)) the pyramid is read back and tested on the CPU - a GPU sync point mid-frame.
         static void SetOcclusionCulling(bool enabled);
         static bool IsOcclusionCullingEnabled();  ///< see SetOcclusionCulling
+        /// The GPU test when the context can run it (on by default); false: the readback path everywhere.
+        static void SetGPUOcclusion(bool enabled);
+        static bool IsGPUOcclusionEnabled();
+        /// Whether the GPU test runs: enabled and supported by the context (compiles its programs on the first call).
+        static bool IsGPUOcclusionActive();
+        /// Tests only: every GPU test is read back and compared with OcclusionDrawList::Resolve on the same pyramid (a
+        /// wait); RenderStatistics::OcclusionValidated / OcclusionMismatches count it, and OcclusionCulled is exact.
+        static void SetOcclusionValidation(bool enabled);
         static constexpr uint32_t MinOcclusionCandidates = 48;
         /// A view whose test hid less than this share of its candidates skips occlusion culling for the next
         /// OcclusionRetryFrames frames (an open scene pays neither the second pass nor the readback), then tests again.

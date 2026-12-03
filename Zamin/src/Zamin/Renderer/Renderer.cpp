@@ -133,9 +133,11 @@ namespace Zamin {
                (LocalLights ? std::format(" | lights: {} local, {} clustered, {} references (max {} per cluster, {} dropped), {:.2f} ms", LocalLights,
                                           ClusteredLights, LightClusterReferences, LightClusterMax, LightClusterOverflow, LightClusterMilliseconds)
                             : std::string()) +
-               (OcclusionCandidates ? std::format(" | occlusion: {} candidates, {} occluders, {} tested, {} culled, {} proxies culled, {:.2f} ms",
+               (OcclusionCandidates ? std::format(" | occlusion: {} candidates, {} occluders, {} tested, {} culled, {} proxies culled, {:.2f} ms{}",
                                                   OcclusionCandidates, OcclusionOccluders, OcclusionTested, OcclusionCulled, OcclusionCulledProxies,
-                                                  OcclusionMilliseconds)
+                                                  OcclusionMilliseconds,
+                                                  OcclusionGPUScenes ? std::format(" (GPU: {} indirect draws, counts {} frames late)", OcclusionIndirectDraws, OcclusionLatency)
+                                                                     : std::string(" (readback)"))
                                     : std::string());
     }
 

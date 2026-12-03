@@ -15,10 +15,12 @@
 #include "Zamin/Renderer/RenderGraph.h"
 #include "Zamin/Renderer/Renderer2D.h"
 
+#include <glad/glad.h>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
 #include <chrono>
+#include <cstring>
 #include <cstddef>
 #include <cmath>
 #include <functional>
@@ -1015,6 +1017,7 @@ void main()
             int EntityID;
         };
         static_assert(sizeof(InstanceData) == 104, "the instance buffer layout expects tightly packed data");
+        static_assert(sizeof(InstanceData) == OcclusionDrawList::InstanceFloats * sizeof(float), "the occlusion test packs these records");
 
         struct Renderer3DData
         {
@@ -1031,6 +1034,8 @@ void main()
             uint32_t ShadowMapSize = 4096; // ShadowSettings::AtlasSize of the last frame with shadows
             Ref<VertexBuffer> InstanceBuffer;
             std::vector<InstanceData> InstanceScratch;
+            Ref<VertexBuffer> OcclusionInstances; // occlusion culling's packed phase-two instances (GPU test)
+            uint32_t OcclusionInstanceCapacity = 0;
 
             glm::mat4 View{ 1.0f }, Projection{ 1.0f };
             glm::vec3 CameraPosition{ 0.0f };
@@ -1269,6 +1274,12 @@ void main()
 
     static bool s_ShadowReceiverCulling = true;
     static bool s_OcclusionCulling = true, s_LightClusterOverlay = false, s_OcclusionOverlay = false;
+    static bool s_GPUOcclusion = true, s_OcclusionValidation = false;
+
+    void Renderer3D::SetGPUOcclusion(bool enabled) { s_GPUOcclusion = enabled; }
+    bool Renderer3D::IsGPUOcclusionEnabled() { return s_GPUOcclusion; }
+    bool Renderer3D::IsGPUOcclusionActive() { return s_GPUOcclusion && GPUOcclusion::IsSupported(); }
+    void Renderer3D::SetOcclusionValidation(bool enabled) { s_OcclusionValidation = enabled; }
 
     void Renderer3D::SetOcclusionCulling(bool enabled) { s_OcclusionCulling = enabled; }
     bool Renderer3D::IsOcclusionCullingEnabled() { return s_OcclusionCulling; }
@@ -1551,6 +1562,14 @@ void main()
             OcclusionHistory* History = nullptr; // the view's (the first scene of a frame graph)
             HiZBuffer Pyramid;                    // this frame's (the first phase's depth)
             std::vector<AABB> OverlayCulled, OverlayDrawn; // the occlusion overlay's boxes
+            // The GPU test: phase two as indirect draws - the batches in drawing order (first into PhaseTwoItems, count,
+            // command), each transparent mesh's command (-1: drawn untested), and while a pass draws the command buffer.
+            bool GPUOcclusion = false;
+            OcclusionDrawList DrawList;
+            std::vector<size_t> PhaseTwoItems;
+            std::vector<glm::uvec3> PhaseTwoBatches;
+            std::vector<int32_t> TransparentCommand;
+            uint32_t CommandBuffer = 0;
         };
         StageState s_Stage;
 
@@ -1839,7 +1858,8 @@ void main()
 
     // One queued mesh with its material (the main pass shader's per-frame uniforms are set).
     // `countMesh`: false for the second draw of a two-sided transparent surface.
-    static void DrawQueued(const DrawItem& item, bool mirrored, bool countMesh = true)
+    // `indirect` >= 0: a plain mesh's draw is that command of the occlusion test's buffer (its instance count 0 or 1).
+    static void DrawQueued(const DrawItem& item, bool mirrored, bool countMesh = true, int32_t indirect = -1)
     {
         auto& stats = Renderer::GetStats();
         if (item.WorldHLOD)
@@ -1902,7 +1922,10 @@ void main()
         shader->SetMat4("u_Model", item.Transform);
         shader->SetMat3("u_NormalMatrix", NormalMatrix(item.Transform));
         shader->SetInt("u_EntityID", item.EntityID);
-        RenderCommand::DrawIndexed(item.MeshRef->GetVertexArray(), item.MeshRef->GetIndexCount());
+        if (indirect >= 0)
+            GPUOcclusion::DrawIndirect(item.MeshRef->GetVertexArray(), s_Stage.CommandBuffer, uint32_t(indirect));
+        else
+            RenderCommand::DrawIndexed(item.MeshRef->GetVertexArray(), item.MeshRef->GetIndexCount());
         stats.DrawCalls++;
         if (!countMesh)
             return;
@@ -1940,6 +1963,21 @@ void main()
         stats.MeshCount += (uint32_t)group.size();
         stats.InstancedMeshCount += (uint32_t)group.size();
         stats.TriangleCount += first.MeshRef->GetIndexCount() / 3 * (uint32_t)group.size();
+    }
+
+    // A phase-two batch of the GPU occlusion test: its instances as the test packed them (`command`'s instance count).
+    static void DrawInstancedIndirect(const DrawItem& first, uint32_t count, bool mirrored, uint32_t command)
+    {
+        auto& stats = Renderer::GetStats();
+        auto& shader = s_Data->InstancedMeshShader;
+        shader->Bind();
+        ApplyMaterial(*shader, first.Mat, mirrored);
+        GPUOcclusion::DrawIndirect(first.MeshRef->GetInstancedVertexArray(s_Data->OcclusionInstances), s_Stage.CommandBuffer, command);
+        stats.DrawCalls++;
+        stats.InstancedDrawCount++;
+        stats.MeshCount += count;
+        stats.InstancedMeshCount += count;
+        stats.TriangleCount += first.MeshRef->GetIndexCount() / 3 * count;
     }
 
     // Whether two shadow casters draw the same depth (the mesh; for alpha tested ones also what
@@ -2433,8 +2471,24 @@ void main()
             // call (in the order of the first of them; alone they are drawn as before).
             static std::vector<size_t> passItems;
             static std::vector<Renderer3D::InstanceCandidate> candidates;
+            if (phase == 1 && st.GPUOcclusion)
+            {
+                // The GPU test's indirect draws, in the order they were built (every tested batch, whatever it hid).
+                for (const glm::uvec3& b : st.PhaseTwoBatches)
+                {
+                    const size_t first = st.PhaseTwoItems[b.x];
+                    const SurfaceState& state = states[first];
+                    RenderCommand::SetCullMode(state.Cull);
+                    if (b.y == 1)
+                        DrawQueued(s_Data->Queue[first], state.Mirrored, true, int32_t(b.z));
+                    else
+                        DrawInstancedIndirect(s_Data->Queue[first], b.y, state.Mirrored, b.z);
+                }
+            }
             for (SurfaceState::Pass pass : { SurfaceState::Pass::Opaque, SurfaceState::Pass::Cutout })
             {
+                if (phase == 1 && st.GPUOcclusion)
+                    break;
                 passItems.clear();
                 candidates.clear();
                 const bool phased = phase >= 0 && st.Occlusion;
@@ -2570,19 +2624,21 @@ void main()
                     continue; // hidden by occlusion culling
                 const DrawItem& item = s_Data->Queue[index];
                 const SurfaceState& state = states[index];
+                // The GPU occlusion test's verdict, when it tested the mesh: an indirect draw.
+                const int32_t indirect = st.GPUOcclusion && index < st.TransparentCommand.size() ? st.TransparentCommand[index] : -1;
                 stats.TransparentCount++;
                 if (state.TwoSidedBlend)
                 {
                     // the far (inner) side first, then the near one over it
                     RenderCommand::SetCullMode(state.Mirrored ? CullMode::Back : CullMode::Front);
-                    DrawQueued(item, state.Mirrored);
+                    DrawQueued(item, state.Mirrored, true, indirect);
                     RenderCommand::SetCullMode(state.Mirrored ? CullMode::Front : CullMode::Back);
-                    DrawQueued(item, state.Mirrored, false);
+                    DrawQueued(item, state.Mirrored, false, indirect);
                 }
                 else
                 {
                     RenderCommand::SetCullMode(state.Cull);
-                    DrawQueued(item, state.Mirrored);
+                    DrawQueued(item, state.Mirrored, true, indirect);
                 }
             }
             RenderCommand::SetWireframe(false);
@@ -2737,11 +2793,26 @@ void main()
     static void ClassifyOcclusion(StageState& st, OcclusionHistory* history)
     {
         st.Occlusion = false;
+        st.GPUOcclusion = false;
         st.History = nullptr;
         st.OverlayCulled.clear();
         st.OverlayDrawn.clear();
         if (!s_OcclusionCulling || !st.Culling || st.WireOnly)
             return;
+        const bool gpu = Renderer3D::IsGPUOcclusionActive();
+        if (history)
+        {
+            // The GPU path's readbacks that have arrived (never waited for): the pyramid of a frame or a few ago, the counts,
+            // and whether that test hid enough to go on.
+            history->PollReadback();
+            if (history->Arrived)
+            {
+                history->Arrived = false;
+                history->SkipFrames = float(history->LastCulled) < Renderer3D::MinOcclusionCulledShare * float(history->LastCandidates)
+                                          ? Renderer3D::OcclusionRetryFrames
+                                          : 0;
+            }
+        }
         const auto& queue = s_Data->Queue;
         uint32_t candidates = 0;
         for (size_t i = 0; i < queue.size(); i++)
@@ -2755,6 +2826,7 @@ void main()
             return;
         }
         st.Occlusion = true;
+        st.GPUOcclusion = gpu;
         st.Candidates = candidates;
         st.History = history;
         auto& stats = Renderer::GetStats();
@@ -2770,8 +2842,14 @@ void main()
             if (!st.Visible[i])
                 continue;
             const DrawItem& item = queue[i];
-            if (item.Foliage || item.WorldHLOD || st.States[i].Queue == SurfaceState::Pass::Transparent)
-                continue; // tested (one proxy / cell at a time where it has them)
+            if (item.Foliage || item.WorldHLOD)
+            {
+                // Tested one proxy / cell at a time on the readback path; the GPU test has no draws for them: drawn first.
+                st.Phase[i] = gpu ? 0 : 1;
+                continue;
+            }
+            if (st.States[i].Queue == SurfaceState::Pass::Transparent)
+                continue; // tested
             // The last pyramid's answer; where it has none (off its picture: after a turn, or none at all) the size on the screen.
             const HiZBuffer::Result last = previous ? history->Previous.Test(item.WorldBounds, history->ViewProjection) : HiZBuffer::Result::Unknown;
             bool occluder;
@@ -2789,6 +2867,87 @@ void main()
             st.Phase[i] = occluder ? 0 : 1;
             stats.OcclusionOccluders += occluder ? 1 : 0;
         }
+    }
+
+    // The GPU test's draw list, at recording: phase two's opaque and cutout meshes batched as StageOpaqueMeshes would (one
+    // indirect draw per batch, its meshes the instances), then each tested transparent mesh as a draw of its own.
+    static void BuildOcclusionDraws(StageState& st)
+    {
+        const auto& queue = s_Data->Queue;
+        OcclusionDrawList& list = st.DrawList;
+        list.Clear();
+        st.PhaseTwoItems.clear();
+        st.PhaseTwoBatches.clear();
+        st.TransparentCommand.assign(queue.size(), -1);
+        static std::vector<size_t> passItems;
+        static std::vector<Renderer3D::InstanceCandidate> candidates;
+        static FlatBatches batches;
+        for (SurfaceState::Pass pass : { SurfaceState::Pass::Opaque, SurfaceState::Pass::Cutout })
+        {
+            passItems.clear();
+            candidates.clear();
+            for (size_t i = 0; i < queue.size(); i++)
+            {
+                if (!st.Visible[i] || st.States[i].Queue != pass || st.Phase[i] != 1)
+                    continue;
+                const DrawItem& item = queue[i];
+                passItems.push_back(i);
+                candidates.push_back({ item.MeshRef.get(), &item.Mat, item.MeshRef->IsSkinned() || bool(item.Surface) || bool(item.Foliage) || bool(item.WorldHLOD),
+                                       st.States[i].Mirrored });
+            }
+            BuildInstanceBatchesFlat(candidates, Renderer3D::MaxInstancesPerDraw, batches);
+            for (size_t b = 0; b < batches.Count(); b++)
+            {
+                const std::span<const size_t> batch = batches.Batch(b);
+                const uint32_t first = uint32_t(st.PhaseTwoItems.size());
+                const DrawItem& lead = queue[passItems[batch[0]]];
+                const bool instanced = batch.size() > 1;
+                const uint32_t command = list.AddDraw(lead.MeshRef->GetIndexCount(), instanced);
+                for (size_t k : batch)
+                {
+                    const DrawItem& item = queue[passItems[k]];
+                    st.PhaseTwoItems.push_back(passItems[k]);
+                    if (instanced)
+                    {
+                        const InstanceData data{ item.Transform, NormalMatrix(item.Transform), item.EntityID };
+                        list.AddInstance(item.WorldBounds, reinterpret_cast<const float*>(&data));
+                    }
+                    else
+                        list.AddInstance(item.WorldBounds);
+                }
+                st.PhaseTwoBatches.push_back({ first, uint32_t(batch.size()), command });
+            }
+        }
+        for (size_t index : st.Transparent)
+        {
+            if (!st.Visible[index] || st.Phase[index] != 1 || queue[index].Foliage || queue[index].WorldHLOD)
+                continue;
+            st.TransparentCommand[index] = int32_t(list.AddDraw(queue[index].MeshRef->GetIndexCount(), false));
+            list.AddInstance(queue[index].WorldBounds);
+        }
+        auto& stats = Renderer::GetStats();
+        stats.OcclusionGPUScenes++;
+        stats.OcclusionTested += list.GetRecordCount();
+        stats.OcclusionIndirectDraws += list.GetDrawCount();
+        if (st.History)
+        {
+            stats.OcclusionCulled += st.History->LastCulled;
+            stats.OcclusionLatency = std::max(stats.OcclusionLatency, st.History->LastLatency);
+        }
+    }
+
+    // The packed instance buffer (a vertex buffer the test writes) holds at least `floats` floats.
+    static void EnsureOcclusionInstances(size_t floats)
+    {
+        const uint32_t records = uint32_t(std::max<size_t>(1, floats / OcclusionDrawList::InstanceFloats));
+        if (s_Data->OcclusionInstances && s_Data->OcclusionInstanceCapacity >= records)
+            return;
+        uint32_t capacity = std::max(1024u, s_Data->OcclusionInstanceCapacity);
+        while (capacity < records)
+            capacity *= 2;
+        s_Data->OcclusionInstances = VertexBuffer::Create(capacity * (uint32_t)sizeof(InstanceData));
+        s_Data->OcclusionInstances->SetLayout(s_Data->InstanceBuffer->GetLayout());
+        s_Data->OcclusionInstanceCapacity = capacity;
     }
 
     // Phase two's test, after the depth pyramid of phase one was made (`pyramid`: it could be).
@@ -2867,6 +3026,106 @@ void main()
                            HiZBuilder::Build(ctx.GetDepthTexture(scene), ctx.GetWidth(scene), ctx.GetHeight(scene), *pyramidTarget, st.Pyramid);
         TestOcclusion(st, built);
         Renderer::GetStats().OcclusionMilliseconds += float(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+    }
+
+    // The "Occlusion test" pass (GPU path): the draw list tested against the pyramid's levels - its commands, visibility
+    // and packed instances written on the GPU; the view's readback of this frame's pyramid and counts queued. Validation
+    // (tests) reads it all back and compares it with the CPU's resolution of the same pyramid.
+    struct GPUTestResources
+    {
+        RenderGraphResource Scene, Pyramid, Levels, Boxes, Draws, Commands, Visible;
+    };
+
+    static void RunGPUOcclusionTest(RenderGraphContext& ctx, const GPUTestResources& r)
+    {
+        ZM_PROFILE_SCOPE("Occlusion test (GPU)");
+        const auto start = std::chrono::steady_clock::now();
+        StageState& st = s_Stage;
+        const OcclusionDrawList& list = st.DrawList;
+        const uint32_t width = ctx.GetWidth(r.Scene), height = ctx.GetHeight(r.Scene);
+        EnsureOcclusionInstances(list.GetInstances().size());
+        GPUOcclusion::TestBuffers buffers;
+        buffers.Levels = ctx.GetBuffer(r.Levels);
+        buffers.Boxes = ctx.GetBuffer(r.Boxes);
+        buffers.Draws = ctx.GetBuffer(r.Draws);
+        buffers.Commands = ctx.GetBuffer(r.Commands);
+        buffers.Visible = ctx.GetBuffer(r.Visible);
+        s_Data->OcclusionInstances->Bind();
+        GLint packed = 0;
+        glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &packed);
+        buffers.Packed = GLuint(packed);
+        const bool tested = !list.IsEmpty() && GPUOcclusion::Test(list, st.ViewProj, width, height, buffers);
+        if (st.History)
+        {
+            // This frame's pyramid and counts for the next frames (asynchronous).
+            if (Framebuffer* target = ctx.GetFramebuffer(r.Pyramid))
+                st.History->QueueReadback(target->GetRendererID(), width, height, st.ViewProj, st.Candidates, list.GetRecordCount());
+            st.History->Frame++;
+        }
+        if (tested && s_OcclusionValidation)
+        {
+            // Tests: what the GPU wrote against the CPU's resolution of the same level 0.
+            auto& stats = Renderer::GetStats();
+            const glm::uvec2 base = HiZBuffer::GetBaseSize(width, height);
+            std::vector<float> level0(size_t(base.x) * base.y);
+            GLint read = 0;
+            glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read);
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, ctx.GetFramebuffer(r.Pyramid)->GetRendererID());
+            glReadBuffer(GL_COLOR_ATTACHMENT0);
+            glPixelStorei(GL_PACK_ALIGNMENT, 4);
+            glReadPixels(0, 0, GLsizei(base.x), GLsizei(base.y), GL_RED, GL_FLOAT, level0.data());
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, GLuint(read));
+            HiZBuffer pyramid;
+            pyramid.Build(width, height, level0);
+            std::vector<OcclusionDrawCommand> expected, gpuCommands(list.GetDrawCount());
+            std::vector<uint8_t> visible;
+            std::vector<float> expectedPacked, gpuPacked(list.GetInstances().size());
+            list.Resolve(pyramid, st.ViewProj, expected, visible, &expectedPacked);
+            std::vector<uint32_t> gpuVisible(list.GetRecordCount());
+            GPUOcclusion::ReadBuffer(buffers.Commands, gpuCommands.data(), gpuCommands.size() * sizeof(OcclusionDrawCommand));
+            GPUOcclusion::ReadBuffer(buffers.Visible, gpuVisible.data(), gpuVisible.size() * sizeof(uint32_t));
+            if (!gpuPacked.empty())
+                GPUOcclusion::ReadBuffer(buffers.Packed, gpuPacked.data(), gpuPacked.size() * sizeof(float));
+            uint32_t mismatches = 0, culled = 0;
+            for (size_t k = 0; k < visible.size(); k++)
+            {
+                mismatches += (gpuVisible[k] != 0) != (visible[k] != 0) ? 1 : 0;
+                culled += visible[k] ? 0 : 1;
+            }
+            for (size_t d = 0; d < expected.size(); d++)
+                mismatches += expected[d] == gpuCommands[d] ? 0 : 1;
+            // The packed records: only the visible ones of each instanced draw count.
+            for (size_t d = 0; d < expected.size(); d++)
+                if (list.GetDraws()[d].z != 0)
+                {
+                    const size_t from = size_t(expected[d].BaseInstance) * OcclusionDrawList::InstanceFloats;
+                    const size_t count = size_t(expected[d].InstanceCount) * OcclusionDrawList::InstanceFloats;
+                    mismatches += std::memcmp(expectedPacked.data() + from, gpuPacked.data() + from, count * sizeof(float)) == 0 ? 0 : 1;
+                }
+            stats.OcclusionValidated += list.GetRecordCount();
+            stats.OcclusionMismatches += mismatches;
+            // (Exact this frame: replaces the asynchronous count.)
+            stats.OcclusionCulled = stats.OcclusionCulled - std::min(stats.OcclusionCulled, st.History ? st.History->LastCulled : 0u) + culled;
+        }
+        Renderer::GetStats().OcclusionMilliseconds += float(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+    }
+
+    // The overlay's boxes on the GPU path: the test's visibility read back (a wait - a debug view).
+    static void CollectGPUOverlay(StageState& st, uint32_t visibleBuffer)
+    {
+        st.OverlayCulled.clear();
+        st.OverlayDrawn.clear();
+        const OcclusionDrawList& list = st.DrawList;
+        static std::vector<uint32_t> visible;
+        visible.assign(list.GetRecordCount(), 1u);
+        if (visible.empty() || !GPUOcclusion::ReadBuffer(visibleBuffer, visible.data(), visible.size() * sizeof(uint32_t)))
+            return;
+        const auto& boxes = list.GetBoxes();
+        for (size_t k = 0; k < visible.size(); k++)
+        {
+            const AABB box{ glm::vec3(boxes[k * 2]), glm::vec3(boxes[k * 2 + 1]) };
+            (visible[k] ? st.OverlayDrawn : st.OverlayCulled).push_back(box);
+        }
     }
 
     // The editor's occlusion overlay: the tested boxes, red where culled, green where drawn (no depth test).
@@ -2980,6 +3239,9 @@ void main()
         if (hasQueue)
             ClassifyOcclusion(s_Stage, sceneIndex == 0 ? rec->Occlusion : nullptr);
         const bool occlusion = hasQueue && st.Occlusion;
+        const bool gpuOcclusion = occlusion && st.GPUOcclusion;
+        if (gpuOcclusion)
+            BuildOcclusionDraws(s_Stage);
         RenderGraphResource atlas;
         if (shadows)
         {
@@ -3007,6 +3269,16 @@ void main()
         }
         const bool clusterOverlay = clusters.IsValid() && !more && s_LightClusterOverlay;
         const bool occlusionOverlay = occlusion && !more && s_OcclusionOverlay;
+        // The GPU test's buffers (sizes known now): boxes, draws, commands, visibility.
+        RenderGraphBufferDesc boxesDesc, drawsDesc, commandsDesc, visibleDesc;
+        if (gpuOcclusion)
+        {
+            const OcclusionDrawList& list = st.DrawList;
+            boxesDesc = { RenderGraphBufferDesc::RoundUp(list.GetBoxes().size() * sizeof(glm::vec4)), RenderGraphBufferFormat::None };
+            drawsDesc = { RenderGraphBufferDesc::RoundUp(list.GetDraws().size() * sizeof(glm::uvec4)), RenderGraphBufferFormat::None };
+            commandsDesc = { RenderGraphBufferDesc::RoundUp(list.GetCommands().size() * sizeof(OcclusionDrawCommand)), RenderGraphBufferFormat::None };
+            visibleDesc = { RenderGraphBufferDesc::RoundUp(size_t(list.GetRecordCount()) * sizeof(uint32_t)), RenderGraphBufferFormat::None };
+        }
         SwapPacket(*packet); // the scene moves into the packet; the renderer is free for the next one
         const RenderGraphResource scene = rec->SceneTarget;
         if (clusters.IsValid())
@@ -3028,11 +3300,11 @@ void main()
         {
             ScenePacket* Packet;
             void (*Run)();
-            RenderGraphResource Clusters;
+            RenderGraphResource Clusters, Commands;
         };
         auto stagePass = [&](const char* name, const char* moreName, void (*run)(), bool readsAtlas, bool readsClusters,
-                             RenderGraphResource after = {}) {
-            const Stage d{ packet, run, readsClusters ? clusters : RenderGraphResource{} };
+                             RenderGraphResource after = {}, RenderGraphResource commands = {}) {
+            const Stage d{ packet, run, readsClusters ? clusters : RenderGraphResource{}, commands };
             graph.AddPass(
                 more ? moreName : name,
                 [&](RenderGraphBuilder& b) {
@@ -3042,12 +3314,15 @@ void main()
                     b.Read(d.Clusters);
                 if (after.IsValid())
                     b.Read(after);
+                if (d.Commands.IsValid())
+                    b.Read(d.Commands);
                 b.ReadWrite(scene);
             },
                 [d, scene](RenderGraphContext& ctx) {
                 ctx.BindTarget(scene);
                 SwapPacket(*d.Packet);
                 s_Stage.ClusterTexture = d.Clusters.IsValid() ? ctx.GetBufferTexture(d.Clusters) : 0;
+                s_Stage.CommandBuffer = d.Commands.IsValid() ? ctx.GetBuffer(d.Commands) : 0;
                 d.Run();
                 SwapPacket(*d.Packet);
             });
@@ -3064,6 +3339,7 @@ void main()
                 SwapPacket(*d.Packet);
             });
         }
+        RenderGraphResource gpuCommands, gpuVisible; // the GPU test's (the transparent pass and the overlay read them)
         if (occlusion)
         {
             // Phase one, the depth pyramid of what it drew (and phase two's test), phase two.
@@ -3072,24 +3348,82 @@ void main()
             const glm::uvec2 size = HiZBuffer::GetBaseSize(sceneDesc.Width, sceneDesc.Height);
             const RenderGraphResource pyramid = graph.CreateTarget(more ? "Occlusion pyramid (more scenes)" : "Occlusion pyramid",
                                                                    RenderGraphTargetDesc::Color(std::max(1u, size.x), std::max(1u, size.y), FramebufferTextureFormat::R32F));
-            struct PyramidData
+            if (gpuOcclusion)
             {
-                ScenePacket* Packet;
-                RenderGraphResource Scene, Target;
-            };
-            const PyramidData d{ packet, scene, pyramid };
-            graph.AddPass(
-                more ? "Occlusion pyramid (more scenes)" : "Occlusion pyramid",
-                [&](RenderGraphBuilder& b) {
-                b.Read(d.Scene);
-                b.Write(d.Target);
-            },
-                [d](RenderGraphContext& ctx) {
-                SwapPacket(*d.Packet);
-                RunOcclusionPyramid(ctx, d.Scene, d.Target);
-                SwapPacket(*d.Packet);
-            });
-            stagePass("Opaque (occlusion tested)", "Opaque (occlusion tested, more scenes)", &StageOpaqueTested, true, true, pyramid);
+                // The GPU path: the pyramid's levels and the test are compute passes; phase two's draws read the commands
+                // they wrote (no wait). The pyramid and the counts go back to the view asynchronously.
+                const RenderGraphResource levels = graph.CreateBuffer(
+                    more ? "Occlusion pyramid levels (more scenes)" : "Occlusion pyramid levels",
+                    { RenderGraphBufferDesc::RoundUp(GPUOcclusion::GetPyramidBytes(sceneDesc.Width, sceneDesc.Height)), RenderGraphBufferFormat::None });
+                struct GPUPyramidData
+                {
+                    RenderGraphResource Scene, Target, Levels;
+                };
+                const GPUPyramidData p{ scene, pyramid, levels };
+                graph.AddPass(
+                    more ? "Occlusion pyramid (more scenes)" : "Occlusion pyramid",
+                    [&](RenderGraphBuilder& b) {
+                    b.Read(p.Scene);
+                    b.Write(p.Target);
+                    b.Write(p.Levels);
+                },
+                    [p](RenderGraphContext& ctx) {
+                    ZM_PROFILE_SCOPE("Occlusion pyramid (GPU)");
+                    const auto start = std::chrono::steady_clock::now();
+                    Framebuffer* target = ctx.GetFramebuffer(p.Target);
+                    const uint32_t width = ctx.GetWidth(p.Scene), height = ctx.GetHeight(p.Scene);
+                    if (target && HiZBuilder::Reduce(ctx.GetDepthTexture(p.Scene), width, height, *target))
+                        GPUOcclusion::BuildPyramid(ctx.GetTexture(p.Target), width, height, ctx.GetBuffer(p.Levels));
+                    Renderer::GetStats().OcclusionMilliseconds += float(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+                });
+                const RenderGraphResource boxes = graph.CreateBuffer(more ? "Occlusion boxes (more scenes)" : "Occlusion boxes", boxesDesc);
+                const RenderGraphResource draws = graph.CreateBuffer(more ? "Occlusion draws (more scenes)" : "Occlusion draws", drawsDesc);
+                gpuCommands = graph.CreateBuffer(more ? "Occlusion draw commands (more scenes)" : "Occlusion draw commands", commandsDesc);
+                gpuVisible = graph.CreateBuffer(more ? "Occlusion visibility (more scenes)" : "Occlusion visibility", visibleDesc);
+                struct TestData
+                {
+                    ScenePacket* Packet;
+                    RenderGraphResource Scene, Pyramid, Levels, Boxes, Draws, Commands, Visible;
+                };
+                const TestData t{ packet, scene, pyramid, levels, boxes, draws, gpuCommands, gpuVisible };
+                graph.AddPass(
+                    more ? "Occlusion test (more scenes)" : "Occlusion test",
+                    [&](RenderGraphBuilder& b) {
+                    b.Read(t.Pyramid);
+                    b.Read(t.Levels);
+                    b.Write(t.Boxes);
+                    b.Write(t.Draws);
+                    b.Write(t.Commands);
+                    b.Write(t.Visible);
+                },
+                    [t](RenderGraphContext& ctx) {
+                    SwapPacket(*t.Packet);
+                    RunGPUOcclusionTest(ctx, { t.Scene, t.Pyramid, t.Levels, t.Boxes, t.Draws, t.Commands, t.Visible });
+                    SwapPacket(*t.Packet);
+                });
+                stagePass("Opaque (occlusion tested)", "Opaque (occlusion tested, more scenes)", &StageOpaqueTested, true, true, {}, gpuCommands);
+            }
+            else
+            {
+                struct PyramidData
+                {
+                    ScenePacket* Packet;
+                    RenderGraphResource Scene, Target;
+                };
+                const PyramidData d{ packet, scene, pyramid };
+                graph.AddPass(
+                    more ? "Occlusion pyramid (more scenes)" : "Occlusion pyramid",
+                    [&](RenderGraphBuilder& b) {
+                    b.Read(d.Scene);
+                    b.Write(d.Target);
+                },
+                    [d](RenderGraphContext& ctx) {
+                    SwapPacket(*d.Packet);
+                    RunOcclusionPyramid(ctx, d.Scene, d.Target);
+                    SwapPacket(*d.Packet);
+                });
+                stagePass("Opaque (occlusion tested)", "Opaque (occlusion tested, more scenes)", &StageOpaqueTested, true, true, pyramid);
+            }
         }
         else if (hasQueue)
             stagePass("Opaque", "Opaque (more scenes)", &StageOpaque, true, true);
@@ -3123,10 +3457,10 @@ void main()
         struct Last
         {
             ScenePacket* Packet;
-            RenderGraphResource Clusters;
+            RenderGraphResource Clusters, Commands;
             bool Release;
         };
-        const Last last{ packet, clusters, !occlusionOverlay };
+        const Last last{ packet, clusters, gpuCommands, !occlusionOverlay };
         graph.AddPass(
             more ? "Transparent (more scenes)" : "Transparent",
             [&](RenderGraphBuilder& b) {
@@ -3134,12 +3468,15 @@ void main()
                 b.Read(atlas);
             if (last.Clusters.IsValid())
                 b.Read(last.Clusters);
+            if (last.Commands.IsValid())
+                b.Read(last.Commands);
             b.ReadWrite(scene);
         },
             [last, scene](RenderGraphContext& ctx) {
             ctx.BindTarget(scene);
             SwapPacket(*last.Packet);
             s_Stage.ClusterTexture = last.Clusters.IsValid() ? ctx.GetBufferTexture(last.Clusters) : 0;
+            s_Stage.CommandBuffer = last.Commands.IsValid() ? ctx.GetBuffer(last.Commands) : 0;
             StageTransparent();
             FinishStages();
             SwapPacket(*last.Packet);
@@ -3178,13 +3515,25 @@ void main()
         }
         if (occlusionOverlay)
         {
-            ScenePacket* p = packet;
+            struct OverlayData
+            {
+                ScenePacket* Packet;
+                RenderGraphResource Visible;
+            };
+            const OverlayData o{ packet, gpuVisible };
             graph.AddPass(
-                "Occlusion overlay", [&](RenderGraphBuilder& b) { b.ReadWrite(scene); },
-                [p, scene](RenderGraphContext& ctx) {
+                "Occlusion overlay",
+                [&](RenderGraphBuilder& b) {
+                if (o.Visible.IsValid())
+                    b.Read(o.Visible);
+                b.ReadWrite(scene);
+            },
+                [o, scene](RenderGraphContext& ctx) {
                 ctx.BindTarget(scene);
-                DrawOcclusionOverlay(p->Stage);
-                p->InUse = false;
+                if (o.Visible.IsValid())
+                    CollectGPUOverlay(o.Packet->Stage, ctx.GetBuffer(o.Visible));
+                DrawOcclusionOverlay(o.Packet->Stage);
+                o.Packet->InUse = false;
             });
         }
         return true;

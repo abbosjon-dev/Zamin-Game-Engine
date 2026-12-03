@@ -5863,6 +5863,11 @@ namespace Zamin {
             { "Okklyuziya", "Occlusion" },
             { "Avval o'tgan kadrda ko'ringanlar chiziladi; qolganlari ularning chuqurlik piramidasi bilan tekshiriladi va hech bir piksel ko'rsata olmaydiganlari chizilmaydi", "What the last frame showed is drawn first; the rest are tested against its depth pyramid, and those no pixel can show are not drawn" },
             { "{} tekshirildi, {} yashirildi (+{} proksi), {:.2f} ms", "{} tested, {} hidden (+{} proxies), {:.2f} ms" },
+            { "GPU'da tekshirish", "Test on the GPU" },
+            { "Piramida va test compute o'tishlarida: ikkinchi bosqich indirect chizishlar bilan, CPU natijani kutmaydi. O'chirilsa piramida CPU'ga o'qiladi (kadr o'rtasida GPU kutiladi)", "The pyramid and the test in compute passes: phase two draws indirectly, the CPU never waits for the result. Off: the pyramid is read back to the CPU (a wait for the GPU mid-frame)" },
+            { "Bu kontekstda compute shader'lar yo'q: piramida CPU'ga o'qiladi", "No compute shaders on this context: the pyramid is read back to the CPU" },
+            { "GPU testi: {} indirect chizish; yashirilganlar soni {} kadr kechikadi (asinxron o'qish)", "GPU test: {} indirect draws; the hidden count is {} frames late (an asynchronous readback)" },
+            { "Piramida CPU'ga o'qildi (kadr o'rtasida GPU kutildi)", "The pyramid was read back to the CPU (a wait for the GPU mid-frame)" },
         };
 
         struct Table

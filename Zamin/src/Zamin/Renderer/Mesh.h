@@ -66,7 +66,7 @@ namespace Zamin {
             return m_VertexArray;
         }
         // The mesh's vertices and indices plus `instanceBuffer` (per-instance attributes from
-        // location 3 on) for instanced draws; made on first use, again when the buffer changes.
+        // location 3 on) for instanced draws; made on first use (the last two buffers' arrays are kept).
         // Not for skinned meshes (their joints take locations 3 and 4).
         const Ref<VertexArray>& GetInstancedVertexArray(const Ref<VertexBuffer>& instanceBuffer) const;
         uint32_t GetIndexCount() const { return m_IndexCount; }
@@ -88,8 +88,10 @@ namespace Zamin {
         Ref<VertexArray> m_VertexArray;
         Ref<VertexBuffer> m_VertexBuffer;
         Ref<IndexBuffer> m_IndexBuffer;
-        mutable Ref<VertexArray> m_InstancedVertexArray;
-        mutable Ref<VertexBuffer> m_InstanceBuffer;
+        // Two instance buffers are kept (the renderer's streamed one and occlusion culling's packed one).
+        mutable Ref<VertexArray> m_InstancedVertexArrays[2];
+        mutable Ref<VertexBuffer> m_InstanceBuffers[2];
+        mutable uint32_t m_InstancedLast = 0;
         uint32_t m_IndexCount = 0;
         uint32_t m_VertexCount = 0;
         AABB m_Bounds;

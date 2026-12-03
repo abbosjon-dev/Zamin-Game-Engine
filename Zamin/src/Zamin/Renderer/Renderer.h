@@ -69,7 +69,11 @@ namespace Zamin {
         uint32_t OcclusionTested = 0;         ///< of them tested against this frame's pyramid
         uint32_t OcclusionCulled = 0;         ///< of those hidden: not drawn
         uint32_t OcclusionCulledProxies = 0;  ///< HLOD proxies and foliage HLOD cells hidden
-        float OcclusionMilliseconds = 0;      ///< CPU time of the pyramid (the GPU wait for the readback included) and the tests
+        float OcclusionMilliseconds = 0;      ///< CPU time of the pyramid and the tests (the readback path: the GPU wait included)
+        uint32_t OcclusionGPUScenes = 0;      ///< scenes tested on the GPU (the others read the pyramid back)
+        uint32_t OcclusionIndirectDraws = 0;  ///< phase two's indirect draws (GPU test); their instances are OcclusionTested
+        uint32_t OcclusionLatency = 0;        ///< GPU test: how many frames late OcclusionCulled is (its asynchronous readback)
+        uint32_t OcclusionValidated = 0, OcclusionMismatches = 0; ///< Renderer3D::SetOcclusionValidation: records compared / differing
 
         /// One line for logs (ZAMIN_EDITOR_STATS / ZAMIN_PLAYER_STATS): what was drawn, culled
         /// and instanced.

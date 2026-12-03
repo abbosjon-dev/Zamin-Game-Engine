@@ -305,6 +305,18 @@ namespace Zamin {
                                            "hech bir piksel ko'rsata olmaydigan obyekt chizilmaydi"));
             GraphLayout::RecordKey("occlusion");
             ImGui::SameLine();
+            bool gpu = Renderer3D::IsGPUOcclusionEnabled();
+            ImGui::BeginDisabled(!Renderer3D::IsGPUOcclusionActive() && !gpu);
+            if (ImGui::Checkbox(Tr("GPU'da tekshirish###occlusion-gpu"), &gpu))
+                Renderer3D::SetGPUOcclusion(gpu);
+            ImGui::EndDisabled();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip("%s", Renderer3D::IsGPUOcclusionActive() || !gpu
+                                            ? Tr("Piramida va test compute o'tishlarida: ikkinchi bosqich indirect chizishlar bilan, CPU natijani kutmaydi. "
+                                                 "O'chirilsa piramida CPU'ga o'qiladi (kadr o'rtasida GPU kutiladi)")
+                                            : Tr("Bu kontekstda compute shader'lar yo'q: piramida CPU'ga o'qiladi"));
+            GraphLayout::RecordKey("occlusion-gpu");
+            ImGui::SameLine();
             bool heatmap = Renderer3D::IsLightClusterOverlay();
             if (ImGui::Checkbox(Tr("Klasterlar issiqlik xaritasi###heatmap"), &heatmap))
                 Renderer3D::SetLightClusterOverlay(heatmap);
@@ -327,6 +339,13 @@ namespace Zamin {
                                                stats.OcclusionCandidates, stats.OcclusionOccluders, stats.OcclusionTested, stats.OcclusionCulled,
                                                stats.OcclusionCulledProxies, stats.OcclusionMilliseconds)
                                           .c_str());
+            if (stats.OcclusionGPUScenes)
+                ImGui::TextDisabled("%s", TrFormat("GPU testi: {} indirect chizish; yashirilganlar soni {} kadr kechikadi (asinxron o'qish)",
+                                                   stats.OcclusionIndirectDraws, stats.OcclusionLatency)
+                                              .c_str());
+            else if (stats.OcclusionCandidates)
+                ImGui::TextDisabled("%s", Tr("Piramida CPU'ga o'qildi (kadr o'rtasida GPU kutildi)"));
+            GraphLayout::RecordValue("rendergraph/occlusion-gpu", double(stats.OcclusionGPUScenes));
             GraphLayout::RecordValue("rendergraph/clustered-lights", double(stats.ClusteredLights));
             GraphLayout::RecordValue("rendergraph/occlusion-culled", double(stats.OcclusionCulled));
             GraphLayout::RecordValue("rendergraph/occlusion-tested", double(stats.OcclusionTested));

@@ -313,3 +313,97 @@ TEST(OcclusionPyramidEdgeCases)
     const float justBehind = -10.0f - 1e-6f * 10.0f;
     CHECK(!hiz.IsOccluded(AABB{ glm::vec3(-40, -1, justBehind - 0.00001f), glm::vec3(-38, 1, justBehind) }, vp));
 }
+
+// ------------------------------------------------------------------ phase two's indirect draws (the GPU test's oracle)
+
+TEST(OcclusionDrawListMatchesTheBoxTestAndPacksInOrder)
+{
+    // Random draws (plain and instanced, 1 .. 40 instances) behind and in front of a wall: each command's instance count is
+    // the number of its boxes HiZBuffer::Test does not hide, the visible instances are packed in their order from the
+    // draw's first slot, and the boxes' draw / slot indices round-trip through the float bits the GPU reads.
+    std::mt19937 rng(91);
+    std::uniform_real_distribution<float> u(-1.0f, 1.0f), unit(0.0f, 1.0f);
+    const glm::mat4 view = glm::lookAt(glm::vec3(0, 0, 0), glm::vec3(0, 0, -1), glm::vec3(0, 1, 0));
+    const glm::mat4 projection = glm::perspective(glm::radians(60.0f), 2.0f, 0.1f, 100.0f);
+    const glm::mat4 vp = projection * view;
+    std::vector<float> depth(size_t(96) * 48, 1.0f);
+    for (uint32_t y = 0; y < 48; y++)
+        for (uint32_t x = 0; x < 60; x++) // a wall over the left part at 10 m, the sky elsewhere
+        {
+            const glm::vec4 clip = projection * glm::vec4(0, 0, -10, 1);
+            depth[size_t(y) * 96 + x] = clip.z / clip.w * 0.5f + 0.5f;
+        }
+    HiZBuffer hiz;
+    hiz.BuildFromDepth(96, 48, depth);
+    OcclusionDrawList list;
+    std::vector<AABB> boxes;
+    std::vector<std::vector<float>> records;
+    uint32_t instancedDraws = 0;
+    for (int d = 0; d < 60; d++)
+    {
+        const bool instanced = d % 3 != 0;
+        const uint32_t count = instanced ? 2 + rng() % 39 : 1;
+        CHECK(list.AddDraw(36 + d, instanced) == uint32_t(d));
+        instancedDraws += instanced ? 1 : 0;
+        for (uint32_t i = 0; i < count; i++)
+        {
+            const glm::vec3 c(u(rng) * 30.0f, u(rng) * 8.0f, -(2.0f + unit(rng) * 40.0f));
+            const AABB box{ c - glm::vec3(0.3f + unit(rng)), c + glm::vec3(0.3f + unit(rng)) };
+            boxes.push_back(box);
+            std::vector<float> data(OcclusionDrawList::InstanceFloats);
+            for (float& f : data)
+                f = u(rng);
+            data.back() = glm::uintBitsToFloat(uint32_t(boxes.size())); // an entity ID (float bits) survives packing
+            if (instanced)
+                records.push_back(data);
+            list.AddInstance(box, instanced ? data.data() : nullptr);
+        }
+    }
+    CHECK(list.GetDrawCount() == 60 && list.GetRecordCount() == boxes.size());
+    CHECK(list.GetInstances().size() == records.size() * OcclusionDrawList::InstanceFloats);
+    std::vector<OcclusionDrawCommand> commands;
+    std::vector<uint8_t> visible;
+    std::vector<float> packed;
+    list.Resolve(hiz, vp, commands, visible, &packed);
+    CHECK(commands.size() == 60 && visible.size() == boxes.size());
+    uint32_t hidden = 0, emptyDraws = 0, record = 0;
+    for (uint32_t d = 0; d < 60; d++)
+    {
+        const glm::uvec4 info = list.GetDraws()[d];
+        CHECK(info.x == record && commands[d].Count == 36 + d && commands[d].FirstIndex == 0 && commands[d].BaseVertex == 0);
+        CHECK(list.GetCommands()[d].InstanceCount == info.y); // the template: everything drawn
+        uint32_t expected = 0;
+        for (uint32_t r = info.x; r < info.x + info.y; r++)
+        {
+            CHECK(glm::floatBitsToUint(list.GetBoxes()[size_t(r) * 2].w) == d);
+            const bool shown = !hiz.IsOccluded(boxes[r], vp);
+            CHECK(bool(visible[r]) == shown);
+            hidden += shown ? 0 : 1;
+            if (shown && info.z != 0)
+            {
+                // Packed in order: the expected-th visible record of the draw sits at BaseInstance + expected.
+                const uint32_t slot = glm::floatBitsToUint(list.GetBoxes()[size_t(r) * 2 + 1].w);
+                const float* at = packed.data() + size_t(commands[d].BaseInstance + expected) * OcclusionDrawList::InstanceFloats;
+                CHECK(std::equal(records[slot].begin(), records[slot].end(), at));
+            }
+            if (info.z == 0)
+                CHECK(glm::floatBitsToUint(list.GetBoxes()[size_t(r) * 2 + 1].w) == OcclusionDrawList::NoSlot);
+            expected += shown ? 1 : 0;
+        }
+        CHECK(commands[d].InstanceCount == expected);
+        CHECK(info.z == 0 ? commands[d].BaseInstance == 0 : true);
+        emptyDraws += expected == 0 ? 1 : 0;
+        record += info.y;
+    }
+    CHECK(hidden > 100 && hidden < boxes.size()); // the wall hides many, the sky side shows many
+    CHECK(emptyDraws > 0 && instancedDraws == 40);
+    // Without a pyramid every instance is drawn and nothing moves.
+    std::vector<OcclusionDrawCommand> all;
+    list.Resolve(HiZBuffer{}, vp, all, visible, &packed);
+    CHECK(all == list.GetCommands() && packed == list.GetInstances());
+    CHECK(std::all_of(visible.begin(), visible.end(), [](uint8_t v) { return v == 1; }));
+    list.Clear();
+    CHECK(list.IsEmpty() && list.GetRecordCount() == 0 && list.GetInstances().empty());
+    list.AddInstance(boxes[0]); // no draw yet: ignored
+    CHECK(list.GetRecordCount() == 0);
+}

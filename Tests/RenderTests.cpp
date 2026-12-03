@@ -69,6 +69,7 @@ namespace {
         std::function<void(Scene&, int)> Animate;
         std::function<EditorCameraState(int)> CameraPath; // the camera of each frame (instead of Camera)
         bool NoOcclusion = false;              // occlusion culling off
+        bool ReadbackOcclusion = false;        // occlusion culling's readback path (the GPU test off)
         glm::uvec3 ClusterGrid{ 0 };           // the light clusters' tiles x tiles x slices (0: the renderer's default)
         // A check of its own besides the reference (an error text, empty when it passed); it may draw variants.
         std::function<std::string(const RenderCase&, const std::vector<uint8_t>&)> Check;
@@ -758,22 +759,55 @@ namespace {
             c.Frames = 10;
             c.CameraPath = CityCamera;
             c.Check = [](const RenderCase& c, const std::vector<uint8_t>&) -> std::string {
-                uint32_t culled = 0, tested = 0;
-                for (int frames : { 1, 2, 4, 7, 8, 9, 10 })
+                // Both paths: the GPU test (indirect draws; every test also read back and compared with the CPU's resolution
+                // of the same pyramid - OcclusionDrawList::Resolve, the oracle) and the readback path.
+                uint32_t culled = 0, tested = 0, validated = 0;
+                const bool gpu = Renderer3D::IsGPUOcclusionActive();
+                Renderer3D::SetOcclusionValidation(true);
+                for (bool readback : { false, true })
                 {
-                    RenderCase on = Variant(c, false, frames);
-                    const std::vector<uint8_t> withOcclusion = Render(on);
-                    const RenderStatistics stats = Renderer::GetStats();
-                    culled += stats.OcclusionCulled;
-                    tested += stats.OcclusionTested;
-                    RenderCase off = on;
-                    off.NoOcclusion = true;
-                    const int largest = MaxDifference(withOcclusion, Render(off));
-                    std::printf("       frame %2d: %u candidates, %u occluders, %u tested, %u culled; largest difference without occlusion culling %d\n",
-                                frames, stats.OcclusionCandidates, stats.OcclusionOccluders, stats.OcclusionTested, stats.OcclusionCulled, largest);
-                    if (largest > 0)
-                        return std::format("frame {}: the picture differs from the one without occlusion culling by {}", frames, largest);
+                    if (!readback && !gpu)
+                    {
+                        std::printf("       the GPU test is not supported on this context: only the readback path is checked\n");
+                        continue;
+                    }
+                    for (int frames : { 1, 2, 4, 7, 8, 9, 10 })
+                    {
+                        RenderCase on = Variant(c, false, frames);
+                        on.ReadbackOcclusion = readback;
+                        const std::vector<uint8_t> withOcclusion = Render(on);
+                        const RenderStatistics stats = Renderer::GetStats();
+                        culled += stats.OcclusionCulled;
+                        tested += stats.OcclusionTested;
+                        validated += stats.OcclusionValidated;
+                        RenderCase off = on;
+                        off.NoOcclusion = true;
+                        const int largest = MaxDifference(withOcclusion, Render(off));
+                        std::printf("       %s frame %2d: %u candidates, %u occluders, %u tested in %u draws, %u culled (%u checked against the CPU, %u differ); "
+                                    "largest difference without occlusion culling %d\n",
+                                    readback ? "readback" : "GPU     ", frames, stats.OcclusionCandidates, stats.OcclusionOccluders, stats.OcclusionTested,
+                                    stats.OcclusionIndirectDraws, stats.OcclusionCulled, stats.OcclusionValidated, stats.OcclusionMismatches, largest);
+                        if (largest > 0)
+                        {
+                            Renderer3D::SetOcclusionValidation(false);
+                            return std::format("{} path, frame {}: the picture differs from the one without occlusion culling by {}",
+                                               readback ? "readback" : "GPU", frames, largest);
+                        }
+                        if (stats.OcclusionMismatches > 0)
+                        {
+                            Renderer3D::SetOcclusionValidation(false);
+                            return std::format("GPU path, frame {}: {} of the GPU test's results differ from the CPU oracle", frames, stats.OcclusionMismatches);
+                        }
+                        if (!readback && stats.OcclusionGPUScenes == 0)
+                        {
+                            Renderer3D::SetOcclusionValidation(false);
+                            return std::format("frame {}: the GPU test did not run", frames);
+                        }
+                    }
                 }
+                Renderer3D::SetOcclusionValidation(false);
+                if (gpu && validated == 0)
+                    return "the GPU test was never validated";
                 // The lamps' clusters too: the same picture as one cluster with every light (320 lights, fewer than 256 touch the view).
                 RenderCase plain = Variant(c, false, c.Frames);
                 plain.ClusterGrid = { 1, 1, 1 };
@@ -846,6 +880,7 @@ namespace {
         Renderer3D::SetInstancing(!c.NoCullingOrInstancing);
         Renderer3D::SetFoliageLODDebugView(c.FoliageLODDebug);
         Renderer3D::SetOcclusionCulling(!c.NoOcclusion);
+        Renderer3D::SetGPUOcclusion(!c.ReadbackOcclusion);
         if (c.ClusterGrid.x > 0)
             LightClusterGrid::SetRendererDimensions(c.ClusterGrid.x, c.ClusterGrid.y, c.ClusterGrid.z);
         // The frame as the editor and the player draw it: one view's render graph (ViewFrame) - the scene's passes
@@ -916,6 +951,7 @@ namespace {
         Renderer3D::SetInstancing(true);
         Renderer3D::SetFoliageLODDebugView(false);
         Renderer3D::SetOcclusionCulling(true);
+        Renderer3D::SetGPUOcclusion(true);
         LightClusterGrid::SetRendererDimensions(LightClusterGrid::DefaultTilesX, LightClusterGrid::DefaultTilesY, LightClusterGrid::DefaultSlices);
 
         std::vector<uint8_t> pixels = output->ReadColorPixels(0); // bottom row first

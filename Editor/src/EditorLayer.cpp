@@ -10992,6 +10992,10 @@ namespace Zamin {
                 ImGui::TextUnformatted(TrFormat("{} tekshirildi, {} yashirildi (+{} proksi), {:.2f} ms", stats.OcclusionTested, stats.OcclusionCulled,
                                                 stats.OcclusionCulledProxies, stats.OcclusionMilliseconds)
                                            .c_str());
+                if (stats.OcclusionGPUScenes && ImGui::IsItemHovered())
+                    ImGui::SetTooltip("%s", TrFormat("GPU testi: {} indirect chizish; yashirilganlar soni {} kadr kechikadi (asinxron o'qish)",
+                                                     stats.OcclusionIndirectDraws, stats.OcclusionLatency)
+                                                .c_str());
                 UI::PropertyLabel("Hover");
                 ImGui::TextUnformatted(m_HoveredEntity ? m_HoveredEntity.GetName().c_str() : "-");
                 UI::EndPropertyGrid();

@@ -1,4 +1,5 @@
 #include "Zamin/Project/ProjectMigration.h"
+#include "Zamin/Core/JsonParse.h"
 
 #include <nlohmann/json.hpp>
 
@@ -108,13 +109,13 @@ namespace Zamin {
 
     int ProjectMigration::ReadVersion(const std::string& text)
     {
-        ordered_json root = ordered_json::parse(text, nullptr, false);
+        ordered_json root = ParseJson<ordered_json>(text, false);
         return root.is_discarded() ? -1 : VersionOf(root);
     }
 
     bool ProjectMigration::MigrateText(std::string& text, ProjectMigrationResult* result, std::string* error)
     {
-        ordered_json root = ordered_json::parse(text, nullptr, false);
+        ordered_json root = ParseJson<ordered_json>(text, false);
         const int version = root.is_discarded() ? -1 : VersionOf(root);
         if (version < 0)
         {

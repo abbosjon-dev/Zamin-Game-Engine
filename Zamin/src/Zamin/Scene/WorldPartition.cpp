@@ -1,4 +1,5 @@
 #include "Zamin/Scene/WorldPartition.h"
+#include "Zamin/Core/JsonParse.h"
 #include "Zamin/Scene/Entity.h"
 #include "Zamin/Scene/Scene.h"
 #include "Zamin/Scene/SceneSerializer.h"
@@ -139,7 +140,7 @@ namespace Zamin {
             if (Entity e = scene.GetEntityByUUID(id); Root(scene, e)) Subtree(scene, e, entities);
         try
         {
-            auto doc = json::parse(SceneSerializer::SerializeEntities(scene, entities, true));
+            auto doc = ParseJson<json>(SceneSerializer::SerializeEntities(scene, entities, true));
             doc.erase("ZaminEntities");
             doc.erase("Kind");
             const auto& source = m_Manifest.Cells[index];

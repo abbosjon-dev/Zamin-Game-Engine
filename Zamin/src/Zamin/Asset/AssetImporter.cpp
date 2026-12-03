@@ -1,4 +1,5 @@
 #include "Zamin/Asset/AssetImporter.h"
+#include "Zamin/Core/JsonParse.h"
 #include "Zamin/Utils/StringUtils.h"
 #include "Zamin/Asset/AssetRegistry.h"
 #include "Zamin/Audio/AudioMixer.h"
@@ -181,7 +182,7 @@ namespace Zamin {
         if (const AssetImportSettings::Value* v = import.Find("Clips"))
             if (const auto* raw = std::get_if<AssetImportSettings::Json>(v))
             {
-                nlohmann::json j = nlohmann::json::parse(raw->Text, nullptr, false);
+                nlohmann::json j = ParseJson<nlohmann::json>(raw->Text, false);
                 if (j.is_array())
                     for (const auto& item : j)
                     {

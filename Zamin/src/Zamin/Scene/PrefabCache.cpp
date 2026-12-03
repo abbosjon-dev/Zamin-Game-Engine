@@ -1,4 +1,5 @@
 #include "Zamin/Scene/PrefabCache.h"
+#include "Zamin/Core/JsonParse.h"
 
 #include "Zamin/Asset/AssetImportLog.h"
 #include "Zamin/Scene/SceneSerializerJson.h"
@@ -84,7 +85,7 @@ namespace Zamin {
             const std::string text = FileSystem::ReadTextFile(file);
             s_Reads.fetch_add(1, std::memory_order_relaxed);
             auto parsed = std::make_shared<Parsed>();
-            parsed->Root = json::parse(text, nullptr, false);
+            parsed->Root = ParseJson<json>(text, false);
             if (parsed->Root.is_discarded())
             {
                 // Not JSON: the reader says why (and salvages it when asked to); nothing is kept.

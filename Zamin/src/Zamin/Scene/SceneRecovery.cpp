@@ -1,4 +1,5 @@
 #include "Zamin/Scene/SceneRecoveryJson.h"
+#include "Zamin/Core/JsonParse.h"
 
 #include <cctype>
 #include <ctime>
@@ -122,7 +123,7 @@ namespace Zamin {
 
         bool TryParse(const std::string& text, size_t begin, size_t end, json& out)
         {
-            out = json::parse(text.begin() + (ptrdiff_t)begin, text.begin() + (ptrdiff_t)end, nullptr, false);
+            out = ParseJson<json>(text.begin() + (ptrdiff_t)begin, text.begin() + (ptrdiff_t)end, false);
             return !out.is_discarded();
         }
     }

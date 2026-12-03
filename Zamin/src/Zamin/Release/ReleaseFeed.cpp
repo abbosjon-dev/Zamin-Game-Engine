@@ -1,4 +1,5 @@
 #include "Zamin/Release/ReleaseFeed.h"
+#include "Zamin/Core/JsonParse.h"
 
 #include "Zamin/Release/ReleaseCrypto.h"
 
@@ -412,7 +413,7 @@ namespace Zamin::Release {
         int64_t ReadLastSerial(const fs::path& root, std::string& feed)
         {
             bool ok = false;
-            const json j = json::parse(ReadFile(root / "update-state.json", &ok), nullptr, false);
+            const json j = ParseJson<json>(ReadFile(root / "update-state.json", &ok), false);
             if (!ok || !j.is_object())
                 return -1;
             feed = j.value("Feed", "");
@@ -477,15 +478,15 @@ namespace Zamin::Release {
         }
         j["Releases"] = std::move(releases);
         if (!KeyRotations.empty())
-            j["KeyRotations"] = ojson::parse(json(KeyRotations).dump());
+            j["KeyRotations"] = ParseJson<ojson>(json(KeyRotations).dump());
         if (!Revocations.empty())
-            j["Revocations"] = ojson::parse(json(Revocations).dump());
+            j["Revocations"] = ParseJson<ojson>(json(Revocations).dump());
         return j.dump(2) + "\n";
     }
 
     bool Feed::FromJson(const std::string& text, Feed& out, std::string& error)
     {
-        const json j = json::parse(text, nullptr, false);
+        const json j = ParseJson<json>(text, false);
         if (j.is_discarded() || !j.is_object())
         {
             error = "the feed is not valid JSON";
@@ -727,7 +728,7 @@ namespace Zamin::Release {
         if (const char* env = std::getenv("ZAMIN_UPDATE_FEED"); env && *env)
             return env;
         bool ok = false;
-        const json j = json::parse(ReadFile(root / "update.json", &ok), nullptr, false);
+        const json j = ParseJson<json>(ReadFile(root / "update.json", &ok), false);
         return ok && j.is_object() ? j.value("Feed", "") : std::string();
     }
 

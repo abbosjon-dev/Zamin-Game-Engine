@@ -1,4 +1,5 @@
 #include "Zamin/Plugin/PluginManager.h"
+#include "Zamin/Core/JsonParse.h"
 #include "Zamin/Plugin/PluginAPI.h"
 #include "Zamin/Core/Log.h"
 #include "Zamin/Scene/Components.h"
@@ -160,7 +161,7 @@ namespace Zamin {
             std::error_code ec;
             if (!fs::is_regular_file(file, ec))
                 return disabled;
-            const auto j = nlohmann::json::parse(FileSystem::ReadTextFile(file), nullptr, false);
+            const auto j = ParseJson<nlohmann::json>(FileSystem::ReadTextFile(file), false);
             if (j.is_object() && j.contains("Disabled") && j["Disabled"].is_array())
                 for (const auto& name : j["Disabled"])
                     if (name.is_string()) disabled.insert(name.get<std::string>());

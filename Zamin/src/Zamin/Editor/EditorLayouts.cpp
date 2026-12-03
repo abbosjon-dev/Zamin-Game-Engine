@@ -1,4 +1,5 @@
 #include "Zamin/Editor/EditorLayouts.h"
+#include "Zamin/Core/JsonParse.h"
 #include "Zamin/Editor/EditorLanguage.h"
 #include "Zamin/Utils/StringUtils.h"
 #include "Zamin/Editor/EditorAutosave.h"
@@ -55,7 +56,7 @@ namespace Zamin {
 
     bool EditorLayout::FromJson(const std::string& text)
     {
-        json j = json::parse(text, nullptr, false);
+        json j = ParseJson<json>(text, false);
         if (j.is_discarded() || !j.is_object() || !j.contains("ZaminEditorLayout"))
             return false;
         auto ini = j.find("ImGui");

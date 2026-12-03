@@ -1,4 +1,5 @@
 #include "Zamin/Editor/RecentFiles.h"
+#include "Zamin/Core/JsonParse.h"
 #include "Zamin/Editor/EditorLanguage.h"
 #include "Zamin/Utils/FileSystem.h"
 
@@ -119,7 +120,7 @@ namespace Zamin {
 
     bool RecentFileList::FromJson(const std::string& text)
     {
-        json j = json::parse(text, nullptr, false);
+        json j = ParseJson<json>(text, false);
         if (j.is_discarded())
             return false;
         const json* list = nullptr;

@@ -1,4 +1,5 @@
 #include "Zamin/Project/PrefabExport.h"
+#include "Zamin/Core/JsonParse.h"
 
 #include "Zamin/Asset/AssetReferences.h"
 #include "Zamin/Core/Log.h"
@@ -187,7 +188,7 @@ namespace Zamin {
 
     bool PrefabExport::StripLinks(std::string& text)
     {
-        json root = json::parse(text, nullptr, false);
+        json root = ParseJson<json>(text, false);
         if (root.is_discarded() || !StripJson(root))
             return false;
         text = SceneSerializerJson::DumpIndented(root, text.size());
@@ -227,7 +228,7 @@ namespace Zamin {
             const bool isPrefab = fs::path(file).extension() == ".zprefab";
             if (isPrefab)
                 prefabs.insert(file);
-            json root = json::parse(FileSystem::ReadTextFile(assets / file), nullptr, false);
+            json root = ParseJson<json>(FileSystem::ReadTextFile(assets / file), false);
             if (root.is_discarded() || !root.is_object())
                 continue; // a prefab: R2 below; a scene: not the prefab check's
             for (const PrefabRef& ref : FindPrefabRefs(root))

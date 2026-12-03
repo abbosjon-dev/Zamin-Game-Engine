@@ -1,4 +1,5 @@
 #include "Zamin/Renderer/SpriteSheet.h"
+#include "Zamin/Core/JsonParse.h"
 #include "Zamin/Asset/AssetMetadata.h"
 #include "Zamin/Asset/AssetRegistry.h"
 #include "Zamin/Project/Project.h"
@@ -310,7 +311,7 @@ namespace Zamin {
 
     bool SpriteSheet::FromJson(std::string_view text, SpriteSheet& out)
     {
-        ordered_json list = ordered_json::parse(text.begin(), text.end(), nullptr, false);
+        ordered_json list = ParseJson<ordered_json>(text.begin(), text.end(), false);
         if (list.is_discarded() || !list.is_array())
             return false;
         // A number as a pixel coordinate: clamped before the conversion (a huge or fractional value in a hand edited

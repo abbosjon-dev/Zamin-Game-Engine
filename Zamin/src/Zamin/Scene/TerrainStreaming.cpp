@@ -1,4 +1,5 @@
 #include "Zamin/Scene/TerrainStreaming.h"
+#include "Zamin/Core/JsonParse.h"
 
 #include "Zamin/Core/Log.h"
 #include "Zamin/Project/Project.h"
@@ -109,7 +110,7 @@ namespace Zamin {
     {
         try
         {
-            const json j = json::parse(text);
+            const json j = ParseJson<json>(text);
             if (!j.is_object()) throw std::runtime_error("not an object");
             if (j.value("Version", 1) > CurrentVersion) throw std::runtime_error("made by a newer engine");
             TerrainTileSet s;

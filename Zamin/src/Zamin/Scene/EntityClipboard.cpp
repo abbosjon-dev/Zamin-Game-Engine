@@ -1,4 +1,5 @@
 #include "Zamin/Scene/EntityClipboard.h"
+#include "Zamin/Core/JsonParse.h"
 
 #include "Zamin/Asset/AssetRegistry.h"
 #include "Zamin/Core/Log.h"
@@ -93,7 +94,7 @@ namespace Zamin {
 
         json ParseObject(const std::string& text)
         {
-            json root = json::parse(text, nullptr, false);
+            json root = ParseJson<json>(text, false);
             return root.is_object() ? root : json();
         }
     }

@@ -1,4 +1,5 @@
 #include "Zamin/Plugin/PluginManifest.h"
+#include "Zamin/Core/JsonParse.h"
 #include "Zamin/Utils/FileSystem.h"
 
 #include <nlohmann/json.hpp>
@@ -48,7 +49,7 @@ namespace Zamin {
             if (error) *error = std::move(message);
             return false;
         };
-        const ordered_json j = ordered_json::parse(text, nullptr, false);
+        const ordered_json j = ParseJson<ordered_json>(text, false);
         if (j.is_discarded() || !j.is_object())
             return fail("the manifest is not a JSON object");
         PluginManifest m;

@@ -1,4 +1,5 @@
 #include "Zamin/Renderer/Quality.h"
+#include "Zamin/Core/JsonParse.h"
 #include "Zamin/Renderer/TextureStreaming.h"
 #include "Zamin/Utils/StringUtils.h"
 
@@ -311,7 +312,7 @@ namespace Zamin {
     bool QualitySettings::FromJson(std::string_view text, QualitySettings& out)
     try
     {
-        json j = json::parse(text, nullptr, false);
+        json j = ParseJson<json>(text, false);
         if (j.is_discarded() || !j.is_object())
             return false;
         const std::vector<QualityLevel> builtIn = DefaultLevels();

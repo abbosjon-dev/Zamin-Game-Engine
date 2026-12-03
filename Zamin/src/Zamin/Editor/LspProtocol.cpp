@@ -1,4 +1,5 @@
 #include "Zamin/Editor/LspProtocol.h"
+#include "Zamin/Core/JsonParse.h"
 #include <algorithm>
 #include <cctype>
 #include <charconv>
@@ -128,7 +129,7 @@ namespace Zamin::Lsp {
             return false;
         }
         if (m_Buffer.size() < end + 4 + *length) return false;
-        json parsed = json::parse(m_Buffer.begin() + std::ptrdiff_t(end + 4), m_Buffer.begin() + std::ptrdiff_t(end + 4 + *length), nullptr, false);
+        json parsed = ParseJson<json>(m_Buffer.begin() + std::ptrdiff_t(end + 4), m_Buffer.begin() + std::ptrdiff_t(end + 4 + *length), false);
         m_Buffer.erase(0, end + 4 + *length);
         if (parsed.is_discarded() || !parsed.is_object())
         {

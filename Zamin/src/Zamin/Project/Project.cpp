@@ -1,4 +1,5 @@
 #include "Zamin/Project/Project.h"
+#include "Zamin/Core/JsonParse.h"
 #include "Zamin/Asset/AssetRegistry.h"
 #include "Zamin/Audio/AudioEngine.h"
 #include "Zamin/Core/Version.h"
@@ -562,7 +563,7 @@ namespace Zamin {
 
     bool ProjectSerializer::SortingLayersFromString(const std::string& text, SortingLayerList& out)
     {
-        json j = json::parse(text, nullptr, false);
+        json j = ParseJson<json>(text, false);
         if (j.is_discarded() || !j.is_array())
             return false;
         SortingLayersFromJson(j, out);
@@ -573,7 +574,7 @@ namespace Zamin {
     {
         try
         {
-            out = InputMapFromJson(json::parse(text));
+            out = InputMapFromJson(ParseJson<json>(text));
             return true;
         }
         catch (const std::exception& e)
@@ -606,8 +607,8 @@ namespace Zamin {
     }
 
     // A section made by another module (sorted json, or JSON text) in the file's ordered JSON.
-    static ordered_json ToOrdered(const json& j) { return ordered_json::parse(j.dump()); }
-    static ordered_json ToOrdered(const std::string& text) { return ordered_json::parse(text); }
+    static ordered_json ToOrdered(const json& j) { return ParseJson<ordered_json>(j.dump()); }
+    static ordered_json ToOrdered(const std::string& text) { return ParseJson<ordered_json>(text); }
 
     // The kept unknown keys of one object ("" = top level, "Project", "Player") appended to it.
     static void AppendExtras(ordered_json& object, const ProjectConfig& c, const std::string& owner)
@@ -621,7 +622,7 @@ namespace Zamin {
             const std::string name = key.substr(prefix.size());
             if (name.empty() || object.contains(name))
                 continue; // the engine writes this key itself now
-            ordered_json value = ordered_json::parse(text, nullptr, false);
+            ordered_json value = ParseJson<ordered_json>(text, false);
             if (!value.is_discarded())
                 object[name] = std::move(value);
         }
@@ -887,9 +888,9 @@ namespace Zamin {
         std::string error;
         if (!ProjectMigration::MigrateText(migrated, &migration, &error))
             throw std::runtime_error(error);
-        const ordered_json root = ordered_json::parse(migrated);
+        const ordered_json root = ParseJson<ordered_json>(migrated);
         ProjectConfig config;
-        ConfigFromJson(json::parse(migrated), config);
+        ConfigFromJson(ParseJson<json>(migrated), config);
         config.FileVersion = migration.FileVersion;
         // Keys this engine does not read, in file order.
         config.ExtraSections.clear();
@@ -936,7 +937,7 @@ namespace Zamin {
     std::optional<ProjectSummary> ProjectSerializer::SummaryFromString(const std::string& text, const std::filesystem::path& projectFile)
     {
         // Only the few keys the launcher shows; a file that does not parse or has no "Project" is not one.
-        const json j = json::parse(text, nullptr, false);
+        const json j = ParseJson<json>(text, false);
         if (j.is_discarded() || !j.is_object())
             return std::nullopt;
         const auto project = j.find("Project");

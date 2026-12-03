@@ -1,4 +1,5 @@
 #include "Zamin/Scene/WorldHLOD.h"
+#include "Zamin/Core/JsonParse.h"
 #include "Zamin/Renderer/FoliageHLOD.h"
 #include "Zamin/Renderer/GraphicsContext.h"
 #include "Zamin/Renderer/WorldHLODBatch.h"
@@ -192,7 +193,7 @@ namespace Zamin {
             const float values[5] = { settings.ClusterSize, settings.RelativeDetail, settings.MinObjectSize, float(settings.MaxTriangles), settings.FoliageCellSize };
             h = Hash(values, sizeof(values), h);
             h = Hash(sceneText.data(), sceneText.size(), h);
-            json scene = json::parse(sceneText, nullptr, false);
+            json scene = ParseJson<json>(sceneText, false);
             if (scene.is_discarded()) return h;
             for (const auto& path : References(scene))
             {
@@ -289,7 +290,7 @@ namespace Zamin {
                 error = "Invalid HLOD settings";
                 return false;
             }
-            json scene = json::parse(input.SceneText, nullptr, false);
+            json scene = ParseJson<json>(input.SceneText, false);
             if (scene.is_discarded() || !scene.is_object() || !scene.contains("Entities") || !scene["Entities"].is_array())
             {
                 error = "The cell's scene is not a scene file";
@@ -366,7 +367,7 @@ namespace Zamin {
                     if (const auto material = Str(*mr, "Material"); !material.empty())
                     {
                         const auto file = FileSystem::SafeJoin(input.Assets, material);
-                        json mat = file.empty() ? json() : json::parse(FileSystem::ReadTextFile(file), nullptr, false);
+                        json mat = file.empty() ? json() : ParseJson<json>(FileSystem::ReadTextFile(file), false);
                         if (mat.is_object())
                         {
                             albedo = Vec4(mat, "Albedo", albedo);

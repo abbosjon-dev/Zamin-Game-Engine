@@ -1,4 +1,5 @@
 #include "Zamin/Localization/Localization.h"
+#include "Zamin/Core/JsonParse.h"
 
 #include "Zamin/Core/Log.h"
 #include "Zamin/Core/SaveData.h"
@@ -255,7 +256,7 @@ namespace Zamin {
 
     bool StringTable::Parse(const std::string& text, StringTable& out, std::string* error, std::vector<std::string>* warnings)
     {
-        json j = json::parse(text, nullptr, false);
+        json j = ParseJson<json>(text, false);
         if (j.is_discarded() || !j.is_object())
         {
             if (error)
@@ -360,7 +361,7 @@ namespace Zamin {
 
     bool LocalizationSettings::FromJson(const std::string& text, LocalizationSettings& out)
     {
-        json j = json::parse(text, nullptr, false);
+        json j = ParseJson<json>(text, false);
         if (j.is_discarded() || !j.is_object())
             return false;
         LocalizationSettings s;

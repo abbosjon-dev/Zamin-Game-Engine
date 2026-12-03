@@ -1,4 +1,5 @@
 #include "Zamin/Core/Time.h"
+#include "Zamin/Core/JsonParse.h"
 
 #include "Zamin/Project/Project.h"
 #include "Zamin/Scene/Scene.h"
@@ -41,7 +42,7 @@ namespace Zamin {
 
     bool TimeSettings::FromJson(const std::string& text, TimeSettings& out)
     {
-        ordered_json j = ordered_json::parse(text, nullptr, false);
+        ordered_json j = ParseJson<ordered_json>(text, false);
         if (j.is_discarded() || !j.is_object())
             return false;
         TimeSettings s;

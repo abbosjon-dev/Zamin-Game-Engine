@@ -1,4 +1,5 @@
 #include "Zamin/Asset/AssetReferences.h"
+#include "Zamin/Core/JsonParse.h"
 #include "Zamin/Asset/AssetRegistry.h"
 #include "Zamin/Project/AssetFiles.h"
 #include "Zamin/Project/Project.h"
@@ -148,7 +149,7 @@ namespace Zamin {
                 else AddMissing(file, cell.ScenePath);
             return;
         }
-        json root = json::parse(text, nullptr, false);
+        json root = ParseJson<json>(text, false);
         if (root.is_discarded())
             return;
         const AssetRegistry* registry = m_Sources.Registry;
@@ -224,7 +225,7 @@ namespace Zamin {
 
     void AssetReferenceIndex::ScanModel(const fs::path& file, const std::string& text)
     {
-        json root = json::parse(text, nullptr, false);
+        json root = ParseJson<json>(text, false);
         if (root.is_discarded())
             return;
         fs::path dir = file.parent_path();

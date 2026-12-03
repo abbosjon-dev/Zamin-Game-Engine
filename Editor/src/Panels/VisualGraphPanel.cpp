@@ -1,4 +1,5 @@
 #include <cstdlib>
+#include <Zamin/Core/JsonParse.h>
 #include "Zamin/ImGui/KeyChordPress.h"
 #include "VisualGraphPanel.h"
 #include <chrono>
@@ -1476,7 +1477,7 @@ namespace Zamin {
                 auto fi = c->Fields.find("Overrides");
                 if (fi != c->Fields.end() && !fi->second.StringValue.empty())
                 {
-                    auto parsed = Value::parse(fi->second.StringValue, nullptr, false);
+                    auto parsed = ParseJson<Value>(fi->second.StringValue, false);
                     if (parsed.is_object()) overrides = std::move(parsed);
                 }
                 for (auto& [name, var] : m_Graph.Variables)

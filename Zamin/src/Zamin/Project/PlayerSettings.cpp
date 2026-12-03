@@ -1,4 +1,5 @@
 #include "Zamin/Project/PlayerSettings.h"
+#include "Zamin/Core/JsonParse.h"
 #include "Zamin/Utils/StringUtils.h"
 
 #include "Zamin/Utils/Image.h"
@@ -159,7 +160,7 @@ namespace Zamin {
 
     bool PlayerSettings::FromJson(const std::string& text, PlayerSettings& out)
     {
-        ordered_json j = ordered_json::parse(text, nullptr, false);
+        ordered_json j = ParseJson<ordered_json>(text, false);
         if (j.is_discarded() || !j.is_object())
             return false;
         PlayerSettings s;

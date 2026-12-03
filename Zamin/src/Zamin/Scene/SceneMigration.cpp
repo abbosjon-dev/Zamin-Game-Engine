@@ -1,4 +1,5 @@
 #include "Zamin/Scene/SceneMigrationJson.h"
+#include "Zamin/Core/JsonParse.h"
 #include "Zamin/Core/Log.h"
 #include "Zamin/UI/UILayout.h"
 
@@ -336,7 +337,7 @@ namespace Zamin {
 
     int SceneMigration::ReadVersion(const std::string& text)
     {
-        json root = json::parse(text, nullptr, false);
+        json root = ParseJson<json>(text, false);
         if (root.is_discarded() || !IsVersionedRoot(root))
             return -1;
         return SceneMigrationJson::ReadVersion(root);
@@ -344,7 +345,7 @@ namespace Zamin {
 
     bool SceneMigration::MigrateText(std::string& text, SceneMigrationResult* result, std::string* error)
     {
-        json root = json::parse(text, nullptr, false);
+        json root = ParseJson<json>(text, false);
         if (root.is_discarded() || !IsVersionedRoot(root))
         {
             if (error)

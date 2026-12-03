@@ -1,4 +1,5 @@
 #include "Zamin/Scene/SpriteClip.h"
+#include "Zamin/Core/JsonParse.h"
 
 #include "Zamin/Asset/AssetImportLog.h"
 #include "Zamin/Project/Project.h"
@@ -44,7 +45,7 @@ namespace Zamin {
     bool SpriteClipSerializer::DeserializeFromString(const std::string& text, SpriteClip& out, std::string* error)
     try
     {
-        json j = json::parse(text, nullptr, false);
+        json j = ParseJson<json>(text, false);
         if (j.is_discarded() || !j.is_object())
         {
             if (error) *error = "the JSON could not be read";

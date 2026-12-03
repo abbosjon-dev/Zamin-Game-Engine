@@ -162,15 +162,16 @@ TEST(AtlasPackerBleedAndMipSafety)
     wrap.Padding = 3;
     AtlasResult w;
     CHECK(AtlasPacker::Pack(std::span<const AtlasImage>(&tile, 1), wrap, w));
-    const auto& wp = w.Placements[0];
-    const auto& wpage = w.Pages[0];
-    auto at = [&](uint32_t x, uint32_t y) { return wpage.Pixels.data() + (size_t(y) * wpage.Width + x) * 4; };
-    CHECK(std::equal(at(wp.X - 1, wp.Y), at(wp.X - 1, wp.Y) + 4, at(wp.X + 7, wp.Y)));       // left pad = right column
-    CHECK(std::equal(at(wp.X, wp.Y + 8), at(wp.X, wp.Y + 8) + 4, at(wp.X, wp.Y)));           // bottom pad = top row
+    // (Pack replaces the result's vectors: the placement and page are read again after each pack.)
+    const AtlasPlacement* wp = &w.Placements[0];
+    auto at = [&](uint32_t x, uint32_t y) { return w.Pages[0].Pixels.data() + (size_t(y) * w.Pages[0].Width + x) * 4; };
+    CHECK(std::equal(at(wp->X - 1, wp->Y), at(wp->X - 1, wp->Y) + 4, at(wp->X + 7, wp->Y)));   // left pad = right column
+    CHECK(std::equal(at(wp->X, wp->Y + 8), at(wp->X, wp->Y + 8) + 4, at(wp->X, wp->Y)));       // bottom pad = top row
     // Clamp bleed: the edge pixel repeated.
     tile.Bleed = AtlasBleed::Clamp;
     CHECK(AtlasPacker::Pack(std::span<const AtlasImage>(&tile, 1), wrap, w));
-    CHECK(std::equal(at(wp.X - 2, wp.Y), at(wp.X - 2, wp.Y) + 4, at(wp.X, wp.Y)));
+    wp = &w.Placements[0];
+    CHECK(std::equal(at(wp->X - 2, wp->Y), at(wp->X - 2, wp->Y) + 4, at(wp->X, wp->Y)));
 }
 
 TEST(AtlasPackerPagesAndLimits)

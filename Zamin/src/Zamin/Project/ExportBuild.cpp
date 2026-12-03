@@ -1,4 +1,5 @@
 #include "Zamin/Project/ExportBuild.h"
+#include "Zamin/Core/JsonParse.h"
 #include "Zamin/Utils/StringUtils.h"
 
 #include "Zamin/Asset/AssetTypes.h"
@@ -343,7 +344,7 @@ namespace Zamin {
 
     bool ExportReport::FromJson(const std::string& text, ExportReport& out)
     {
-        const ordered_json j = ordered_json::parse(text, nullptr, false);
+        const ordered_json j = ParseJson<ordered_json>(text, false);
         if (j.is_discarded() || !j.is_object())
             return false;
         ExportReport r;

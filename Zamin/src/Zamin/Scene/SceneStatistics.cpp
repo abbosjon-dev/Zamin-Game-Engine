@@ -1,4 +1,5 @@
 #include "Zamin/Editor/SceneStatistics.h"
+#include "Zamin/Core/JsonParse.h"
 
 #include "Zamin/Asset/AssetImporter.h"
 #include "Zamin/Asset/AssetInfo.h"
@@ -85,7 +86,7 @@ namespace Zamin {
     static std::vector<std::string> ReadMaterialReferences(const fs::path& file)
     {
         std::vector<std::string> out;
-        json root = json::parse(FileSystem::ReadTextFile(file), nullptr, false);
+        json root = ParseJson<json>(FileSystem::ReadTextFile(file), false);
         if (root.is_discarded())
             return out;
         std::function<void(const json&, std::string_view)> walk = [&](const json& node, std::string_view key) {

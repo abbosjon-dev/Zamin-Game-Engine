@@ -1,4 +1,5 @@
 #include "Zamin/Editor/EditorAutosave.h"
+#include "Zamin/Core/JsonParse.h"
 #include "Zamin/Editor/RecentFiles.h"
 #include "Zamin/Utils/FileSystem.h"
 
@@ -150,7 +151,7 @@ namespace Zamin {
 
         bool LockFromJson(const std::string& text, LockInfo& out)
         {
-            json j = json::parse(text, nullptr, false);
+            json j = ParseJson<json>(text, false);
             if (j.is_discarded() || !j.is_object() || !j.contains("ProcessId") || !j["ProcessId"].is_number_integer())
                 return false;
             LockInfo info;

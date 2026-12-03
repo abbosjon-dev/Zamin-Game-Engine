@@ -1,4 +1,5 @@
 #include "Zamin/Renderer/MaterialAsset.h"
+#include "Zamin/Core/JsonParse.h"
 #include "Zamin/Asset/AssetImportLog.h"
 #include "Zamin/Asset/AssetRegistry.h"
 #include "Zamin/Core/Log.h"
@@ -239,7 +240,7 @@ namespace Zamin {
         ReadNotes localNotes;
         ReadNotes& notes = notesOut ? *notesOut : localNotes;
         notes = {};
-        json j = json::parse(text, nullptr, false);
+        json j = ParseJson<json>(text, false);
         if (j.is_discarded() || !j.is_object())
         {
             if (error)

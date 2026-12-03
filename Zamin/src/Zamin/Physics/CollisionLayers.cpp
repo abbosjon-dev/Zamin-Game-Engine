@@ -1,4 +1,5 @@
 #include "Zamin/Physics/CollisionLayers.h"
+#include "Zamin/Core/JsonParse.h"
 
 #include <utility>
 
@@ -73,7 +74,7 @@ namespace Zamin {
 
     bool CollisionLayers2D::FromJson(std::string_view text, CollisionLayers2D& out)
     {
-        json j = json::parse(text, nullptr, false);
+        json j = ParseJson<json>(text, false);
         if (j.is_discarded() || !j.is_object())
             return false;
         CollisionLayers2D layers;

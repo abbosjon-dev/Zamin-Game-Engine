@@ -1,4 +1,5 @@
 #include "Zamin/Scene/WorldAssetStager.h"
+#include "Zamin/Core/JsonParse.h"
 #include "Zamin/Renderer/Texture.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
@@ -30,7 +31,7 @@ namespace Zamin {
             std::ifstream in(file, std::ios::binary);
             if (!in) return out;
             std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-            const auto j = nlohmann::json::parse(text, nullptr, false);
+            const auto j = ParseJson<nlohmann::json>(text, false);
             if (!j.is_object()) return out;
             for (const char* name : { "AlbedoMap", "MetalRoughMap", "NormalMap", "EmissiveMap" })
                 if (auto it = j.find(name); it != j.end() && it->is_string() && !it->get_ref<const std::string&>().empty())

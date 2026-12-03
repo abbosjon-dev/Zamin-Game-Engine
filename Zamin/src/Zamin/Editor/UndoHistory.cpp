@@ -1,4 +1,5 @@
 #include "Zamin/Editor/UndoHistory.h"
+#include "Zamin/Core/JsonParse.h"
 #include "Zamin/Editor/EditorLanguage.h"
 
 #include <charconv>
@@ -435,7 +436,7 @@ namespace Zamin {
                 return std::string(value);
             if (value.find('\\') == std::string_view::npos)
                 return std::string(value.substr(1, value.size() - 2));
-            nlohmann::json j = nlohmann::json::parse(value, nullptr, false);
+            nlohmann::json j = ParseJson<nlohmann::json>(value, false);
             return j.is_string() ? j.get<std::string>() : std::string(value);
         }
 

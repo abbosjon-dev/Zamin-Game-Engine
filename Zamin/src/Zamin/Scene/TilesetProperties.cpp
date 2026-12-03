@@ -1,4 +1,5 @@
 #include "Zamin/Scene/TilesetProperties.h"
+#include "Zamin/Core/JsonParse.h"
 
 #include "Zamin/Asset/AssetMetadata.h"
 #include "Zamin/Asset/AssetRegistry.h"
@@ -189,7 +190,7 @@ namespace Zamin {
 
     bool TilesetProperties::FromJson(std::string_view text, TilesetProperties& out)
     {
-        ordered_json j = ordered_json::parse(text.begin(), text.end(), nullptr, false);
+        ordered_json j = ParseJson<ordered_json>(text.begin(), text.end(), false);
         if (j.is_discarded() || !j.is_object())
             return false;
         TilesetProperties props;

@@ -1,4 +1,5 @@
 #include "Zamin/Asset/SpriteAtlas.h"
+#include "Zamin/Core/JsonParse.h"
 
 #include "Zamin/Asset/AssetImporter.h"
 #include "Zamin/Asset/AssetMetadata.h"
@@ -46,7 +47,7 @@ namespace Zamin {
     {
         try
         {
-            const json j = json::parse(text);
+            const json j = ParseJson<json>(text);
             if (!j.is_object()) throw std::runtime_error("not an object");
             SpriteAtlasDefinition a;
             if (j.value("Version", 1) > CurrentVersion) throw std::runtime_error("made by a newer engine (version " + std::to_string(j.value("Version", 1)) + ")");

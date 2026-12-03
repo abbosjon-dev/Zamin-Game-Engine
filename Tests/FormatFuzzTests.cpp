@@ -26,6 +26,7 @@
 #include <Zamin/Asset/AssetRegistry.h>
 #include <Zamin/Asset/SpriteAtlas.h>
 #include <Zamin/Asset/TextureCook.h>
+#include <Zamin/Core/JsonParse.h>
 #include <Zamin/Core/Log.h>
 #include <Zamin/Editor/EditorLayouts.h>
 #include <Zamin/Editor/EditorPreferences.h>
@@ -613,6 +614,42 @@ namespace {
         }
         for (size_t i = 0; i < target.Seeds.size(); i++)
             runOne(target.Seeds[i], std::format("seed{}", i));
+        // Very deep nesting (100 000 levels, written as text: nlohmann's copy, compare and dump recurse, so a reader that
+        // copies or writes back a member that deep runs out of stack) in place of each member of the first seeds, two
+        // levels down - and as a whole document.
+        {
+            constexpr size_t deep = 100000;
+            const std::string nested = std::string(deep, '[') + std::string(deep, ']');
+            runOne(nested, "deep-document");
+            size_t probes = 0;
+            for (size_t t = 0; t < trees.size() && t < 3; t++)
+            {
+                std::vector<std::pair<nlohmann::json*, std::string>> members;
+                if (trees[t].is_object())
+                    for (auto& [key, value] : trees[t].items())
+                    {
+                        members.emplace_back(&trees[t], key);
+                        if (value.is_object())
+                            for (auto& [inner, ignored] : value.items())
+                                members.emplace_back(&value, inner);
+                    }
+                for (const auto& [parent, key] : members)
+                {
+                    if (probes >= 48)
+                        break;
+                    nlohmann::json& slot = (*parent)[key];
+                    nlohmann::json kept = std::move(slot);
+                    slot = "@@ZAMIN-DEEP@@";
+                    std::string text = trees[t].dump();
+                    slot = std::move(kept);
+                    if (const size_t at = text.find("\"@@ZAMIN-DEEP@@\""); at != std::string::npos)
+                    {
+                        text.replace(at, 16, nested);
+                        runOne(text, std::format("deep{}", probes++));
+                    }
+                }
+            }
+        }
 
         FuzzRng rng{ seed };
         const auto start = std::chrono::steady_clock::now();
@@ -696,6 +733,35 @@ namespace {
 }
 
 #define FUZZ_TEST(name) TEST(FormatFuzz##name)
+
+// ParseJson (Zamin/Core/JsonParse.h): a document nested deeper than MaxJsonDepth is refused like a syntax error - before
+// nlohmann's recursive copy / dump could run out of stack on it (100 000 levels crashed 13 readers, found by the deep
+// probe of every FormatFuzz test); strings with brackets do not count, the limit itself parses.
+TEST(JsonParseRefusesDeepNesting)
+{
+    const auto nest = [](size_t n) { return std::string(n, '[') + std::string(n, ']'); };
+    CHECK(JsonNestingDepth(nest(MaxJsonDepth)) == MaxJsonDepth);
+    CHECK(JsonNestingDepth(R"({"a": "[[[[{{{{", "b": [1, [2]]})") == 3);
+    CHECK(JsonNestingDepth(R"(["\"", ["\\"]])") == 2);
+    CHECK(!ParseJson(nest(MaxJsonDepth), false).is_discarded());
+    CHECK(ParseJson(nest(MaxJsonDepth + 1), false).is_discarded());
+    CHECK(ParseJson<nlohmann::ordered_json>(nest(100000), false).is_discarded());
+    bool threw = false;
+    try
+    {
+        (void)ParseJson(nest(100000));
+    }
+    catch (const nlohmann::json::parse_error& e)
+    {
+        threw = e.id == 101 && std::string_view(e.what()).find("nested deeper") != std::string_view::npos;
+    }
+    CHECK(threw);
+    const std::string text = "{\"x\": " + nest(3) + "}";
+    CHECK(ParseJson(text.begin(), text.end(), false)["x"].is_array());
+    // A scene with a member 100 000 levels deep is refused, not a crash.
+    SceneSerializer serializer(CreateRef<Scene>());
+    CHECK(!serializer.DeserializeFromString(R"({"Scene": "Deep", "Entities": [{"Entity": 1, "TagComponent": )" + nest(100000) + "}]}"));
+}
 
 // ---------------------------------------------------------------------------------------------- project files
 FUZZ_TEST(Project)
@@ -1356,7 +1422,7 @@ FUZZ_TEST(ReleaseTrust)
         (void)Release::LoadTrustedKey(file->Write(input), key, error);
         std::string publicKey;
         (void)Release::ReadPublicKey(file->Path, publicKey, keyId, error);
-        const nlohmann::json json = nlohmann::json::parse(input, nullptr, false);
+        const nlohmann::json json = ParseJson(input, false); // (as the feed reader parses it)
         if (json.is_discarded())
             return;
         Release::TrustStore a = base, b = base;

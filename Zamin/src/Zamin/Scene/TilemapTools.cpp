@@ -1,4 +1,5 @@
 #include "Zamin/Scene/TilemapTools.h"
+#include "Zamin/Core/JsonParse.h"
 
 #include "Zamin/Asset/AssetMetadata.h"
 #include "Zamin/Asset/AssetRegistry.h"
@@ -171,7 +172,7 @@ namespace Zamin {
 
     bool AutoTileSet::FromJson(std::string_view text, AutoTileSet& out)
     {
-        ordered_json list = ordered_json::parse(text.begin(), text.end(), nullptr, false);
+        ordered_json list = ParseJson<ordered_json>(text.begin(), text.end(), false);
         if (list.is_discarded() || !list.is_array())
             return false;
         AutoTileSet set;

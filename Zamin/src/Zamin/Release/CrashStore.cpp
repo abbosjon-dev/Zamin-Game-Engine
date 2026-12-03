@@ -1,4 +1,5 @@
 #include "Zamin/Release/CrashStore.h"
+#include "Zamin/Core/JsonParse.h"
 
 #include <nlohmann/json.hpp>
 
@@ -167,7 +168,7 @@ namespace Zamin::Release {
         const fs::path file = GetTelemetrySettingsPath();
         if (file.empty())
             return settings;
-        const nlohmann::json j = nlohmann::json::parse(ReadText(file), nullptr, false);
+        const nlohmann::json j = ParseJson<nlohmann::json>(ReadText(file), false);
         if (j.is_object())
         {
             // Only a real `true` is consent (a damaged file means no).

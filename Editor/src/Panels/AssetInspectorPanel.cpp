@@ -1,4 +1,5 @@
 #include "Zamin/Scripting/Visual/VisualGraph.h"
+#include <Zamin/Core/JsonParse.h>
 #include "AssetInspectorPanel.h"
 #include "TextureResidencyPanel.h"
 #include <Zamin/Asset/ImportSettingsHistory.h>
@@ -2353,7 +2354,7 @@ namespace Zamin {
             m_Summary.Read = true;
             if (m_Type == AssetType::Scene)
                 SceneSerializer::ReadSceneInfo(m_Path, m_Summary.Scene);
-            nlohmann::json root = nlohmann::json::parse(FileSystem::ReadTextFile(m_Path), nullptr, false);
+            nlohmann::json root = ParseJson<nlohmann::json>(FileSystem::ReadTextFile(m_Path), false);
             if (root.is_discarded() || !root.is_object())
                 m_Summary.Error = Tr("JSON o'qilmadi");
             else

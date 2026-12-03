@@ -1,4 +1,5 @@
 #include "Zamin/Scene/WorldTour.h"
+#include "Zamin/Core/JsonParse.h"
 #include "Zamin/Scene/SceneManager.h"
 #include "Zamin/Scene/WorldStreaming.h"
 #include "Zamin/Scene/Entity.h"
@@ -61,7 +62,7 @@ namespace Zamin {
         }
         try
         {
-            const auto j = json::parse(text);
+            const auto j = ParseJson<json>(text);
             if (!j.is_object() || j.value("Format", std::string()) != "ZaminWorldTour" || !j.contains("Version") || !j.at("Version").is_number_unsigned() || j.at("Version").get<uint64_t>() != 1)
                 throw std::runtime_error("Not a version 1 ZaminWorldTour file");
             WorldTour next;

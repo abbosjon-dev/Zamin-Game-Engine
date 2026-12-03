@@ -1,4 +1,5 @@
 #include "Zamin/Scene/PropertyAnimation.h"
+#include "Zamin/Core/JsonParse.h"
 
 #include "Zamin/Asset/AssetImportLog.h"
 #include "Zamin/Core/Log.h"
@@ -307,7 +308,7 @@ namespace Zamin {
     bool PropertyClipSerializer::DeserializeFromString(const std::string& text, PropertyClip& out, std::string* error)
     try
     {
-        json j = json::parse(text, nullptr, false);
+        json j = ParseJson<json>(text, false);
         if (j.is_discarded() || !j.is_object())
         {
             if (error) *error = "the JSON could not be read";

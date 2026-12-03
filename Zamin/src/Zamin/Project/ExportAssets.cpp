@@ -1,4 +1,5 @@
 #include "Zamin/Scene/WorldManifest.h"
+#include "Zamin/Core/JsonParse.h"
 #include "Zamin/Scene/WorldHLOD.h"
 #include "Zamin/Utils/FileSystem.h"
 #include "Zamin/Project/ExportAssets.h"
@@ -82,7 +83,7 @@ namespace Zamin {
 
     bool ExportSettings::FromJson(const std::string& text, ExportSettings& out)
     {
-        ordered_json j = ordered_json::parse(text, nullptr, false);
+        ordered_json j = ParseJson<ordered_json>(text, false);
         if (j.is_discarded() || !j.is_object())
             return false;
         ExportSettings s;

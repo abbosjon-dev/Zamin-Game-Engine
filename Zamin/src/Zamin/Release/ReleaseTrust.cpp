@@ -1,4 +1,5 @@
 #include "Zamin/Release/ReleaseTrust.h"
+#include "Zamin/Core/JsonParse.h"
 
 #include "Zamin/Release/ReleaseCrypto.h"
 
@@ -78,7 +79,7 @@ namespace Zamin::Release {
         }
         std::ostringstream text;
         text << in.rdbuf();
-        out = json::parse(text.str(), nullptr, false);
+        out = ParseJson<json>(text.str(), false);
         if (out.is_discarded())
         {
             error = file.string() + " is not valid JSON";

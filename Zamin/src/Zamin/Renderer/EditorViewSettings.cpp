@@ -1,4 +1,5 @@
 #include "Zamin/Renderer/EditorViewSettings.h"
+#include "Zamin/Core/JsonParse.h"
 #include "Zamin/Renderer/SettingsMath.h"
 #include "Zamin/Utils/FileSystem.h"
 
@@ -427,7 +428,7 @@ namespace Zamin {
 
     bool EditorViewSettings::FromJson(const std::string& text)
     {
-        json j = json::parse(text, nullptr, false);
+        json j = ParseJson<json>(text, false);
         if (j.is_discarded() || !j.is_object() || !j.contains("ZaminEditorView"))
             return false;
 
@@ -631,7 +632,7 @@ namespace Zamin {
                                                         std::initializer_list<std::string_view> sections)
     {
         // Compared as they are saved (the JSON), so "unchanged" means "the file would get the same".
-        const json now = json::parse(ToJson()), was = json::parse(before.ToJson()), set = json::parse(applied.ToJson());
+        const json now = ParseJson<json>(ToJson()), was = ParseJson<json>(before.ToJson()), set = ParseJson<json>(applied.ToJson());
         json restore = json::object();
         restore["ZaminEditorView"] = 1;
         size_t count = 0;

@@ -1,4 +1,5 @@
 #include "VisualGraphHost.h"
+#include "Zamin/Core/JsonParse.h"
 #include "VisualGraphBytecode.h"
 #include "Zamin/Core/Profiler.h"
 #include "Zamin/Network/Net.h"
@@ -64,7 +65,7 @@ namespace Zamin {
             auto root = Project::GetAssetDirectory();
             auto path = FileSystem::SafeJoin(root, Graph);
             if (Graph.empty() || path.empty() || !FileSystem::IsSubPathOnDisk(path, root)) throw std::runtime_error("Graph must be inside Assets");
-            auto overrides = Overrides.empty() ? Visual::Value::object() : Visual::Value::parse(Overrides);
+            auto overrides = Overrides.empty() ? Visual::Value::object() : ParseJson<Visual::Value>(Overrides);
             m_Natives.clear();
             auto bridge = [this](const auto& k, const auto& args) { return Bridge(k, args); };
             bool loaded = false;

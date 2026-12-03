@@ -1,4 +1,5 @@
 #include "Zamin/Asset/TextureCook.h"
+#include "Zamin/Core/JsonParse.h"
 
 #include "Zamin/Asset/TextureAtlas.h"
 #include "Zamin/Asset/TextureCompress.h"
@@ -716,13 +717,13 @@ namespace Zamin {
             list.push_back({ { "Path", a.Path }, { "Action", a.Action }, { "SourceBytes", a.SourceBytes }, { "CookedBytes", a.CookedBytes },
                              { "Size", { a.Width, a.Height } }, { "SourceSize", { a.SourceWidth, a.SourceHeight } }, { "CacheHit", a.CacheHit }, { "Note", a.Note },
                              { "Format", a.Format }, { "GPUBytes", a.GPUBytes }, { "Levels", a.Levels } });
-        j["Atlases"] = atlasTable.empty() ? nlohmann::ordered_json::array() : nlohmann::ordered_json::parse(atlasTable, nullptr, false);
+        j["Atlases"] = atlasTable.empty() ? nlohmann::ordered_json::array() : ParseJson<nlohmann::ordered_json>(atlasTable, false);
         return j.dump(2) + "\n";
     }
 
     bool TextureCook::ManifestFromJson(const std::string& text, std::vector<CookedAsset>& assets)
     {
-        const auto j = nlohmann::json::parse(text, nullptr, false);
+        const auto j = ParseJson<nlohmann::json>(text, false);
         if (!j.is_object() || !j.contains("Textures") || !j["Textures"].is_array()) return false;
         assets.clear();
         for (const auto& e : j["Textures"])

@@ -1,4 +1,5 @@
 #include "Zamin/Scene/WorldCheckpoint.h"
+#include "Zamin/Core/JsonParse.h"
 #include "Zamin/Scene/SceneMigration.h"
 #include "Zamin/Utils/FileSystem.h"
 #include <nlohmann/json.hpp>
@@ -60,7 +61,7 @@ namespace Zamin {
         // Compact canonical identity bounds envelope size and ignores formatting differences.
         // The identity is the version 1 manifest (2 changed only the policy next to it): checkpoints saved for
         // a world before it was written as version 2 still belong to it.
-        auto identity = json::parse(m_Identity);
+        auto identity = ParseJson<json>(m_Identity);
         identity["Version"] = 1;
         m_Identity = identity.dump();
         for (const auto& cell : manifest.Cells) m_Allowed.emplace(uint64_t(cell.ID), true);

@@ -1,4 +1,5 @@
 #include "Zamin/Scene/WorldStreaming.h"
+#include "Zamin/Core/JsonParse.h"
 #include "Zamin/Scene/SceneManager.h"
 #include "Zamin/Scene/Entity.h"
 #include "Zamin/AI/NavMosaic.h"
@@ -235,7 +236,7 @@ namespace Zamin {
             WorldManifest next;
             Policy settings;
             if (!next.Deserialize(text, error)) return false;
-            const auto j = json::parse(text);
+            const auto j = ParseJson<json>(text);
             if (j.contains("Streaming") && !ReadPolicy(j.at("Streaming"), settings, error)) return false;
             manifest = std::move(next);
             policy = std::move(settings);
@@ -259,7 +260,7 @@ namespace Zamin {
         if (!policy.Validate(error) || !manifest.Serialize(text, error)) return false;
         try
         {
-            auto j = json::parse(text);
+            auto j = ParseJson<json>(text);
             j["Streaming"] = PolicyJSON(policy);
             text = j.dump(2);
             if (text.size() > WorldManifest::MaxFileBytes || !FileSystem::WriteTextFileAtomic(file, text)) throw std::runtime_error("Cannot save world definition");

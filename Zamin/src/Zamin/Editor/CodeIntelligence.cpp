@@ -1,4 +1,5 @@
 #include "Zamin/Editor/CodeIntelligence.h"
+#include "Zamin/Core/JsonParse.h"
 #include "Zamin/Utils/FileSystem.h"
 #include "ZaminSDKCompileFlags.inc"
 #include <algorithm>
@@ -102,7 +103,7 @@ namespace Zamin {
         {
             std::error_code ec;
             if (!fs::is_regular_file(file, ec)) return;
-            json list = json::parse(FileSystem::ReadTextFile(file), nullptr, false);
+            json list = ParseJson<json>(FileSystem::ReadTextFile(file), false);
             if (!list.is_array()) return;
             for (const auto& entry : list)
             {

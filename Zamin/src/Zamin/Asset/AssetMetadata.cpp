@@ -1,4 +1,5 @@
 #include "Zamin/Asset/AssetMetadata.h"
+#include "Zamin/Core/JsonParse.h"
 #include "Zamin/Utils/FileSystem.h"
 
 #include <nlohmann/json.hpp>
@@ -75,7 +76,7 @@ namespace Zamin {
                 import[key] = *s;
             else if (const auto* raw = std::get_if<AssetImportSettings::Json>(&value))
             {
-                ordered_json parsed = ordered_json::parse(raw->Text, nullptr, false);
+                ordered_json parsed = ParseJson<ordered_json>(raw->Text, false);
                 import[key] = parsed.is_discarded() ? ordered_json(nullptr) : parsed;
             }
         }
@@ -103,7 +104,7 @@ namespace Zamin {
 
     bool AssetImportSettings::FromJson(std::string_view text, AssetImportSettings& out)
     {
-        ordered_json j = ordered_json::parse(text.begin(), text.end(), nullptr, false);
+        ordered_json j = ParseJson<ordered_json>(text.begin(), text.end(), false);
         if (j.is_discarded() || !j.is_object())
             return false;
         ImportFromJson(j, out);
@@ -154,7 +155,7 @@ namespace Zamin {
                 *error = reason;
             return false;
         };
-        ordered_json j = ordered_json::parse(text.begin(), text.end(), nullptr, false);
+        ordered_json j = ParseJson<ordered_json>(text.begin(), text.end(), false);
         if (j.is_discarded() || !j.is_object())
             return fail("broken JSON format");
 

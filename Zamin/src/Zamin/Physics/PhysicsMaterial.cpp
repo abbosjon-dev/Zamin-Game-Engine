@@ -1,4 +1,5 @@
 #include "Zamin/Physics/PhysicsMaterial.h"
+#include "Zamin/Core/JsonParse.h"
 #include "Zamin/Asset/AssetImportLog.h"
 #include "Zamin/Project/Project.h"
 #include "Zamin/Utils/FileSystem.h"
@@ -76,7 +77,7 @@ namespace Zamin {
 
     bool PhysicsMaterial::FromJson(std::string_view text, PhysicsMaterialData& out, std::string* error)
     {
-        json j = json::parse(text, nullptr, false);
+        json j = ParseJson<json>(text, false);
         if (j.is_discarded() || !j.is_object())
         {
             if (error)

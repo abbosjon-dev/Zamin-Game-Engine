@@ -1,4 +1,5 @@
 #include "Zamin/Asset/AssetRegistry.h"
+#include "Zamin/Core/JsonParse.h"
 #include "Zamin/Utils/FileSystem.h"
 
 #include <nlohmann/json.hpp>
@@ -764,7 +765,7 @@ namespace Zamin {
             a["Meta"] = e.HasMetaFile;
             if (!e.Import.IsEmpty())
             {
-                ordered_json import = ordered_json::parse(e.Import.ToJson(), nullptr, false);
+                ordered_json import = ParseJson<ordered_json>(e.Import.ToJson(), false);
                 if (import.is_object())
                     a["Import"] = std::move(import);
             }
@@ -785,7 +786,7 @@ namespace Zamin {
                 *error = reason;
             return false;
         };
-        ordered_json root = ordered_json::parse(text.begin(), text.end(), nullptr, false);
+        ordered_json root = ParseJson<ordered_json>(text.begin(), text.end(), false);
         if (root.is_discarded() || !root.is_object())
             return fail("broken JSON format");
         auto version = root.find("Version");

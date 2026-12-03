@@ -1,4 +1,5 @@
 #include "Zamin/Release/ReleaseManifest.h"
+#include "Zamin/Core/JsonParse.h"
 
 #include "Zamin/Release/ReleaseCrypto.h"
 
@@ -74,7 +75,7 @@ namespace Zamin::Release {
 
     bool Manifest::FromJson(const std::string& text, Manifest& out, std::string& error)
     {
-        const json j = json::parse(text, nullptr, false);
+        const json j = ParseJson<json>(text, false);
         if (j.is_discarded() || !j.is_object())
         {
             error = "the manifest is not valid JSON";

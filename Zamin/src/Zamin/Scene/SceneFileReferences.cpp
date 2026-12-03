@@ -1,4 +1,5 @@
 #include "Zamin/Scene/SceneFileReferences.h"
+#include "Zamin/Core/JsonParse.h"
 
 #include "Zamin/Utils/FileSystem.h"
 
@@ -65,7 +66,7 @@ namespace Zamin {
 
         bool CountUsage(std::string_view text, SceneFileUsage& usage)
         {
-            json root = json::parse(text, nullptr, false);
+            json root = ParseJson<json>(text, false);
             json* entities = root.is_discarded() ? nullptr : FindEntities(root);
             if (!entities)
                 return false;
@@ -93,7 +94,7 @@ namespace Zamin {
 
         int RenameTag(std::string& text, std::string_view from, std::string_view to)
         {
-            json root = json::parse(text, nullptr, false);
+            json root = ParseJson<json>(text, false);
             json* entities = root.is_discarded() ? nullptr : FindEntities(root);
             if (!entities)
                 return -1;

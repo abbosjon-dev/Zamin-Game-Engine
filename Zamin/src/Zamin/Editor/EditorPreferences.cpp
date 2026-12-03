@@ -1,4 +1,5 @@
 #include "Zamin/Editor/EditorPreferences.h"
+#include "Zamin/Core/JsonParse.h"
 #include "Zamin/Math/ThemeColors.h"
 #include "Zamin/Utils/FileSystem.h"
 
@@ -236,7 +237,7 @@ namespace Zamin {
 
     bool EditorPreferences::FromJson(const std::string& text)
     {
-        json j = json::parse(text, nullptr, false);
+        json j = ParseJson<json>(text, false);
         if (j.is_discarded() || !j.is_object() || !j.contains("ZaminEditorPreferences"))
             return false;
         if (auto it = j.find("Language"); it != j.end() && it->is_string())

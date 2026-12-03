@@ -1,4 +1,5 @@
 #include "Zamin/Scene/Prefab.h"
+#include "Zamin/Core/JsonParse.h"
 
 #include "Zamin/Asset/AssetRegistry.h"
 #include "Zamin/Core/Log.h"
@@ -699,7 +700,7 @@ namespace Zamin {
         // does not understand.
         bool ParsePrefabFile(const std::string& text, json& out, std::string* error)
         {
-            out = json::parse(text, nullptr, false);
+            out = ParseJson<json>(text, false);
             if (out.is_discarded() || !out.is_object())
             {
                 if (error)
@@ -924,7 +925,7 @@ namespace Zamin {
             SceneSerializer::EntitySetWriteOptions writeOptions;
             writeOptions.HiddenLocked = false;
             writeOptions.Kind = SceneSerializer::EntitySetKind::Prefab;
-            json written = json::parse(SceneSerializer::SerializeEntities(*local, ordered, writeOptions), nullptr, false);
+            json written = ParseJson<json>(SceneSerializer::SerializeEntities(*local, ordered, writeOptions), false);
             if (written.is_discarded())
                 return Fail("The prefab data could not be written");
             json& newList = written["Entities"];
@@ -1919,8 +1920,8 @@ namespace Zamin {
         SceneSerializer::EntitySetWriteOptions write;
         write.HiddenLocked = false;
         write.Kind = SceneSerializer::EntitySetKind::Prefab;
-        json healed = json::parse(SceneSerializer::SerializeEntities(*t->Entities, healedOrder, write), nullptr, false);
-        json unhealed = json::parse(SceneSerializer::SerializeEntities(plain, plainOrder, write), nullptr, false);
+        json healed = ParseJson<json>(SceneSerializer::SerializeEntities(*t->Entities, healedOrder, write), false);
+        json unhealed = ParseJson<json>(SceneSerializer::SerializeEntities(plain, plainOrder, write), false);
         if (healed.is_discarded() || unhealed.is_discarded())
             return false;
         std::unordered_map<uint64_t, const json*> before, original;

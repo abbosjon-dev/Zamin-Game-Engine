@@ -1,4 +1,5 @@
 #include "Zamin/Physics/PhysicsDefaults.h"
+#include "Zamin/Core/JsonParse.h"
 
 #include <nlohmann/json.hpp>
 
@@ -37,7 +38,7 @@ namespace Zamin {
 
     bool PhysicsDefaults::FromJson(const std::string& text, PhysicsDefaults& out)
     {
-        ordered_json j = ordered_json::parse(text, nullptr, false);
+        ordered_json j = ParseJson<ordered_json>(text, false);
         if (j.is_discarded() || !j.is_object())
             return false;
         PhysicsDefaults s;

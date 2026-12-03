@@ -1,4 +1,5 @@
 #include "Zamin/Audio/AudioMixer.h"
+#include "Zamin/Core/JsonParse.h"
 
 #include <nlohmann/json.hpp>
 
@@ -349,7 +350,7 @@ namespace Zamin {
 
     bool AudioSettings::FromJson(const std::string& text, AudioSettings& out)
     {
-        json j = json::parse(text, nullptr, false);
+        json j = ParseJson<json>(text, false);
         if (j.is_discarded() || !j.is_object())
             return false;
         AudioSettings settings;
@@ -439,7 +440,7 @@ namespace Zamin {
 
     bool AudioPlayerSettings::FromJson(const std::string& text, AudioPlayerSettings& out)
     {
-        json j = json::parse(text, nullptr, false);
+        json j = ParseJson<json>(text, false);
         if (j.is_discarded() || !j.is_object())
             return false;
         AudioPlayerSettings settings;

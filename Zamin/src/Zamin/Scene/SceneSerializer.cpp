@@ -1,4 +1,5 @@
 #include "Zamin/Scene/SceneSerializer.h"
+#include "Zamin/Core/JsonParse.h"
 #include "Zamin/AI/NavBakeFile.h"
 #include "Zamin/Asset/AssetImportLog.h"
 #include "Zamin/Asset/AssetRegistry.h"
@@ -3647,7 +3648,7 @@ namespace Zamin {
             return false;
         try
         {
-            json j = json::parse(text);
+            json j = ParseJson<json>(text);
             if (!j.is_object() || !j.contains("ZaminTransform"))
                 return false;
             TransformComponent t;
@@ -3729,7 +3730,7 @@ namespace Zamin {
     {
         if (text.find("\"ZaminComponent\"") == std::string::npos) // cheap test for clipboard text
             return false;
-        json j = json::parse(text, nullptr, false);
+        json j = ParseJson<json>(text, false);
         if (j.is_discarded() || !j.is_object())
             return false;
         auto k = j.find("ZaminComponent");
@@ -4143,7 +4144,7 @@ namespace Zamin {
         text = FileSystem::ReadTextFile(sceneFile);
         if (text.empty())
             return fail("the file could not be read");
-        json root = json::parse(text, nullptr, false);
+        json root = ParseJson<json>(text, false);
         if (root.is_discarded() || !root.is_object() || !root.contains("Scene"))
             return fail("not a scene file or invalid JSON");
         // Stored already migrated: the player reads the current format straight away.
@@ -5038,7 +5039,10 @@ namespace Zamin {
         };
         const auto parseStart = std::chrono::steady_clock::now();
         json root;
-        try { root = json::parse(text); }
+        try
+        {
+            root = ParseJson<json>(text);
+        }
         catch (const std::exception& e)
         {
             std::optional<json> salvaged;
@@ -5139,7 +5143,7 @@ namespace Zamin {
         const std::string name = out.Name;
         out = {};
         out.Name = name;
-        json root = json::parse(text, nullptr, false);
+        json root = ParseJson<json>(text, false);
         if (root.is_discarded())
         {
             out.Error = "the JSON could not be read";
@@ -5278,7 +5282,10 @@ namespace Zamin {
         m_Data->Timing.FileBytes = text.size();
         std::erase_if(m_Data->Report.Issues, [](const SceneLoadIssue& i) { return i.Level == SceneLoadIssue::Severity::Fatal; });
         const auto parseStart = std::chrono::steady_clock::now();
-        try { m_Data->Root = json::parse(text); }
+        try
+        {
+            m_Data->Root = ParseJson<json>(text);
+        }
         catch (const std::exception& e)
         {
             m_Data->Timing[SceneLoadTiming::Stage::Parse] = ElapsedMilliseconds(parseStart);
@@ -5788,7 +5795,10 @@ namespace Zamin {
         if (options.Error)
             options.Error->clear();
         json root;
-        try { root = json::parse(text); }
+        try
+        {
+            root = ParseJson<json>(text);
+        }
         catch (const std::exception& e)
         {
             std::optional<json> salvaged;
@@ -5835,7 +5845,7 @@ namespace Zamin {
                 *error = why;
             return false;
         };
-        json root = json::parse(text, nullptr, false);
+        json root = ParseJson<json>(text, false);
         if (root.is_discarded() || !root.is_object())
             return fail("the JSON could not be read");
         auto system = root.find("System");

@@ -1,4 +1,5 @@
 #include "Zamin/Core/SaveData.h"
+#include "Zamin/Core/JsonParse.h"
 #include "Zamin/Core/Log.h"
 #include "Zamin/Project/Project.h"
 #include "Zamin/Utils/FileSystem.h"
@@ -107,7 +108,7 @@ namespace Zamin {
             std::string text = FileSystem::ReadTextFile(path);
             try
             {
-                json root = json::parse(text);
+                json root = ParseJson<json>(text);
                 const json& data = root.at("Data");
                 for (auto it = data.begin(); it != data.end(); ++it)
                 {

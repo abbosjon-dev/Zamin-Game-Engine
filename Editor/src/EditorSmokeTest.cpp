@@ -17,6 +17,7 @@
 // Nothing of the run is kept: the window layout is not written (imgui.ini), the windows' visibility is
 // put back after every step, the temporary entity is removed and nothing is saved.
 
+#include "Panels/CrashReportsPanel.h"
 #include "Panels/RenderGraphPanel.h"
 #include "EditorLayer.h"
 #include "EditorSmokeTest.h"
@@ -88,7 +89,7 @@ namespace Zamin {
                             &m_ShowAudioMixer, &m_ShowLocalization, &m_ShowAnimation, &m_ShowAnimatorGraph, &m_ShowUnusedAssets,
                             &m_ShowSpriteEditor, &m_ShowTerrain, &m_ShowTilePalette, &m_ShowUndoHistory, &m_ShowPreferences, &m_ShowShortcuts,
                             &m_ShowLayouts, &m_ShowImGuiDemo, &m_ShowPrefabCheck, &m_ShowExportReport, &m_ShowLoadReport, &m_ShowLauncher,
-                            RenderGraphPanelOpen() })
+                            RenderGraphPanelOpen(), CrashReportsPanelOpen() })
             t.SavedFlags.emplace_back(flag, *flag);
         for (const SceneViewSettings& view : m_ViewSettings.SceneViews)
             t.SavedViews.push_back(view.Open);
@@ -264,6 +265,7 @@ namespace Zamin {
             { "Keyboard shortcuts", &m_ShowShortcuts },
             { "Layouts", &m_ShowLayouts },
             { "Render graph", RenderGraphPanelOpen() },
+            { "Crash reports", CrashReportsPanelOpen() },
             { "ImGui demo", &m_ShowImGuiDemo },
         };
         for (const WindowEntry& w : windows)

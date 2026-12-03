@@ -151,6 +151,20 @@ else()
     target_link_libraries(ZaminSodium INTERFACE PkgConfig::SODIUM)
 endif()
 
+set(ZAMIN_SODIUM_VERSION "${SODIUM_VERSION}" PARENT_SCOPE)
+
+# The release kit (docs/Release.md): manifest, SHA-256 and Ed25519 signatures, the versioned installer with rollback, the
+# crash folder and the opt-in upload hook. A static library without libZamin.so (zamin-release keeps working whatever
+# engine version is installed); the editor (Help > Crash reports) and the tests link it too.
+file(GLOB ZAMIN_RELEASE_KIT_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/Zamin/Release/*.cpp)
+add_library(ZaminReleaseKit STATIC ${ZAMIN_RELEASE_KIT_SOURCES})
+target_include_directories(ZaminReleaseKit PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src> PRIVATE ${ZAMIN_GENERATED_DIR})
+target_link_libraries(ZaminReleaseKit PUBLIC nlohmann_json::nlohmann_json PRIVATE ZaminSodium)
+target_compile_definitions(ZaminReleaseKit PRIVATE ZAMIN_RELEASE_ENGINE_VERSION="${PROJECT_VERSION}")
+set_target_properties(ZaminReleaseKit PROPERTIES POSITION_INDEPENDENT_CODE ON)
+add_dependencies(ZaminReleaseKit ZaminBuildInfo)
+zamin_target_settings(ZaminReleaseKit)
+
 # Header-only libraries exposed through the public API.
 target_link_libraries(Zamin PUBLIC glm::glm EnTT::EnTT)
 # VisualGraph.h exposes JSON values; consumers need the header-only dependency.

@@ -7,6 +7,7 @@
 #include "Panels/WorldStreamingPanel.h"
 #include "Panels/WorldPartitionPanel.h"
 #include "Panels/TextureResidencyPanel.h"
+#include "Panels/CrashReportsPanel.h"
 #include "Panels/RenderGraphPanel.h"
 #include <Zamin/Renderer/TextureStreaming.h>
 #include <Zamin/Scene/WorldPartition.h>
@@ -6602,6 +6603,7 @@ namespace Zamin {
         }
         if (DrawTextureResidencyPanel().ProjectChanged) SaveProjectSettingsNow();
         DrawRenderGraphPanel();
+        DrawCrashReportsPanel();
         DrawNetworkPanel();
         {
             // Plugins: the Plugins window and the loaded plugins' own panels.
@@ -6980,6 +6982,7 @@ namespace Zamin {
         {
             if (ImGui::MenuItem(Tr(ICON_FA_KEYBOARD "  Klaviatura yorliqlari"), ShortcutLabel(EditorShortcut::ShortcutsWindow), m_ShowShortcuts))
                 m_ShowShortcuts = !m_ShowShortcuts;
+            ImGui::MenuItem(ICON_FA_TRIANGLE_EXCLAMATION "  Crash reports", nullptr, CrashReportsPanelOpen());
             ImGui::Separator();
             if (ImGui::MenuItem(Tr(ICON_FA_CIRCLE_INFO "  Zamin haqida"))) m_ShowAbout = true;
             ImGui::EndMenu();

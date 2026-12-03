@@ -1,6 +1,7 @@
 #include "Zamin/Core/CrashHandler.h"
 
 #include "Zamin/Core/BuildInfo.h"
+#include "Zamin/Core/CrashFolder.h"
 
 #include "Zamin/Core/Log.h"
 #include "Zamin/Core/Version.h"
@@ -8,18 +9,27 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <cstdlib>
 #include <cstring>
 #include <cxxabi.h>
 #include <exception>
 #include <format>
+#include <fstream>
 #include <sstream>
+#include <thread>
 #include <typeinfo>
 
 #if defined(__linux__)
     #include <csignal>
+    #include <elf.h>
     #include <execinfo.h>
     #include <fcntl.h>
+    #include <gnu/libc-version.h>
+    #include <link.h>
+    #include <sys/uio.h>
+    #include <sys/utsname.h>
+    #include <ucontext.h>
     #include <sys/stat.h>
     #include <sys/syscall.h>
     #include <sys/wait.h>
@@ -78,6 +88,11 @@ namespace Zamin {
         // Why the program is about to abort (SetAbortReason: a failed assert), named in the report.
         char s_AbortReason[ArgSize] = {};
         std::atomic<int> s_AbortReasonSet{ 0 };
+        // The crash folder (CrashFolder.h): a second copy of every report, named with the program ("crash-<time>-zamin-player.txt").
+        char s_CrashFolder[PathSize] = {};
+        char s_ProgramSlug[64] = "zamin";
+        fs::path s_CrashFolderSetting;
+        bool s_CrashFolderSet = false;
         // What the program is doing (SetContext): two buffers, the handler reads the one s_Context names.
         char s_ContextText[2][ArgSize] = {};
         std::atomic<int> s_Context{ -1 };
@@ -252,22 +267,33 @@ namespace Zamin {
             ::close(maps);
         }
 
+        // "<directory>/crash-<time>[-<slug>][_<attempt>].txt"
+        void MakeReportPath(char* out, const char* directory, time_t now, const char* slug, int attempt)
+        {
+            out[0] = '\0';
+            Append(out, PathSize, directory);
+            Append(out, PathSize, "/crash-");
+            AppendTime(out, PathSize, now, true);
+            if (slug)
+            {
+                Append(out, PathSize, "-");
+                Append(out, PathSize, slug);
+            }
+            if (attempt > 1)
+            {
+                Append(out, PathSize, "_");
+                AppendNumber(out, PathSize, attempt);
+            }
+            Append(out, PathSize, ".txt");
+        }
+
         // Opens a new report file in `directory` (made when it is not there); -1 when it cannot.
         int OpenReport(const char* directory, time_t now)
         {
             ::mkdir(directory, 0755);
             for (int attempt = 1; attempt < 20; attempt++)
             {
-                s_LastReport[0] = '\0';
-                Append(s_LastReport, PathSize, directory);
-                Append(s_LastReport, PathSize, "/crash-");
-                AppendTime(s_LastReport, PathSize, now, true);
-                if (attempt > 1)
-                {
-                    Append(s_LastReport, PathSize, "_");
-                    AppendNumber(s_LastReport, PathSize, attempt);
-                }
-                Append(s_LastReport, PathSize, ".txt");
+                MakeReportPath(s_LastReport, directory, now, nullptr, attempt);
                 const int fd = ::open(s_LastReport, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
                 if (fd >= 0)
                     return fd;
@@ -336,8 +362,40 @@ namespace Zamin {
             ::_exit(1);
         }
 
+        void WriteReportImpl(int fd, int signal, int code, const void* address, const char* exception, const void* context);
+
+        // The crash folder's copy: a hard link to the report when both are on one file system (link is
+        // async-signal-safe), else the report written once more.
+        char s_CrashCopy[PathSize] = {};
+        void CopyToCrashFolder(time_t now, int signal, int code, const void* address, const char* exception, const void* context)
+        {
+            s_CrashCopy[0] = '\0';
+            if (!s_CrashFolder[0])
+                return;
+            ::mkdir(s_CrashFolder, 0755);
+            for (int attempt = 1; attempt < 20; attempt++)
+            {
+                MakeReportPath(s_CrashCopy, s_CrashFolder, now, s_ProgramSlug, attempt);
+                if (s_LastReport[0] && ::link(s_LastReport, s_CrashCopy) == 0)
+                    return;
+                if (errno == EEXIST)
+                    continue;
+                const int fd = ::open(s_CrashCopy, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
+                if (fd >= 0)
+                {
+                    WriteReportImpl(fd, signal, code, address, exception, context);
+                    ::fsync(fd);
+                    ::close(fd);
+                    return;
+                }
+                if (errno != EEXIST)
+                    break;
+            }
+            s_CrashCopy[0] = '\0';
+        }
+
         // Everything after the cause is known: the report, the notes in the terminal and the log, the dialog.
-        void HandleCrash(int signal, int code, const void* address, const char* exception)
+        void HandleCrash(int signal, int code, const void* address, const char* exception, const void* context)
         {
             const time_t now = ::time(nullptr);
             int fd = OpenReport(s_ReportDirectory, now);
@@ -345,10 +403,11 @@ namespace Zamin {
                 fd = OpenReport(s_FallbackDirectory, now);
             if (fd >= 0)
             {
-                CrashHandler::WriteReport(fd, signal, code, address, exception);
+                WriteReportImpl(fd, signal, code, address, exception, context);
                 ::fsync(fd);
                 ::close(fd);
             }
+            CopyToCrashFolder(now, signal, code, address, exception, context);
             // The terminal and the log file.
             static char note[PathSize * 2];
             note[0] = '\0';
@@ -417,7 +476,7 @@ namespace Zamin {
             ::raise(signal);
         }
 
-        void OnSignal(int signal, siginfo_t* info, void*)
+        void OnSignal(int signal, siginfo_t* info, void* context)
         {
             const int savedErrno = errno;
             if (s_Reporting.exchange(1) != 0)
@@ -428,7 +487,7 @@ namespace Zamin {
                 return;
             }
             s_ReporterThread = CurrentThreadId();
-            HandleCrash(signal, info ? info->si_code : 0, info ? info->si_addr : nullptr, nullptr);
+            HandleCrash(signal, info ? info->si_code : 0, info ? info->si_addr : nullptr, nullptr, context);
             RaiseDefault(signal);
             errno = savedErrno;
         }
@@ -463,7 +522,7 @@ namespace Zamin {
                         what = type;
                     }
                 }
-                HandleCrash(SIGABRT, 0, nullptr, what.c_str());
+                HandleCrash(SIGABRT, 0, nullptr, what.c_str(), nullptr);
             }
             struct sigaction action{};
             action.sa_handler = SIG_DFL;
@@ -503,6 +562,127 @@ namespace Zamin {
 
     }
 
+    namespace {
+#if ZM_CRASH_HANDLER_SUPPORTED
+        struct BuildIds
+        {
+            std::string Engine, Program;
+        };
+
+        std::string NoteBuildId(const dl_phdr_info* info)
+        {
+            for (int i = 0; i < info->dlpi_phnum; i++)
+            {
+                const ElfW(Phdr)& ph = info->dlpi_phdr[i];
+                if (ph.p_type != PT_NOTE)
+                    continue;
+                const char* at = reinterpret_cast<const char*>(info->dlpi_addr + ph.p_vaddr);
+                const char* end = at + ph.p_memsz;
+                while (at + sizeof(ElfW(Nhdr)) <= end)
+                {
+                    const auto* note = reinterpret_cast<const ElfW(Nhdr)*>(at);
+                    const char* name = at + sizeof(ElfW(Nhdr));
+                    const char* desc = name + ((note->n_namesz + 3) & ~3u);
+                    if (desc + note->n_descsz > end)
+                        break;
+                    if (note->n_type == NT_GNU_BUILD_ID && note->n_namesz == 4 && std::memcmp(name, "GNU", 4) == 0)
+                    {
+                        std::string hex;
+                        for (unsigned k = 0; k < note->n_descsz; k++)
+                            hex += std::format("{:02x}", (unsigned char)desc[k]);
+                        return hex;
+                    }
+                    at = desc + ((note->n_descsz + 3) & ~3u);
+                }
+            }
+            return {};
+        }
+
+        const BuildIds& GetBuildIds()
+        {
+            static const BuildIds ids = [] {
+                BuildIds found;
+                ::dl_iterate_phdr(
+                    [](dl_phdr_info* info, size_t, void* data) {
+                        BuildIds& out = *static_cast<BuildIds*>(data);
+                        const std::string_view name = info->dlpi_name ? info->dlpi_name : "";
+                        if (name.empty() && out.Program.empty())
+                            out.Program = NoteBuildId(info);
+                        else if ((name == "libZamin.so" || name.ends_with("/libZamin.so")) && out.Engine.empty())
+                            out.Engine = NoteBuildId(info);
+                        return 0;
+                    },
+                    &found);
+                return found;
+            }();
+            return ids;
+        }
+#endif
+
+        std::string ReadFirstMatch(const char* file, std::string_view key)
+        {
+            std::ifstream in(file);
+            for (std::string line; std::getline(in, line);)
+                if (line.starts_with(key))
+                {
+                    std::string value = line.substr(key.size());
+                    while (!value.empty() && (value.front() == ' ' || value.front() == '\t' || value.front() == ':' || value.front() == '=' || value.front() == '"'))
+                        value.erase(value.begin());
+                    while (!value.empty() && (value.back() == '"' || value.back() == ' '))
+                        value.pop_back();
+                    return value;
+                }
+            return {};
+        }
+
+        // "Ubuntu 24.04.1 LTS, Linux 6.8.0 x86_64, glibc 2.39, 8 CPU threads (AMD Ryzen ...), 15.5 GiB RAM" - read once
+        // when the handler is configured (the handler itself cannot read files this way).
+        std::string DescribeSystem()
+        {
+            std::string text = ReadFirstMatch("/etc/os-release", "PRETTY_NAME");
+            if (text.empty())
+                text = "Linux";
+#if ZM_CRASH_HANDLER_SUPPORTED
+            utsname uts{};
+            if (::uname(&uts) == 0)
+                text += std::format(", {} {} {}", uts.sysname, uts.release, uts.machine);
+            text += std::format(", glibc {}", gnu_get_libc_version());
+            const long pages = ::sysconf(_SC_PHYS_PAGES), pageSize = ::sysconf(_SC_PAGESIZE);
+            const std::string cpu = ReadFirstMatch("/proc/cpuinfo", "model name");
+            text += std::format(", {} CPU threads{}", std::thread::hardware_concurrency(), cpu.empty() ? std::string() : " (" + cpu + ")");
+            if (pages > 0 && pageSize > 0)
+                text += std::format(", {:.1f} GiB RAM", double(pages) * double(pageSize) / (1024.0 * 1024.0 * 1024.0));
+#endif
+            return text;
+        }
+    }
+
+    void CrashFolder::SetDirectory(const fs::path& directory)
+    {
+        s_CrashFolderSetting = directory;
+        s_CrashFolderSet = true;
+    }
+
+    fs::path CrashFolder::GetDirectory() { return s_CrashFolderSet ? s_CrashFolderSetting : GetDefault(); }
+
+    std::string CrashFolder::GetEngineBuildId()
+    {
+#if ZM_CRASH_HANDLER_SUPPORTED
+        return GetBuildIds().Engine;
+#else
+        return {};
+#endif
+    }
+
+    std::string CrashFolder::GetProgramBuildId()
+    {
+#if ZM_CRASH_HANDLER_SUPPORTED
+        return GetBuildIds().Program;
+#else
+        return {};
+#endif
+    }
+
     // ------------------------------------------------------------------ setup
     void CrashHandler::Configure(const CrashHandlerSettings& settings)
     {
@@ -520,9 +700,31 @@ namespace Zamin {
         if (!settings.Product.empty())
             header += std::format("Game: {}{}\n", settings.Product, settings.Version.empty() ? "" : " " + settings.Version);
         header += std::format("Engine: {}\n", BuildInfo::Get().Describe());
+        // (Report format 2, 2026-12-03: build ids, the system, registers and stack memory, the crash folder copy.)
+        header += "Report format: 2\n";
+        if (const std::string id = CrashFolder::GetEngineBuildId(); !id.empty())
+            header += std::format("Build ID: {}\n", id);
+        if (const std::string id = CrashFolder::GetProgramBuildId(); !id.empty())
+            header += std::format("Program build ID: {}\n", id);
+        header += std::format("System: {}\n", DescribeSystem());
         if (!settings.LogFile.empty())
             header += std::format("Log file: {}\n", settings.LogFile.string());
         CopyText(s_Header, HeaderSize, header);
+
+        // The crash folder (made now: the handler only makes its last level).
+        const fs::path crashFolder = CrashFolder::GetDirectory();
+        if (!crashFolder.empty())
+            fs::create_directories(crashFolder, ec);
+        CopyText(s_CrashFolder, PathSize, crashFolder.empty() || fs::path(s_ReportDirectory) == crashFolder ? std::string() : crashFolder.string());
+        std::string slug;
+        for (const char c : settings.Application.empty() ? std::string("zamin") : settings.Application)
+            if (std::isalnum((unsigned char)c))
+                slug += (char)std::tolower((unsigned char)c);
+            else if (!slug.empty() && slug.back() != '-')
+                slug += '-';
+        while (!slug.empty() && slug.back() == '-')
+            slug.pop_back();
+        CopyText(s_ProgramSlug, sizeof(s_ProgramSlug), slug.empty() ? std::string("zamin") : slug);
 
         CopyText(s_MessagePrefix, ArgSize, std::format("{} stopped unexpectedly.\n\nA report about the error was saved:\n", s_Program));
         CopyText(s_MessageSuffix, ArgSize, "\n\nPlease send this file to the game's author.");
@@ -687,6 +889,75 @@ namespace Zamin {
     // ------------------------------------------------------------------ the report
     void CrashHandler::WriteReport(int fd, int signal, int code, const void* address, const char* exception)
     {
+        WriteReportImpl(fd, signal, code, address, exception, nullptr);
+    }
+
+    namespace {
+#if ZM_CRASH_HANDLER_SUPPORTED
+        // A minidump's worth of the faulting thread, as text: the x86-64 registers from the signal's context, the stack
+        // memory at rsp and the code bytes at rip - read with process_vm_readv (a bad address is an error, not a
+        // second fault). Async-signal-safe.
+        void WriteMachineState(int fd, const void* context)
+        {
+    #if defined(__x86_64__)
+            if (!context)
+                return;
+            const greg_t* g = static_cast<const ucontext_t*>(context)->uc_mcontext.gregs;
+            static const struct { const char* Name; int Index; } registers[] = {
+                { "rip", REG_RIP }, { "rsp", REG_RSP }, { "rbp", REG_RBP }, { "efl", REG_EFL }, { "rax", REG_RAX }, { "rbx", REG_RBX },
+                { "rcx", REG_RCX }, { "rdx", REG_RDX }, { "rsi", REG_RSI }, { "rdi", REG_RDI }, { "r8 ", REG_R8 },  { "r9 ", REG_R9 },
+                { "r10", REG_R10 }, { "r11", REG_R11 }, { "r12", REG_R12 }, { "r13", REG_R13 }, { "r14", REG_R14 }, { "r15", REG_R15 },
+            };
+            static char line[256];
+            Write(fd, "\n--- Registers (x86-64) ---\n");
+            for (size_t i = 0; i < std::size(registers); i++)
+            {
+                if (i % 4 == 0)
+                    line[0] = '\0';
+                Append(line, sizeof(line), registers[i].Name);
+                Append(line, sizeof(line), " ");
+                AppendHex(line, sizeof(line), (uintptr_t)g[registers[i].Index]);
+                Append(line, sizeof(line), (i % 4 == 3 || i + 1 == std::size(registers)) ? "\n" : "  ");
+                if (i % 4 == 3 || i + 1 == std::size(registers))
+                    Write(fd, line);
+            }
+            auto dump = [&](const char* title, uintptr_t start, size_t bytes) {
+                static unsigned char memory[512];
+                bytes = std::min(bytes, sizeof(memory));
+                iovec local{ memory, bytes };
+                iovec remote{ reinterpret_cast<void*>(start), bytes };
+                const ssize_t got = ::syscall(SYS_process_vm_readv, ::getpid(), &local, 1, &remote, 1, 0);
+                Write(fd, title);
+                if (got <= 0)
+                {
+                    Write(fd, "(not readable)\n");
+                    return;
+                }
+                for (ssize_t row = 0; row < got; row += 16)
+                {
+                    line[0] = '\0';
+                    AppendHex(line, sizeof(line), start + (uintptr_t)row);
+                    Append(line, sizeof(line), ":");
+                    for (ssize_t k = row; k < row + 16 && k < got; k++)
+                    {
+                        const char digits[4] = { ' ', "0123456789abcdef"[memory[k] >> 4], "0123456789abcdef"[memory[k] & 15], '\0' };
+                        Append(line, sizeof(line), digits);
+                    }
+                    Append(line, sizeof(line), "\n");
+                    Write(fd, line);
+                }
+            };
+            dump("\n--- Stack memory (256 bytes at rsp) ---\n", (uintptr_t)g[REG_RSP], 256);
+            dump("\n--- Code at rip (32 bytes) ---\n", (uintptr_t)g[REG_RIP], 32);
+    #else
+            (void)fd;
+            (void)context;
+    #endif
+        }
+#endif
+
+    void WriteReportImpl(int fd, int signal, int code, const void* address, const char* exception, const void* context)
+    {
 #if ZM_CRASH_HANDLER_SUPPORTED
         static char line[PathSize * 2];
         Write(fd, s_Header);
@@ -715,9 +986,9 @@ namespace Zamin {
         }
         else
         {
-            Append(line, sizeof(line), GetSignalName(signal));
+            Append(line, sizeof(line), CrashHandler::GetSignalName(signal));
             Append(line, sizeof(line), " - ");
-            Append(line, sizeof(line), DescribeSignal(signal));
+            Append(line, sizeof(line), CrashHandler::DescribeSignal(signal));
             Append(line, sizeof(line), "\n");
             Write(fd, line);
         }
@@ -746,6 +1017,8 @@ namespace Zamin {
         const int count = ::backtrace(frames, 64);
         ::backtrace_symbols_fd(frames, count, fd);
 
+        WriteMachineState(fd, context);
+
         Write(fd, "\n--- Last log lines ---\n");
         Log::ForEachRecentLineUnsafe(EmitLogLine, &fd);
 
@@ -753,8 +1026,9 @@ namespace Zamin {
         WriteModules(fd);
         Write(fd, "=== End of report ===\n");
 #else
-        (void)fd; (void)signal; (void)code; (void)address; (void)exception;
+        (void)fd; (void)signal; (void)code; (void)address; (void)exception; (void)context;
 #endif
+    }
     }
 
     const char* CrashHandler::GetSignalName(int signal)

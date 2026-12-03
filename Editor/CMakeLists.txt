@@ -1,6 +1,6 @@
 file(GLOB_RECURSE EDITOR_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp ${CMAKE_CURRENT_SOURCE_DIR}/src/*.h)
 add_executable(ZaminEditor ${EDITOR_SOURCES})
-target_link_libraries(ZaminEditor PRIVATE Zamin ZaminEditorSupport nlohmann_json::nlohmann_json)
+target_link_libraries(ZaminEditor PRIVATE Zamin ZaminEditorSupport ZaminReleaseKit nlohmann_json::nlohmann_json)
 set_target_properties(ZaminEditor PROPERTIES BUILD_RPATH "$ORIGIN" INSTALL_RPATH "$ORIGIN")
 zamin_target_settings(ZaminEditor)
 

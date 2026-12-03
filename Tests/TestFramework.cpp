@@ -1,6 +1,7 @@
 #include "TestFramework.h"
 
 #include <algorithm>
+#include <unistd.h>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -533,6 +534,22 @@ namespace ZaminTest {
         // ZAMIN_TESTS=<part of a name> (while working on some tests) adds to the patterns.
         if (const char* env = std::getenv("ZAMIN_TESTS"); env && *env)
             options.Filter.Add(env);
+        // The crash tests' deliberate crashes stay out of the user's crash folder (docs/Release.md): a folder of this run.
+        static std::filesystem::path crashFolder;
+        static pid_t owner = 0;
+        if (!std::getenv("ZAMIN_CRASH_DIR"))
+        {
+            std::error_code ec;
+            owner = ::getpid();
+            crashFolder = std::filesystem::temp_directory_path(ec) / std::format("zamin-tests-crashes-{}", (long)owner);
+            ::setenv("ZAMIN_CRASH_DIR", crashFolder.c_str(), 1);
+            std::atexit([] {
+                // (Not from a forked child that exits normally: the folder is the parent's.)
+                std::error_code e;
+                if (::getpid() == owner)
+                    std::filesystem::remove_all(crashFolder, e);
+            });
+        }
 
         const std::vector<TestCase>& tests = Registry();
         const std::vector<size_t> chosen = SelectTests(tests, options.Filter, options.Pace);

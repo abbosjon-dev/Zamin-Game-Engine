@@ -57,6 +57,8 @@ endif()
 if(ZAMIN_BUILD_RUNTIME)
     add_subdirectory(Runtime)
 endif()
+# zamin-release: keys, the package manifest and signature, install / update / rollback, crash reports (docs/Release.md).
+add_subdirectory(Tools/ZaminRelease)
 if(ZAMIN_BUILD_EXAMPLES)
     add_subdirectory(Projects/Platformer2D)
     add_subdirectory(Projects/Showcase3D)

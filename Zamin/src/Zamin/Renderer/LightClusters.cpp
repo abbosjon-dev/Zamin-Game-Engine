@@ -351,6 +351,35 @@ namespace Zamin {
         return std::min<uint64_t>(total, std::min<uint64_t>(m_MaxReferences, uint64_t(GetClusterCount()) * MaxLightsPerCluster));
     }
 
+    void LightClusterGrid::PackGPUSliceLists(std::vector<glm::uvec4>& out) const
+    {
+        std::vector<uint32_t> first(size_t(m_Slices) + 1, 0u);
+        if (m_Prepared)
+            for (const ClusterCandidate& cand : m_Candidates)
+                if (cand.Valid)
+                    for (uint32_t z = cand.Min.z; z <= uint32_t(cand.Max.z) && z < m_Slices; z++)
+                        first[z + 1]++;
+        for (uint32_t z = 0; z < m_Slices; z++)
+            first[z + 1] += first[z];
+        for (uint32_t z = 0; z < m_Slices; z++)
+            out.push_back({ first[z], first[z + 1] - first[z], 0u, 0u });
+        const uint32_t total = first[m_Slices];
+        const size_t list = out.size();
+        out.resize(list + (total + 3) / 4, glm::uvec4(0u));
+        std::vector<uint32_t> next(first.begin(), first.end() - 1);
+        for (uint32_t i = 0; m_Prepared && i < uint32_t(m_Candidates.size()); i++)
+        {
+            const ClusterCandidate& cand = m_Candidates[i];
+            if (!cand.Valid)
+                continue;
+            for (uint32_t z = cand.Min.z; z <= uint32_t(cand.Max.z) && z < m_Slices; z++)
+            {
+                const uint32_t k = next[z]++;
+                out[list + k / 4][k % 4] = i;
+            }
+        }
+    }
+
     void LightClusterGrid::PackGPUInput(std::vector<glm::uvec4>& out) const
     {
         out.clear();

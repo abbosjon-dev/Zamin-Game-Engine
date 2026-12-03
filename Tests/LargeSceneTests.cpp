@@ -219,6 +219,23 @@ TEST(LightClustersGPUWayMatchesTheCPUBuild)
             else
                 CHECK(range == glm::uvec4(1u, 0u, 0u, 0u));
         }
+        // Each slice's candidates for the GPU build: the lights whose candidate range reaches it, ascending.
+        std::vector<glm::uvec4> slices;
+        prepared.PackGPUSliceLists(slices);
+        const uint32_t sliceCount = prepared.GetSlices();
+        for (uint32_t z = 0; z < sliceCount; z++)
+        {
+            std::vector<uint32_t> expected, got;
+            for (uint32_t i = 0; i < lights.size(); i++)
+            {
+                const ClusterCandidate& c = prepared.GetCandidates()[i];
+                if (c.Valid && z >= c.Min.z && z <= c.Max.z)
+                    expected.push_back(i);
+            }
+            for (uint32_t k = slices[z].x; k < slices[z].x + slices[z].y; k++)
+                got.push_back(slices[sliceCount + k / 4][k % 4]);
+            CHECK(got == expected);
+        }
     }
     CHECK(compared > 10000);
 

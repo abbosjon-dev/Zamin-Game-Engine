@@ -25,6 +25,7 @@ uniform uvec4 u_Grid;    // tiles across, tiles up, clusters, lights
 uniform uvec4 u_Layout;  // the first light texel of In, the first cluster record, the first index texel, the most indices
 uniform uint u_MaxPerCluster;
 uniform int u_Mode;
+uniform uvec2 u_Slices;  // the first slice header texel of In (first entry, count), the first entry texel (4 to a texel)
 
 bool Candidate(uint light, uvec3 cell)
 {
@@ -60,12 +61,18 @@ void main()
     uvec3 cell = uvec3(cluster % u_Grid.x, (cluster / u_Grid.x) % u_Grid.y, cluster / (u_Grid.x * u_Grid.y));
     vec3 boxMin = uintBitsToFloat(In[cluster * 2u].xyz), boxMax = uintBitsToFloat(In[cluster * 2u + 1u].xyz);
     uint record = (u_Layout.y + cluster) * 4u;
+    // Only the lights whose candidate range reaches this cluster's slice (ascending: the CPU's light order).
+    uvec4 slice = In[u_Slices.x + cell.z];
+    uint begin = slice.x, end = slice.x + slice.y;
     if (u_Mode == 0)
     {
         uint n = 0u;
-        for (uint i = 0u; i < lights; i++)
+        for (uint k = begin; k < end; k++)
+        {
+            uint i = In[u_Slices.y + k / 4u][k % 4u];
             if (Candidate(i, cell) && Touches(i, boxMin, boxMax))
                 n++;
+        }
         Data[record + 1u] = min(n, u_MaxPerCluster);
         Data[record + 2u] = n;
         Data[record + 3u] = 0u;
@@ -73,13 +80,16 @@ void main()
     }
     uint first = Data[record], count = Data[record + 1u], n = 0u;
     uint base = u_Layout.z * 4u + first;
-    for (uint i = 0u; i < lights && n < count; i++)
+    for (uint k = begin; k < end && n < count; k++)
+    {
+        uint i = In[u_Slices.y + k / 4u][k % 4u];
         if (Candidate(i, cell) && Touches(i, boxMin, boxMax))
         {
             Data[base + n] = i;
             n++;
             In[u_Layout.x + i * 2u + 1u].z = 1u;
         }
+    }
 }
 )";
 
@@ -243,6 +253,7 @@ void main()
         glUseProgram(program);
         SetGrid(program, layout);
         glUniform1ui(glGetUniformLocation(program, "u_MaxPerCluster"), LightClusterGrid::MaxLightsPerCluster);
+        glUniform2ui(glGetUniformLocation(program, "u_Slices"), layout.SliceBase, layout.SliceListBase);
         const GLint mode = glGetUniformLocation(program, "u_Mode");
         glUniform1i(mode, 0);
         glDispatchCompute(Groups(layout.Clusters, 64), 1, 1);

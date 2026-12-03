@@ -1929,6 +1929,9 @@ void main()
             st.ClusterInput.push_back(glm::uvec4(0u)); // the statistics
             st.ClusterInput.push_back(glm::uvec4(0u));
             GPULightClusters::Layout& layout = st.ClusterLayout;
+            layout.SliceBase = uint32_t(st.ClusterInput.size());
+            layout.SliceListBase = layout.SliceBase + grid.GetSlices();
+            grid.PackGPUSliceLists(st.ClusterInput);
             layout.Clusters = grid.GetClusterCount();
             layout.TilesX = grid.GetTilesX();
             layout.TilesY = grid.GetTilesY();

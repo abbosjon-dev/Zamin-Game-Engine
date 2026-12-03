@@ -37,9 +37,11 @@ namespace Zamin {
             uint32_t ClusterBase = 0;   ///< the clusters' buffer: the first cluster record (texels of 16 bytes)
             uint32_t IndexBase = 0;     ///< ... and the first index texel
             uint32_t MaxReferences = 0; ///< the most indices it stores in all
+            uint32_t SliceBase = 0;     ///< the input's first slice header texel (LightClusterGrid::PackGPUSliceLists, after the statistics)
+            uint32_t SliceListBase = 0; ///< ... and its first entry texel
         };
-        /// The input buffer's texels (16 bytes): LightClusterGrid::PackGPUInput's, then 2 texels of statistics.
-        static uint64_t GetInputTexels(const Layout& layout) { return uint64_t(layout.Clusters) * 2 + uint64_t(layout.Lights) * 2 + 2; }
+        /// The input buffer (16-byte texels): LightClusterGrid::PackGPUInput's, 2 texels of statistics, then
+        /// PackGPUSliceLists' (from SliceBase).
         /// The first statistics texel of the input buffer (references, longest list, dropped, used clusters; then lights
         /// listed). Zero it with the upload.
         static uint64_t GetStatsTexel(const Layout& layout) { return uint64_t(layout.Clusters) * 2 + uint64_t(layout.Lights) * 2; }

@@ -10,6 +10,7 @@
 //   city                 every light, clustered; occlusion culling on (the renderer's defaults)
 //   city-noocclusion     the same without occlusion culling (what it saves)
 //   city-readback        the same with the depth pyramid read back and tested on the CPU (the GPU test off: a mid-frame wait)
+//   city-cpuclusters     the same with the light clusters built on the CPU (the compute pass off: the GL 4.1 path)
 //   city-256             256 lights, clustered (16 x 9 x 24), occlusion culling on
 //   city-256-oneloop     256 lights in a 1 x 1 x 1 grid: every lit pixel loops over all lights that touch the view (what a
 //                        plain forward loop costs; at most 256 a cluster)
@@ -55,6 +56,7 @@ namespace {
         glm::uvec3 Grid;
         bool Readback = false; // occlusion culling's readback path (the GPU test off)
         bool Shadows = false;  // the lamps and neon spots cast shadows (NightCity::CityOptions::Shadows)
+        bool CPUClusters = false; // the light clusters built on the CPU (the "Light cluster build" compute pass off)
     };
 
     struct LargeSceneResult
@@ -145,6 +147,7 @@ int RunLargeSceneBench(int argc, char** argv)
     cases.push_back({ "city", -1, true, clustered });
     cases.push_back({ "city-noocclusion", -1, false, clustered });
     cases.push_back({ "city-readback", -1, true, clustered, true });
+    cases.push_back({ "city-cpuclusters", -1, true, clustered, false, false, true });
     cases.push_back({ "city-256", 256, true, clustered });
     cases.push_back({ "city-256-oneloop", 256, true, { 1, 1, 1 } });
     cases.push_back({ "city-32", 32, true, clustered });
@@ -171,6 +174,7 @@ int RunLargeSceneBench(int argc, char** argv)
         scene->OnRuntimeStart();
         Renderer3D::SetOcclusionCulling(c.Occlusion);
         Renderer3D::SetGPUOcclusion(!c.Readback);
+        Renderer3D::SetGPULightClusters(!c.CPUClusters);
         LightClusterGrid::SetRendererDimensions(c.Grid.x, c.Grid.y, c.Grid.z);
         ViewFrame viewFrame("Large scene benchmark");
         LargeSceneResult r;
@@ -274,6 +278,7 @@ int RunLargeSceneBench(int argc, char** argv)
     }
     Renderer3D::SetOcclusionCulling(true);
     Renderer3D::SetGPUOcclusion(true);
+    Renderer3D::SetGPULightClusters(true);
     LightClusterGrid::SetRendererDimensions(clustered.x, clustered.y, clustered.z);
     if (!json.empty())
     {

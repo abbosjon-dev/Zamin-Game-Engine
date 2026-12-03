@@ -109,6 +109,10 @@ namespace Zamin {
         /// per light its view-space centre and reach squared (float bits) and its candidate range (x0 | x1 << 8 | y0 << 16
         /// | y1 << 24, z0 | z1 << 8; x0 > x1 for none).
         void PackGPUInput(std::vector<glm::uvec4>& out) const;
+        /// Appends each depth slice's candidate lights for the GPU build (so a cluster looks only at the lights whose
+        /// candidate range reaches its slice, not at every light): GetSlices() texels (the slice's first entry and count),
+        /// then the entries (light indices, ascending within a slice: the lists keep the light order), 4 to a texel.
+        void PackGPUSliceLists(std::vector<glm::uvec4>& out) const;
 
         /// The slice a view depth (distance along the view direction) falls into, as the shader computes it:
         /// floor(log(depth) * scale + bias) (perspective) or floor(depth * scale + bias), clamped to the slices.

@@ -89,6 +89,18 @@ jobs:
       - name: Crash and recovery fault injection (SIGKILL mid-save, full disk, corrupt files, game module crashes)
         run: python3 Tests/crash_recovery_test.py --build build --out crash-recovery
 
+      - name: Release package (signed with a throw-away key, update, refusals, rollback) and the clean-machine install
+        run: |
+          python3 Tests/release_package_test.py --build build
+          python3 Tests/release_install_test.py --build build --shots release-install
+
+      - name: Crash Reports window
+        env:
+          ZAMIN_BUILD_DIR: build
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          LP_NUM_THREADS: "2"
+        run: xvfb-run -a -s '-screen 0 1600x1000x24 -nolisten tcp' python3 Tests/crash_reports_editor_test.py --out release-install/editor
+
       - name: Upload soak and crash recovery results
         if: always()
         uses: actions/upload-artifact@v4
@@ -97,6 +109,7 @@ jobs:
           path: |
             soak
             crash-recovery
+            release-install
           if-no-files-found: ignore
 
       - name: World streaming camera tours and editor panel

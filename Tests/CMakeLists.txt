@@ -385,6 +385,29 @@ if(Python3_Interpreter_FOUND)
     endif()
 endif()
 
+# Release packaging (docs/Release.md): the third-party licence bundle; the signed CPack package with update, refusals
+# and rollback (throw-away keys made by the test); the clean-machine install (the repository hidden in a mount
+# namespace, a scrubbed environment, the installed editor's smoke test, an export, a crash, the system requirements);
+# the editor's Crash Reports window with real clicks.
+if(Python3_Interpreter_FOUND)
+    add_test(NAME ThirdPartyLicenses COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/Tests/third_party_licenses_test.py --build ${CMAKE_BINARY_DIR})
+    set_tests_properties(ThirdPartyLicenses PROPERTIES LABELS "release" TIMEOUT 60)
+    if(TARGET ZaminEditor AND TARGET ZaminPlayer)
+        add_test(NAME ReleasePackage COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/Tests/release_package_test.py --build ${CMAKE_BINARY_DIR})
+        set_tests_properties(ReleasePackage PROPERTIES LABELS "release" TIMEOUT 300 RUN_SERIAL TRUE)
+        add_test(NAME ReleaseInstall COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/Tests/release_install_test.py --build ${CMAKE_BINARY_DIR}
+            --shots ${CMAKE_BINARY_DIR}/ReleaseInstall)
+        set_tests_properties(ReleaseInstall PROPERTIES LABELS "release;gui;slow" TIMEOUT 1800 RUN_SERIAL TRUE)
+        find_program(ZAMIN_RELEASE_XVFB_RUN xvfb-run)
+        if(ZAMIN_RELEASE_XVFB_RUN)
+            add_test(NAME CrashReportsEditor COMMAND ${ZAMIN_RELEASE_XVFB_RUN} -a -s "-screen 0 1600x1000x24 -nolisten tcp"
+                ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/Tests/crash_reports_editor_test.py --out ${CMAKE_BINARY_DIR}/CrashReportsEditor)
+            set_tests_properties(CrashReportsEditor PROPERTIES LABELS "release;gui" TIMEOUT 600 RUN_SERIAL TRUE
+                ENVIRONMENT "ZAMIN_BUILD_DIR=${CMAKE_BINARY_DIR}")
+        endif()
+    endif()
+endif()
+
 add_executable(ZaminFoliageRenderTests FoliageRenderTests.cpp)
 target_link_libraries(ZaminFoliageRenderTests PRIVATE Zamin)
 target_include_directories(ZaminFoliageRenderTests PRIVATE ${PROJECT_SOURCE_DIR}/vendor/glad/include)

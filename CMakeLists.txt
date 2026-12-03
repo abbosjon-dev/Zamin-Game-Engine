@@ -85,6 +85,10 @@ if(ZAMIN_BUILD_TESTS)
     add_subdirectory(Tests)
 endif()
 
+# The engine's release package: install rules, the third-party licence bundle, CPack (cmake/Install.cmake). Last, so the
+# manifest step runs after every other install rule.
+include(cmake/Install.cmake)
+
 # The API reference (Doxygen, the root Doxyfile; docs/BuildAndExport.md): cmake --build build --target docs
 # writes <build>/docs/html/index.html and <build>/docs/doxygen-warnings.log. Not part of the default build.
 find_package(Doxygen QUIET OPTIONAL_COMPONENTS dot)

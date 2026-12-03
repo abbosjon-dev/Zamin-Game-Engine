@@ -309,6 +309,7 @@ namespace Zamin {
     }
 
     bool QualitySettings::FromJson(std::string_view text, QualitySettings& out)
+    try
     {
         json j = json::parse(text, nullptr, false);
         if (j.is_discarded() || !j.is_object())
@@ -372,6 +373,12 @@ namespace Zamin {
         }
         out = std::move(result);
         return true;
+    }
+    catch (const std::exception& e)
+    {
+        // A value of the wrong type ("Name": 1280): refused like broken JSON, nothing escapes (FormatFuzzProjectSections).
+        (void)e;
+        return false;
     }
 
     // ------------------------------------------------------------------ runtime

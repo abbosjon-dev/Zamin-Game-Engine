@@ -10,6 +10,7 @@
 #include <cmath>
 #include <format>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace Zamin {
 
@@ -312,9 +313,24 @@ namespace Zamin {
         ordered_json list = ordered_json::parse(text.begin(), text.end(), nullptr, false);
         if (list.is_discarded() || !list.is_array())
             return false;
+        // A number as a pixel coordinate: clamped before the conversion (a huge or fractional value in a hand edited
+        // file must not be undefined behaviour).
+        auto pixel = [](const ordered_json& v) { return (int)std::clamp(std::floor(v.get<double>()), -1048576.0, 1048576.0); };
+        auto real = [](const ordered_json& v) {
+            const double d = v.get<double>();
+            return std::isfinite(d) ? (float)std::clamp(d, -1.0e6, 1.0e6) : 0.0f;
+        };
+        constexpr size_t MaxFrames = 65536; // (SliceGrid makes at most 10 000)
         SpriteSheet sheet;
+        // The names given so far and, per name, the next suffix to try: a file with thousands of frames of one name
+        // stays linear (MakeUniqueName scans the frames for every candidate - fine for the editor's one rename, cubic
+        // here; found by FormatFuzzTileAndSheetSettings).
+        std::unordered_set<std::string> used;
+        std::unordered_map<std::string, int> nextSuffix;
         for (const ordered_json& j : list)
         {
+            if (sheet.Frames.size() >= MaxFrames)
+                break;
             if (!j.is_object())
                 continue;
             auto name = j.find("Name");
@@ -327,18 +343,27 @@ namespace Zamin {
             if (!numbers)
                 continue;
             SpriteFrame f;
-            f.Position = { (*rect)[0].get<int>(), (*rect)[1].get<int>() };
-            f.Size = { (*rect)[2].get<int>(), (*rect)[3].get<int>() };
+            f.Position = { pixel((*rect)[0]), pixel((*rect)[1]) };
+            f.Size = { pixel((*rect)[2]), pixel((*rect)[3]) };
             if (f.Size.x < 1 || f.Size.y < 1)
                 continue;
             if (auto pivot = j.find("Pivot"); pivot != j.end() && pivot->is_array() && pivot->size() == 2 &&
                 (*pivot)[0].is_number() && (*pivot)[1].is_number())
-                f.Pivot = { (*pivot)[0].get<float>(), (*pivot)[1].get<float>() };
+                f.Pivot = { real((*pivot)[0]), real((*pivot)[1]) };
             if (auto border = j.find("Border"); border != j.end() && border->is_array() && border->size() == 4 &&
                 std::all_of(border->begin(), border->end(), [](const ordered_json& v) { return v.is_number(); }))
-                f.Border = glm::max(glm::vec4((*border)[0].get<float>(), (*border)[1].get<float>(),
-                                              (*border)[2].get<float>(), (*border)[3].get<float>()), glm::vec4(0.0f));
-            f.Name = sheet.MakeUniqueName(name->get<std::string>());
+                f.Border = glm::max(glm::vec4(real((*border)[0]), real((*border)[1]), real((*border)[2]), real((*border)[3])), glm::vec4(0.0f));
+            const std::string base = name->get<std::string>();
+            std::string unique = base;
+            if (used.contains(unique))
+            {
+                int& n = nextSuffix[base];
+                do
+                    unique = std::format("{}_{}", base, ++n);
+                while (used.contains(unique));
+            }
+            used.insert(unique);
+            f.Name = std::move(unique);
             sheet.Frames.push_back(std::move(f));
         }
         out = std::move(sheet);

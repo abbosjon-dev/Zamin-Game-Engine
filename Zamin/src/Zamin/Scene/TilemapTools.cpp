@@ -11,6 +11,7 @@
 #include <bit>
 #include <deque>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace Zamin {
 
@@ -174,13 +175,31 @@ namespace Zamin {
         if (list.is_discarded() || !list.is_array())
             return false;
         AutoTileSet set;
+        // The names given so far and, per name, the next number to try: thousands of rules of one name stay linear
+        // (MakeUniqueName scans every rule for each candidate; found by FormatFuzzTileAndSheetSettings).
+        std::unordered_set<std::string> used;
+        std::unordered_map<std::string, int> nextNumber;
+        constexpr size_t MaxRules = 4096;
         for (const ordered_json& j : list)
         {
+            if (set.Rules.size() >= MaxRules)
+                break;
             if (!j.is_object())
                 continue;
             AutoTileRule rule;
             std::string name = j.contains("Name") && j["Name"].is_string() ? j["Name"].get<std::string>() : std::string();
-            rule.Name = set.MakeUniqueName(name);
+            if (name.empty())
+                name = "Ground";
+            std::string unique = name;
+            if (used.contains(unique))
+            {
+                int& n = nextNumber.try_emplace(name, 1).first->second;
+                do
+                    unique = name + " " + std::to_string(++n);
+                while (used.contains(unique));
+            }
+            used.insert(unique);
+            rule.Name = std::move(unique);
             std::string mode = j.contains("Mode") && j["Mode"].is_string() ? j["Mode"].get<std::string>() : std::string();
             rule.Mode = mode == "Blob8" ? AutoTileMode::Blob8 : AutoTileMode::Edges4;
             if (auto tiles = j.find("Tiles"); tiles != j.end() && tiles->is_array())

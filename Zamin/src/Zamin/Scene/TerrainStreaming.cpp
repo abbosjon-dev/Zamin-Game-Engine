@@ -153,6 +153,22 @@ namespace Zamin {
                 s.Foliage.Sanitize();
             }
             if (j.contains("FoliageCounts") && j["FoliageCounts"].is_array()) s.FoliageCounts = j["FoliageCounts"].get<std::vector<uint32_t>>();
+            // A number too large for a float (1e300 in a hand edited file) reads as infinity and would be written back as
+            // null - a file that no longer loads (FormatFuzzTerrainTileSet): the layers' and the tint's values are kept
+            // finite and in range.
+            auto finite = [](float v, float fallback, float lo, float hi) { return std::isfinite(v) ? std::clamp(v, lo, hi) : fallback; };
+            for (TerrainLayer& layer : s.Layers)
+            {
+                for (int c = 0; c < 3; c++)
+                    layer.Color[c] = finite(layer.Color[c], 0.5f, 0.0f, 1000.0f);
+                layer.Tiling = finite(layer.Tiling, 0.25f, -10000.0f, 10000.0f);
+                layer.Roughness = finite(layer.Roughness, 0.95f, 0.0f, 1.0f);
+                layer.Metallic = finite(layer.Metallic, 0.0f, 0.0f, 1.0f);
+                layer.Occlusion = finite(layer.Occlusion, 1.0f, 0.0f, 1.0f);
+                layer.NormalStrength = finite(layer.NormalStrength, 1.0f, -100.0f, 100.0f);
+            }
+            for (int c = 0; c < 4; c++)
+                s.FoliageTint[c] = finite(s.FoliageTint[c], 1.0f, 0.0f, 1000.0f);
             if (std::string problem = s.Validate(); !problem.empty()) throw std::runtime_error(problem);
             if (s.FoliageCounts.empty()) s.FoliageCounts.assign(s.TileCount(), 0);
             out = std::move(s);

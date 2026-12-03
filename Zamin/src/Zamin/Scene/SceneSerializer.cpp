@@ -60,7 +60,14 @@ namespace Zamin {
             return fallback;
         V v;
         for (int i = 0; i < V::length(); i++)
-            v[i] = j[key][i].get<float>();
+        {
+            // (A number too large for a float keeps the fallback: written back it would be null, a file that no longer
+            // loads - FormatFuzzParticlePreset. A value that is not a number still throws: the caller refuses it.)
+            const float value = j[key][i].get<float>();
+            if (!std::isfinite(value))
+                return fallback;
+            v[i] = value;
+        }
         return v;
     }
 
@@ -364,6 +371,18 @@ namespace Zamin {
     {
         auto it = j.find(key);
         return it != j.end() && it->is_number() && std::isfinite(it->get<float>()) ? it->get<float>() : fallback;
+    }
+
+    // A float that must be a number when it is there (anything else throws: the caller refuses the component / preset)
+    // and is kept finite: one too large for a float (3.5e38) keeps the fallback, else it would be written back as null
+    // and the file would no longer load (FormatFuzzParticlePreset).
+    static float FiniteNumber(const json& j, const char* key, float fallback)
+    {
+        auto it = j.find(key);
+        if (it == j.end())
+            return fallback;
+        const float value = it->get<float>();
+        return std::isfinite(value) ? value : fallback;
     }
 
     // [{ "Time", "Value", "Interpolation"[, "Tangent"[, "In", "Out"]] }] - the keys of the animation clips, one value.
@@ -887,11 +906,11 @@ namespace Zamin {
         c.Playing = c.PlayOnStart;
         c.Looping = j.value("Looping", true);
         c.PlayInEditor = j.value("PlayInEditor", true);
-        c.EmissionRate = j.value("EmissionRate", 30.0f);
+        c.EmissionRate = FiniteNumber(j, "EmissionRate", 30.0f);
         c.Burst = j.value("Burst", 0);
         c.MaxParticles = j.value("MaxParticles", 1000);
         c.Shape = (PS::EmitterShape)std::clamp(j.value("Shape", 0), 0, (int)PS::EmitterShape::Mesh);
-        c.ShapeRadius = j.value("ShapeRadius", 0.5f);
+        c.ShapeRadius = FiniteNumber(j, "ShapeRadius", 0.5f);
         c.ShapeExtents = Vec(j, "ShapeExtents", glm::vec3(0.5f));
         c.ShapeThickness = std::clamp(Number(j, "ShapeThickness", 1.0f), 0.0f, 1.0f);
         c.AlignToShape = j.value("AlignToShape", false);
@@ -907,19 +926,19 @@ namespace Zamin {
         c.MeshMode = EnumFromJson(j, "MeshMode", s_MeshEmitModes, c.MeshMode);
         c.MeshAlongNormal = j.value("MeshAlongNormal", true);
         c.MeshNormalOffset = Number(j, "MeshNormalOffset", 0.0f);
-        c.LifetimeMin = j.value("LifetimeMin", 0.8f);
-        c.LifetimeMax = j.value("LifetimeMax", 1.6f);
-        c.SpeedMin = j.value("SpeedMin", 1.0f);
-        c.SpeedMax = j.value("SpeedMax", 3.0f);
+        c.LifetimeMin = FiniteNumber(j, "LifetimeMin", 0.8f);
+        c.LifetimeMax = FiniteNumber(j, "LifetimeMax", 1.6f);
+        c.SpeedMin = FiniteNumber(j, "SpeedMin", 1.0f);
+        c.SpeedMax = FiniteNumber(j, "SpeedMax", 3.0f);
         c.Direction = Vec(j, "Direction", glm::vec3(0, 1, 0));
-        c.Spread = j.value("Spread", 25.0f);
+        c.Spread = FiniteNumber(j, "Spread", 25.0f);
         c.Gravity = Vec(j, "Gravity", glm::vec3(0.0f));
-        c.Drag = j.value("Drag", 0.0f);
-        c.AngularVelocityMax = j.value("AngularVelocityMax", 0.0f);
+        c.Drag = FiniteNumber(j, "Drag", 0.0f);
+        c.AngularVelocityMax = FiniteNumber(j, "AngularVelocityMax", 0.0f);
         c.StartColor = Vec(j, "StartColor", c.StartColor);
         c.EndColor = Vec(j, "EndColor", c.EndColor);
-        c.StartSize = j.value("StartSize", 0.35f);
-        c.EndSize = j.value("EndSize", 0.05f);
+        c.StartSize = FiniteNumber(j, "StartSize", 0.35f);
+        c.EndSize = FiniteNumber(j, "EndSize", 0.05f);
         c.RenderAsCircle = j.value("RenderAsCircle", true);
         c.Additive = j.value("Additive", true);
         c.Billboard = j.value("Billboard", true);

@@ -42,6 +42,7 @@ namespace Zamin {
     }
 
     bool SpriteClipSerializer::DeserializeFromString(const std::string& text, SpriteClip& out, std::string* error)
+    try
     {
         json j = json::parse(text, nullptr, false);
         if (j.is_discarded() || !j.is_object())
@@ -95,6 +96,13 @@ namespace Zamin {
         clip.SortEvents();
         out = std::move(clip);
         return true;
+    }
+    catch (const std::exception& e)
+    {
+        // A value of the wrong type: the clip is refused, nothing escapes (FormatFuzzSpriteClip).
+        if (error)
+            *error = std::string("the clip has a value of the wrong type (") + e.what() + ")";
+        return false;
     }
 
     bool SpriteClipSerializer::Serialize(const SpriteClip& clip, const fs::path& path)

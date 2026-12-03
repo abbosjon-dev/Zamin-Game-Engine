@@ -234,6 +234,7 @@ namespace Zamin {
     }
 
     bool MaterialSerializer::DeserializeFromString(const std::string& text, MaterialData& out, std::string* error, ReadNotes* notesOut)
+    try
     {
         ReadNotes localNotes;
         ReadNotes& notes = notesOut ? *notesOut : localNotes;
@@ -297,6 +298,14 @@ namespace Zamin {
             LogNotes(notes, {});
         out = d;
         return true;
+    }
+    catch (const std::exception& e)
+    {
+        // A value of the wrong type (a hand edited file: "Metallic": "high"): the file is refused, nothing escapes
+        // (FormatFuzzMaterial).
+        if (error)
+            *error = std::string("the material file has a value of the wrong type (") + e.what() + ")";
+        return false;
     }
 
     bool MaterialSerializer::Serialize(const MaterialData& data, const fs::path& path)

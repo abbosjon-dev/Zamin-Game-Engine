@@ -253,6 +253,7 @@ namespace Zamin::Release {
     }
 
     bool ApplyKeyRotation(TrustStore& store, const json& file, bool persist, std::string& message)
+    try
     {
         json statement;
         std::string signer, error;
@@ -305,8 +306,15 @@ namespace Zamin::Release {
         message = "trusted the new key " + r.NewKeyId + " (introduced by " + r.OldKeyId + (r.Reason.empty() ? "" : ": " + r.Reason) + ")";
         return true;
     }
+    catch (const std::exception& e)
+    {
+        // (A statement of the right shape but wrong value types - a feed from anyone can carry one: FormatFuzzReleaseTrust.)
+        message = std::string("key rotation refused: a damaged statement (") + e.what() + ")";
+        return false;
+    }
 
     bool ApplyRevocationList(TrustStore& store, const json& file, bool persist, std::string& message)
+    try
     {
         json statement;
         std::string signer, error;
@@ -350,5 +358,9 @@ namespace Zamin::Release {
             message += (i ? ", " : "revoked ") + added[i];
         return true;
     }
-
+    catch (const std::exception& e)
+    {
+        message = std::string("revocation list refused: a damaged statement (") + e.what() + ")";
+        return false;
+    }
 }

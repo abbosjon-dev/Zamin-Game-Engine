@@ -259,7 +259,7 @@ namespace Zamin {
                 ImGui::TextDisabled("Engine %s", build.EngineVersion.c_str());
                 ImGui::PushTextWrapPos(0.0f);
                 ImGui::TextDisabled(compact ? "Not installed with zamin-release: versions are not managed here."
-                                            : "This editor does not run from a zamin-release install root (a build folder, the .deb or the "
+                                            : "This editor does not run from a zamin-release install root (a build folder, the Debian package or the "
                                               "AppImage): there are no versions to switch between here. See docs/Release.md.");
                 ImGui::PopTextWrapPos();
                 GraphLayout::PopScope();

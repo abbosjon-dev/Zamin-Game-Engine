@@ -117,6 +117,25 @@ paths are compared bit for bit with the single-threaded result.
    empty sets, the per-frame source comparison in `FoliageTools::Prepare` for very large components, and a physical GPU
    measurement ([Benchmarks.md](Benchmarks.md#dense-packed-foliage-zaminbench---foliage)).
 
+## 5a. The reference scenes' frame-time gate (P8, 2026-12-03)
+
+`Tests/frame_time_gate.py` (ctest `FrameTimeGate`, Release) measures five reference scenes: LanternKeeper.Orchards,
+BeaconPass.Pass, Brookside2D, Brookside3D and NightCity. Each one runs at 640x360 on a fixed game clock, three times.
+The gate takes the median of p50 / p95 / p99, the slowest frame and the hitches (frames over 2x / 4x the median), and
+compares them with `Tests/Baselines/frametime-release.json`. Two things show here:
+- **the baseline numbers:** p50 from 10.8 ms (Brookside2D) to 92.9 ms (Beacon Pass);
+- **why the tolerances are set as they are on llvmpipe:** see [QualityGate.md](QualityGate.md#stable-frame-time).
+
+**Beacon Pass's intermittent UI text draw (open).** In about two of three runs one frame takes 0.5-1.4 s after a
+pickup. The slowest frame's profile has finer scopes in the 2D / UI pass now (`2D draws`, `2D batches`, `UI layout`,
+`UI text`, `UI batches`, `Font atlas (new size)`, `UI image load`), and they put the time inside one text batch's
+`glDrawElements`, in the driver:
+- it is not a font atlas bake (unlike item 3 above);
+- it is not the text layout or the vertex upload.
+
+A shader variant compiled by llvmpipe for a new texture / sampler state is suspected but not proven. A physical GPU
+has not been measured.
+
 ## 6. Measuring it yourself
 
 ```bash

@@ -5,6 +5,24 @@ the end of the M22 "Quality and tests" milestone (sanitizers, coverage, formatti
 actually measured on this computer (4 vCPU, 15 GB RAM, Ubuntu 24.04, GCC 13.3, Clang 18.1, Mesa llvmpipe - no GPU).
 The tests and how to run them: [Testing.md](Testing.md); performance: [Performance.md](Performance.md).
 
+## The final quality gate (P8, 2026-12-03)
+
+The P8 gates are described, with their results, in [QualityGate.md](QualityGate.md):
+- **Long sessions:** `Tests/soak.py --gate` runs the slices, Brookside2D / 3D and Night City in the player and in the
+  editor. The editor session opens every panel, edits with undo / redo, uses Play / Stop with clicks, saves, reopens
+  the saved scene and switches scenes. The GL objects are judged by kind and the entities per scene. The 26-minute long
+  run (12 minutes a scenario) passed 10 of 10; ctest `SoakGate` is the short run.
+- **Leak checks:** LSan / ASan on all unit tests, the smoke runs, the editor smoke test and 4-minute player sessions of
+  Lantern Keeper, Night City and Beacon Pass. No leak in Zamin's code; a test use-after-free and a sanitizer-only test
+  assumption were fixed, and one more Mesa llvmpipe driver retention was suppressed with its evidence.
+- **File format fuzzing:** 33 formats in `FormatFuzz<Format>` and ctest `FormatFuzz`, with `Tests/fuzz.py` as the
+  long mode (a 49-minute ASan run: 7.57 million inputs). The reader bugs found are fixed: JSON nested 100 000 deep
+  crashed 13 readers (every JSON read now refuses more than 512 levels), a cubic hang, exceptions escaping readers
+  (one before a signature check), and infinities written back as `null`.
+- **The reference scenes' frame time:** `Tests/frame_time_gate.py` and ctest `FrameTimeGate` (Release), against
+  `Tests/Baselines/frametime-release.json`, with the thresholds explained for llvmpipe. It found an intermittent
+  ~1 s UI text draw in Beacon Pass, inside the driver.
+
 ## Long sessions and crash recovery (2026-11-29)
 
 The "Product quality" row of the roadmap ([TASKS.md](TASKS.md)): long sessions and crash / recovery measured on this

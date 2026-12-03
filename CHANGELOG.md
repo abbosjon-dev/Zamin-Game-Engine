@@ -15,6 +15,17 @@ milestone starts, add a section for it ([CONTRIBUTING.md](CONTRIBUTING.md#9-the-
 
 2026-11-08 · tasks 481–500 · from `670faf9` on (the newest milestone)
 
+- **Final quality gate v1 - P8** (2026-12-03, [docs/QualityGate.md](docs/QualityGate.md), measured on llvmpipe): long
+  sessions - `Tests/soak.py --gate` runs the slices, Brookside2D / 3D and Night City in the player and in the editor
+  (every window, undo / redo, Play / Stop with real clicks, save and reopen, scene switches), RSS / heap / GL objects by
+  kind / descriptors / threads / entities judged by slope; ctest `SoakGate` (short) and a 26-minute long run (10 of 10
+  passed); leak checks - ASan + LSan on all unit tests, the smoke runs, the editor smoke test and ASan player sessions,
+  no leak in Zamin's code; fuzzing - 33 `FormatFuzz<Format>` tests with a corpus, ctest `FormatFuzz` and
+  `Tests/fuzz.py` (a 49-minute ASan run of 7.57 million inputs); JSON nested deeper than 512 levels is refused by every
+  reader (`ParseJson`, `Zamin/Core/JsonParse.h`: 100 000 levels crashed 13 readers) and the hang / exception /
+  non-finite write-back bugs it found are fixed; frame time - `Tests/frame_time_gate.py` and ctest `FrameTimeGate`
+  (Release): p50 / p95 / p99, the slowest frame and hitches of five reference scenes against
+  `Tests/Baselines/frametime-release.json`; finer 2D / UI profile scopes.
 - **Release v2 - P7, Linux** (2026-12-03, [docs/Release.md](docs/Release.md#distribution-formats)): a `.deb` (CPack;
   `/opt/zamin` with `/usr/bin` links, Depends measured from the binaries, a desktop entry, icons and a `.zproject` MIME
   type so a double-click opens the editor; lintian clean) and an AppImage (appimagetool, runtime + mksquashfs, or the

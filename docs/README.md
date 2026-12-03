@@ -83,6 +83,7 @@ The API reference (Doxygen, from the comments in the headers): `cmake --build bu
 |---|---|
 | [Testing.md](Testing.md) | All the tests and when to run them, the regression tests, CI, the unit test catalog |
 | [Quality.md](Quality.md) | The quality report: the measured results of tests, sanitizers, coverage, warnings, formatting and benchmarks |
+| [QualityGate.md](QualityGate.md) | The final quality gate (P8): long sessions, leak checks, file format fuzzing, the reference scenes' frame-time gate, and the reasons for its thresholds on llvmpipe |
 | [Coverage.md](Coverage.md) | Code coverage (gcov): the build, the report, the results by module |
 | [Benchmarks.md](Benchmarks.md) | The benchmark programs and the Release baselines, comparing |
 | [Performance.md](Performance.md) | The performance report: the heaviest spots from profiler recordings, what M25 fixed, the remaining limits |

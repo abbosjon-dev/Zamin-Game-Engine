@@ -24,6 +24,7 @@ scripts. Numbers and measured results: [Quality.md](Quality.md).
 | Networking (transport, session, RPCs, graph networking nodes, NetArena) | `./build/bin/ZaminTests --filter Net`, `ctest --test-dir build -R 'NetworkIntegration|BenchNetSmoke|SampleNetArena'`, `xvfb-run -a -s '-screen 0 1600x1000x24 -nolisten tcp' python3 Tests/network_editor_test.py` | ~1 s, ~1 minute, ~2 minutes |
 | Plugins (manifests, load / unload / reload, crash isolation, the Plugins window, export) | `./build/bin/ZaminTests --filter Plugin`, `ctest --test-dir build -R PluginSystem`, `xvfb-run -a -s '-screen 0 1600x1000x24 -nolisten tcp' python3 Tests/plugin_editor_test.py` | ~1 s, ~20 s, ~3 minutes |
 | Long sessions (leaks, growth, crashes over time), saving, autosave, crash handling | `python3 Tests/soak.py` (ctest `Soak`; `--profile long` for 60 minutes a scenario), `python3 Tests/crash_recovery_test.py` (ctest `CrashRecovery`) | ~8 minutes, ~5 minutes |
+| The final quality gate: long sessions on the slices and samples, leak checks, file format fuzzing, the reference scenes' frame times | `ctest --test-dir build -R 'SoakGate|FormatFuzz'`, `python3 Tests/fuzz.py --seconds 60` (long fuzz), `ZAMIN_SOAK_MINUTES=12 python3 Tests/soak.py --gate --jobs 5` (long soak), `ctest --test-dir build-release -R FrameTimeGate` ([QualityGate.md](QualityGate.md)) | ~13 minutes, ~2 minutes, ~35 minutes, ~30 minutes, ~13 minutes (Release) |
 | Release packaging, signing, update / rollback, update feeds, key rotation / revocation, .deb / AppImage, the crash folder, the Crash Reports and engine versions UI | `./build/bin/ZaminTests --filter 'Release*,Crash*'`, `ctest --test-dir build -L release` (`ThirdPartyLicenses`, `ReleaseUpdate`, `ReleaseKeys`, `ReleasePackage`, `ReleaseInstall`, `CrashReportsEditor`, `EngineVersionsEditor`, `ReleaseAppImage`, `ReleaseDeb`; [Release.md](Release.md#9-tests)) | ~10 s, ~10 minutes |
 | Documentation, a component, the script API or a player option | `Tests/docs_check.py` (after a component change first `Tests/docs_components.py --update docs/Components.md`), `Tests/docs_snippets.py` | ~1 s, ~5 s |
 | Content authoring: import settings, materials, atlases, the cook, asset undo | `ctest --test-dir build -R ContentRoundtrip` (`python3 Tests/content_roundtrip_test.py --sample Brookside3D`), `xvfb-run -a -s '-screen 0 1600x1000x24 -nolisten tcp' python3 Tests/content_editor_test.py` | ~1.5 minutes, ~1 minute |
@@ -313,11 +314,13 @@ with the thresholds in [Quality.md](Quality.md#long-sessions-and-crash-recovery-
 | `player` | LanternKeeper and BeaconPass in their attract loops (`ZAMIN_DEMO=1`: menu, levels, victory, menu - scene changes, shrine / checkpoint saves, the hero's transfer document saved and loaded), Breakout's C++ bot |
 | `editor` | `ZAMIN_EDITOR_SOAK=<seconds>` on copies of Showcase3D and WorldWorkshop3D: windows opened and closed, edits with undo / redo, Play / Stop, the toolbar's Play and Stop buttons clicked by the test (xdotool at the rectangle the layout file `ZAMIN_EDITOR_VISUAL_LAYOUT` gives, following the `soak/phase` value), the C++ module hot reloaded, an image reimported, every world cell unloaded and loaded, prefab mode, the code editor, a visual graph, another scene opened and back, a save and an autosave - every cycle |
 | `net` | NetArena: a dedicated server and two headless bot clients through the link conditioner; client B is restarted again and again (SIGKILL and SIGTERM in turn) with its session file |
+| `--gate` | the quality gate's set ([QualityGate.md](QualityGate.md#long-sessions)): the player on LanternKeeper, BeaconPass (demo pilots), Brookside2D, Brookside3D and Night City (scripted keys O, L, B, H, Space sent with xdotool), the editor on the same five projects (every window and panel opened and closed, edits with undo / redo, Play / Stop with clicks, save, the scene reloaded from disk and compared, scene switches) - also GL objects by kind and entities per scene are judged |
 
 `python3 Tests/soak.py` - every mode, the short profile (about 10 minutes); `--profile long` (60 minutes a scenario),
 `--minutes N`, `--only player,editor,net`, `--games`, `--projects`, `--parallel` (the modes at the same time),
-`--out DIR` (default `build/Soak`: the samples as JSON lines, the logs, `soak.json`, `summary.md` and, with matplotlib,
-a plot per scenario). The editor's soak alone: `ZAMIN_EDITOR_SOAK=600 ZAMIN_MAX_FRAMES=100000000 ZaminEditor <project>`
+`--jobs N` (up to N scenarios at once, each editor on an X server of its own), `--editor-minutes`, `--out DIR` (default
+`build/Soak`: the samples as JSON lines, the logs, `soak.json`, `summary.md` and, with matplotlib, a plot per scenario).
+`ZAMIN_SOAK_MINUTES=<n>` overrides `--minutes` (the long run of ctest `SoakGate`). The editor's soak alone: `ZAMIN_EDITOR_SOAK=600 ZAMIN_MAX_FRAMES=100000000 ZaminEditor <project>`
 (`ZAMIN_EDITOR_SOAK_STEPS=edit,save` keeps only those steps, `ZAMIN_EDITOR_SOAK_EXTERNAL=1` waits for the clicks).
 Any program closes itself after `ZAMIN_MAX_SECONDS=<s>` of wall time.
 
@@ -437,6 +440,9 @@ itself: the lines that would change in the whole code base must not exceed 3.5 %
 | `NetworkIntegration` | `network;slow` | `Tests/network_integration_test.py`: a dedicated server and two headless bot clients of NetArena as separate processes through the link conditioner (50 ± 10 ms each way, 5% loss): the lobby loads the arena on every side, rounds change the scene again, one client killed after the change and resumed into it, lag-compensated hits; state agreement, RPC effects, RTT, bandwidth, scene load and rewind times (`build/NetworkIntegration/summary.json`) ([Networking.md](Networking.md#tests)) |
 | `PluginSystem` | `sdk;plugins` | `Tests/PluginLoadTests.cpp` (`ZaminPluginTests`): real plugin libraries in a temporary project - dependency order, a crashing and a throwing startup, ABI / missing / too old dependency refusals, a name clash that keeps the owner's registration, unload with dependents (data kept, everything unregistered), 100 load / reload / unload rounds (run it in an AddressSanitizer build too), a rebuilt library picked up by Reload, strip, enable / disable, the runtime host, the export and the exported game in `ZaminPlayer --headless` ([Plugins.md](Plugins.md#8-tests)) |
 | `Soak` | `soak;gui;slow` | `Tests/soak.py` (short profile, ~10 minutes; section 5b) - `build/Soak` |
+| `SoakGate` | `soak;gui;slow` | `Tests/soak.py --gate --minutes 1 --parallel` (~13 minutes): the quality gate's long-session set, short; `ZAMIN_SOAK_MINUTES=12` for the long run ([QualityGate.md](QualityGate.md#long-sessions)) - `build/SoakGate` |
+| `FormatFuzz` | `fuzz` | `ZaminTests --filter 'FormatFuzz*'` with 2 500 inputs a format (~2 minutes): every file format the engine reads, seeded ([QualityGate.md](QualityGate.md#fuzzing-the-file-formats)); the long mode is `Tests/fuzz.py` |
+| `FrameTimeGate` | `perf;gui;slow` | only in a Release build tree: `Tests/frame_time_gate.py --compare Tests/Baselines/frametime-release.json` (~13 minutes) - the reference scenes' p50 / p95 / p99, slowest frame and hitches against the baseline ([QualityGate.md](QualityGate.md#stable-frame-time)) - `build-release/FrameTimeGate` |
 | `CrashRecovery` | `crash;gui;slow` | `Tests/crash_recovery_test.py` (section 5c) - `build/CrashRecovery` |
 | `ThirdPartyLicenses` | `release` | `Tests/third_party_licenses_test.py`: every dependency, vendor folder, libsodium and font has a licence entry whose text is in `THIRD_PARTY_LICENSES` ([Release.md](Release.md#third-party-licences)) |
 | `ReleasePackage` | `release` | `Tests/release_package_test.py`: the CPack package signed with a throw-away key; verify, install, update, refused tampered / unsigned / untrusted / symlinked packages, a broken update rolled back by itself, explicit rollback ([Release.md](Release.md#9-tests)) |
@@ -497,6 +503,7 @@ back: with the fix removed the test fails.
 | `DestroyEntityReentrant` | destroying from inside `OnDestroy` worked with a stale pointer | regression |
 | `EntitySetPartialLoad`, `SceneSalvage` | one broken record lost the whole scene; a file cut off in the middle of a write | broken files |
 | `SerializationFuzz` | random / broken JSON (infinite floats - `Tests/Fixtures/Fuzz`) does not crash the loader | the fuzz test |
+| `FormatFuzz<Format>` (33) | every other file format: wrong value types, numbers beyond a float, thousands of frames of one name, deep or huge documents - no escaped exception, no hang, an accepted file reads back (`Tests/Fixtures/FuzzCorpus`) | the fuzz test, the corpus replay |
 | `SceneSaveDeterministic`, `SceneCopyIsIndependent` | the scene file is the same on every save; the Play copy does not affect the original scene | regression |
 | `MemoryStatsProcess` | Clang optimized away the memory allocated by the test (a volatile write) | the Clang Release build |
 | `CrashHandlerReports` | the backtrace guessed frame 0 - wrong in a sanitizer build | the sanitizer build |
@@ -511,7 +518,7 @@ tab (found by code coverage).
 The section name is the section heading in `Tests/ZaminTests.cpp` (a code comment, in English).
 
 <!-- test-catalog:begin -->
-_Generated by `Tests/test_catalog.py --update docs/Testing.md`: 1570 unit tests, 174 sections (in the order of the files of the `ZaminTests` target). To run one test: `./build/bin/ZaminTests <Name>`._
+_Generated by `Tests/test_catalog.py --update docs/Testing.md`: 1571 unit tests, 175 sections (in the order of the files of the `ZaminTests` target). To run one test: `./build/bin/ZaminTests <Name>`._
 
 | # | Section | Tests | Names |
 |---|---|---|---|
@@ -688,7 +695,8 @@ _Generated by `Tests/test_catalog.py --update docs/Testing.md`: 1570 unit tests,
 | 171 | P7 release: install, update, rollback | 1 | `ReleaseInstallUpdateRollback` |
 | 172 | P7 release: the crash folder and the opt-in upload hook | 2 | `CrashFolderReportsWithBuildIdAndRegisters`, `CrashUploadIsOptInWithLocalSink` |
 | 173 | P7 v2: key rotation / revocation, update feeds | 2 | `ReleaseKeyRotationAndRevocation`, `ReleaseUpdateFeedFromFile` |
-| 174 | M16 Editor II | 16 | `ConsoleFilterAndCollapse`, `GameViewResolutionLayout`, `EditorPreferencesSettings`, `ShortcutRegistryLookup`, `KeyChordAtPress`, `RecentFilesMRU`, `EditorAutosaveRecovery`, `UndoHistoryNamingAndJumps`, `EditorLayoutLibraryFiles`, `SceneViewAxesAndCamera`, `EntityLabelsLayoutAndFade`, `SceneStatisticsCounting`, `ExternalEditorCommands`, `CompilerOutputParsing`, `IdleThrottleDecision`, `EditorIIPureLogic` |
+| 174 | FormatFuzzTests.cpp | 1 | `JsonParseRefusesDeepNesting` |
+| 175 | M16 Editor II | 16 | `ConsoleFilterAndCollapse`, `GameViewResolutionLayout`, `EditorPreferencesSettings`, `ShortcutRegistryLookup`, `KeyChordAtPress`, `RecentFilesMRU`, `EditorAutosaveRecovery`, `UndoHistoryNamingAndJumps`, `EditorLayoutLibraryFiles`, `SceneViewAxesAndCamera`, `EntityLabelsLayoutAndFade`, `SceneStatisticsCounting`, `ExternalEditorCommands`, `CompilerOutputParsing`, `IdleThrottleDecision`, `EditorIIPureLogic` |
 <!-- test-catalog:end -->
 
 

@@ -909,6 +909,33 @@ TEST(ParticleCurvesAndSize)
     }
 }
 
+TEST(ParticlePreviousPositionForMotionVectors)
+{
+    // Temporal AA's particle motion vectors: each step counts and leaves every particle's PreviousPosition where it
+    // was before it; a paused system does not step (its particles keep no motion).
+    ParticleSystemComponent ps;
+    ps.Space = ParticleSystemComponent::SimulationSpace::World;
+    ps.Playing = false;
+    Particle p;
+    p.Lifetime = p.Life = 10.0f;
+    p.Position = { 1.0f, 0.0f, 0.0f };
+    p.Velocity = { 0.0f, 2.0f, 0.0f };
+    ps.Particles = { p };
+    const uint64_t steps = ps.SimulationSteps;
+    ParticleSimulation::Integrate(ps, glm::mat4(1.0f), 0.5f);
+    CHECK(ps.SimulationSteps == steps + 1);
+    CHECK(ps.Particles[0].PreviousPosition == glm::vec3(1.0f, 0.0f, 0.0f));
+    CHECK_NEAR(ps.Particles[0].Position.y, 1.0f, 1e-4f);
+    const glm::vec3 now = ps.Particles[0].Position;
+    ParticleSimulation::Update(ps, glm::mat4(1.0f), 0.5f, false);
+    CHECK(ps.SimulationSteps == steps + 2);
+    CHECK(ps.Particles[0].PreviousPosition == now);
+    ps.Paused = true;
+    const glm::vec3 last = ps.Particles[0].Position;
+    ParticleSimulation::Update(ps, glm::mat4(1.0f), 0.5f, false);
+    CHECK(ps.SimulationSteps == steps + 2 && ps.Particles[0].Position == last);
+}
+
 TEST(ParticleVelocityOverLifetime)
 {
     auto run = [](ParticleSystemComponent& ps, const glm::mat4& emitter, int steps) {

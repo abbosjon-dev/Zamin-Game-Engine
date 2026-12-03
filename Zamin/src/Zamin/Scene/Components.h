@@ -2238,6 +2238,7 @@ namespace Zamin {
         bool BurstDone = false;
         uint32_t RandomState = 0x9E3779B9u;
         float Time = 0.0f;                    ///< seconds simulated since it started (noise, trails)
+        uint64_t SimulationSteps = 0;         ///< steps simulated (each particle's PreviousPosition is from before the last)
         float PlayTime = 0.0f;                ///< seconds it has played (emitted) since it started, StartDelay included
         bool Prewarmed = false;
         bool Finished = false;                ///< a non-looping system that played its cycle and emptied (once)

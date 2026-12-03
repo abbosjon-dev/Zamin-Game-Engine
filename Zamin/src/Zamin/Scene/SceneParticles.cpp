@@ -17,6 +17,8 @@
 #include "Zamin/Renderer/Renderer2D.h"
 #include "Zamin/Renderer/Renderer3D.h"
 #include "Zamin/Renderer/SpriteSheet.h"
+#include "Zamin/Renderer/SurfaceMotion.h"
+#include "Zamin/Renderer/TemporalAA.h"
 #include "Zamin/Scene/Components.h"
 #include "Zamin/Scene/Entity.h"
 #include "Zamin/Scene/ParticleSystem.h"
@@ -673,6 +675,9 @@ namespace Zamin {
         auto worldVelocity = [&](const Particle& p) { return world ? p.Velocity : glm::vec3(space * glm::vec4(p.Velocity, 0.0f)); };
         // Weather at the camera: what passes right by the lens fades out (not drawn when gone).
         const bool nearFade = perspective && ps.FollowCamera.Enabled && ps.FollowActive && ps.FollowCamera.NearFade > 0.0f;
+        // Temporal AA's motion vectors (SurfaceMotion): where each particle's centre was before the last step.
+        const glm::mat4* previousSpace = SurfaceMotion::GetParticleSpace();
+        auto previousWorld = [&](const Particle& p) { return world ? p.PreviousPosition : glm::vec3(*previousSpace * glm::vec4(p.PreviousPosition, 1.0f)); };
 
         // Billboards (3D): GPU instances, one draw call for the system. The 2D ones (flat quads in
         // the sprites' plane) stay in the 2D batch with the sprites.
@@ -703,6 +708,35 @@ namespace Zamin {
                     instance.Size *= f.Fit;
                     instance.UVRect = glm::vec4(f.UVMin, f.UVMax);
                 }
+                if (previousSpace && instance.Color.a >= TemporalAA::SurfaceMotionAlpha)
+                {
+                    // The quad as the instanced shader places it, and the same quad around where the centre was.
+                    const glm::vec3 shift = previousWorld(p) - instance.Position;
+                    if (shift != glm::vec3(0.0f))
+                    {
+                        SurfaceMotion::Quad q;
+                        const float c = std::cos(instance.Rotation), sn = std::sin(instance.Rotation);
+                        static constexpr glm::vec2 corners[4] = { { -0.5f, -0.5f }, { 0.5f, -0.5f }, { 0.5f, 0.5f }, { -0.5f, 0.5f } };
+                        for (int k = 0; k < 4; k++)
+                        {
+                            const glm::vec2 r = corners[k] * instance.Size;
+                            const glm::vec2 turned(r.x * c - r.y * sn, r.x * sn + r.y * c);
+                            q.Current[k] = instance.Position + glm::vec3(billboard[0]) * turned.x + glm::vec3(billboard[1]) * turned.y;
+                            q.Previous[k] = q.Current[k] + shift;
+                            q.UV[k] = glm::mix(glm::vec2(instance.UVRect.x, instance.UVRect.y), glm::vec2(instance.UVRect.z, instance.UVRect.w), corners[k] + 0.5f);
+                        }
+                        q.Alpha = instance.Color.a;
+                        if (!ps.Texture && ps.RenderAsCircle)
+                        {
+                            q.Kind = SurfaceMotion::Shape::Circle;
+                            q.Thickness = ParticleRenderer::DrawParams().CircleThickness;
+                            q.Fade = ParticleRenderer::DrawParams().CircleFade;
+                        }
+                        else
+                            q.Texture = ps.Texture;
+                        SurfaceMotion::Add(q);
+                    }
+                }
             }
             ParticleRenderer::DrawParams params;
             params.Kind = !ps.Texture && ps.RenderAsCircle ? ParticleRenderer::Shape::Circle : ParticleRenderer::Shape::Quad;
@@ -732,6 +766,14 @@ namespace Zamin {
                 if (ps.Stretched)
                     ParticleSimulation::GetStretchedQuad(ps, worldVelocity(p), quadRight, quadUp, size, rotation, quad);
                 m = m * glm::rotate(glm::mat4(1.0f), rotation, glm::vec3(0, 0, 1)) * glm::scale(glm::mat4(1.0f), glm::vec3(quad, size));
+                // Motion vectors: Renderer2D records the quad moved back to where the centre was.
+                glm::mat4 delta(1.0f);
+                if (previousSpace)
+                {
+                    const glm::vec3 shift = previousWorld(p) - pos;
+                    delta = glm::translate(glm::mat4(1.0f), shift);
+                    SurfaceMotion::SetDelta(shift != glm::vec3(0.0f) ? &delta : nullptr);
+                }
                 if (ps.Texture && frameCount > 0)
                 {
                     const ParticleFrames::Frame& f = frames.Frames[(size_t)ParticleSimulation::GetSheetFrame(ps, p, frameCount)];
@@ -745,6 +787,7 @@ namespace Zamin {
                     Renderer2D::DrawCircle(m, color, 1.0f, 0.6f, id);
                 else
                     Renderer2D::DrawQuad(m, color, id);
+                SurfaceMotion::SetDelta(nullptr);
             }
         }
         Renderer2D::Flush();

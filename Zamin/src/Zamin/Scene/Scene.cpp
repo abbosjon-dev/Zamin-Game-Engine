@@ -33,6 +33,8 @@
 #include "Zamin/Renderer/Renderer.h"
 #include "Zamin/Renderer/Frustum.h"
 #include "Zamin/Renderer/ViewFrame.h"
+#include "Zamin/Renderer/SurfaceMotion.h"
+#include "Zamin/Renderer/TemporalAA.h"
 #include "Zamin/Project/AssetFiles.h"
 #include "Zamin/Project/Project.h"
 #include "Zamin/Audio/Audio.h"
@@ -7972,6 +7974,52 @@ namespace Zamin {
         return worldMemo[slot];
     }
 
+    // Temporal AA's motion vectors of the 2D pass (SurfaceMotion): while a view's 2D pass runs with them, its motion
+    // history (the sprites', circles' and particle systems' transforms of the last frame, by entity) and the scene's
+    // number in the frame.
+    namespace {
+        struct Motion2DContext
+        {
+            MotionHistory* Motion = nullptr;
+            int SceneIndex = 0;
+        };
+        Motion2DContext s_Motion2D;
+        // (Their entries in the view's motion history, apart from the meshes': the "mesh" of the key.)
+        const char s_SpriteMotionTag = 0, s_CircleMotionTag = 0, s_ParticleMotionTag = 0;
+
+        int MotionKey2D(entt::entity e) { return int(uint32_t(e)) ^ (s_Motion2D.SceneIndex << 24); }
+
+        // A sprite or circle drawn with `model`: true when it moved since the view's last frame, with `delta` taking its
+        // corners back to where they were (previous model x inverse of this one).
+        bool MotionDelta2D(entt::entity e, const void* tag, const glm::mat4& model, glm::mat4& delta)
+        {
+            if (!s_Motion2D.Motion)
+                return false;
+            const int key = MotionKey2D(e);
+            const MotionHistory::Entry* previous = s_Motion2D.Motion->FindPrevious(key, tag, 0);
+            const bool moved = previous && s_Motion2D.Motion->HasMoved(key, tag, 0, model, nullptr) && std::abs(glm::determinant(model)) > 1e-20f;
+            if (moved)
+                delta = previous->Model * glm::inverse(model);
+            s_Motion2D.Motion->Record(key, tag, model, nullptr);
+            return moved;
+        }
+
+        // A particle system drawn in `space` after `steps` simulation steps: true when exactly one step came since the
+        // view's last frame (its particles' PreviousPosition is where they were then), with the space of then.
+        bool ParticleMotion2D(entt::entity e, const glm::mat4& space, uint64_t steps, glm::mat4& previousSpace)
+        {
+            if (!s_Motion2D.Motion)
+                return false;
+            const int key = MotionKey2D(e);
+            const MotionHistory::Entry* previous = s_Motion2D.Motion->FindPrevious(key, &s_ParticleMotionTag, 0);
+            const bool stepped = previous && previous->Stamp + 1 == steps;
+            if (stepped)
+                previousSpace = previous->Model;
+            s_Motion2D.Motion->Record(key, &s_ParticleMotionTag, space, nullptr, steps);
+            return stepped;
+        }
+    }
+
     void Scene::RenderScene(const glm::mat4& view, const glm::mat4& cameraProjection, const glm::vec3& cameraPosition,
                             const SceneRenderOptions& options)
     {
@@ -8209,15 +8257,28 @@ namespace Zamin {
                 int TilePreviewLayer;
                 const std::vector<int>* TilePreviewTiles;
                 bool DeferUI, SkipEditorHidden, SkipEditorLocked, Parallax;
+                TemporalAAState* Temporal; // temporal AA with surface motion vectors: the sprites' and particles' are recorded
+                int SceneIndex;
             };
+            // Temporal AA: the moving sprites, circles and particles write motion vectors after the pass (SurfaceMotion).
+            const bool more = recording->Scenes > 1;
+            const bool motion = recording->Jitter && recording->Temporal && recording->Velocity.IsValid() && TemporalAA::AreSurfaceMotionVectorsEnabled() &&
+                                (!m_Registry.view<SpriteRendererComponent>().empty() || !m_Registry.view<CircleRendererComponent>().empty() ||
+                                 !m_Registry.view<ParticleSystemComponent>().empty());
             Data2D& d = recording->Graph->AllocateData<Data2D>();
             d = { this, view, projection, cameraPosition, options.PixelSnap, options.TilePreviewEntity, options.TilePreviewLayer, options.TilePreviewTiles,
-                  options.DeferUI, options.SkipEditorHidden, options.SkipEditorLocked, options.Parallax };
+                  options.DeferUI, options.SkipEditorHidden, options.SkipEditorLocked, options.Parallax, motion ? recording->Temporal : nullptr,
+                  int(std::max(recording->Scenes, 1u) - 1) };
             const RenderGraphResource target = recording->SceneTarget;
             recording->Graph->AddPass(
-                recording->Scenes > 1 ? "2D and UI (more scenes)" : "2D and UI", [&](RenderGraphBuilder& b) { b.ReadWrite(target); },
+                more ? "2D and UI (more scenes)" : "2D and UI", [&](RenderGraphBuilder& b) { b.ReadWrite(target); },
                 [p = &d, target](RenderGraphContext& ctx) {
                 ctx.BindTarget(target);
+                if (p->Temporal)
+                {
+                    SurfaceMotion::Begin();
+                    s_Motion2D = { &p->Temporal->GetMotion(), p->SceneIndex };
+                }
                 SceneRenderOptions o;
                 o.PixelSnap = p->PixelSnap;
                 o.TilePreviewEntity = p->TilePreviewEntity;
@@ -8228,7 +8289,54 @@ namespace Zamin {
                 o.SkipEditorLocked = p->SkipEditorLocked;
                 o.Parallax = p->Parallax;
                 p->Owner->RenderScene2D(p->View, p->Projection, p->Camera, o);
+                if (p->Temporal)
+                {
+                    SurfaceMotion::End();
+                    s_Motion2D = {};
+                }
             });
+            if (motion)
+            {
+                // The recorded quads into the velocity target, depth tested against the scene (its depth copied first). The
+                // first pass to write the target clears it (no 3D velocity pass: a 2D scene).
+                struct MotionData
+                {
+                    const Data2D* Scene2D;
+                    RenderGraphResource Target, Velocity;
+                    bool First;
+                };
+                const MotionData m{ &d, target, recording->Velocity, !recording->VelocityWritten };
+                recording->Graph->AddPass(
+                    more ? "Velocity (2D, more scenes)" : "Velocity (2D)",
+                    [&](RenderGraphBuilder& b) {
+                    b.Read(m.Target);
+                    if (m.First)
+                        b.Write(m.Velocity);
+                    else
+                        b.ReadWrite(m.Velocity);
+                },
+                    [m](RenderGraphContext& ctx) {
+                    Framebuffer* velocity = ctx.GetFramebuffer(m.Velocity);
+                    Framebuffer* scene = ctx.GetFramebuffer(m.Target);
+                    if (!velocity || !scene)
+                        return;
+                    ctx.BindTarget(m.Velocity);
+                    if (m.First)
+                    {
+                        RenderCommand::SetColorWrite(0, true);
+                        velocity->ClearAttachment(0, 0);
+                    }
+                    if (SurfaceMotion::GetQuads().empty())
+                        return;
+                    const auto& spec = velocity->GetSpecification();
+                    RenderCommand::CopyDepth(scene->GetRendererID(), velocity->GetRendererID(), spec.Width, spec.Height);
+                    ctx.BindTarget(m.Velocity);
+                    const TemporalAAState& temporal = *m.Scene2D->Temporal;
+                    Renderer::GetStats().SurfaceMotionQuads += SurfaceMotion::Draw(m.Scene2D->Projection * m.Scene2D->View, temporal.GetProjection() * temporal.GetView(),
+                                                                                   temporal.GetPreviousViewProjection(), temporal.GetView());
+                });
+                recording->VelocityWritten = true;
+            }
         }
         else
             RenderScene2D(view, projection, cameraPosition, options);
@@ -8463,7 +8571,10 @@ namespace Zamin {
                 const ParallaxComponent* repeat = repeats(item.Handle);
                 if (!repeat)
                 {
+                    glm::mat4 delta;
+                    SurfaceMotion::SetDelta(MotionDelta2D(item.Handle, &s_SpriteMotionTag, t, delta) ? &delta : nullptr);
                     DrawSprite(t, s, anim, color, id, sheets);
+                    SurfaceMotion::SetDelta(nullptr);
                     continue;
                 }
                 // An endless parallax background: copies side by side (and / or above each other)
@@ -8491,7 +8602,10 @@ namespace Zamin {
             else if (item.Kind == 1)
             {
                 auto& c = m_Hot->Circle->get(item.Handle);
+                glm::mat4 delta;
+                SurfaceMotion::SetDelta(MotionDelta2D(item.Handle, &s_CircleMotionTag, transform, delta) ? &delta : nullptr);
                 Renderer2D::DrawCircle(transform, c.Color * tintOf(item.Handle), c.Thickness, c.Fade, id);
+                SurfaceMotion::SetDelta(nullptr);
             }
             else if (item.Kind == 2)
             {
@@ -8553,8 +8667,11 @@ namespace Zamin {
             else
             {
                 auto& ps = m_Registry.get<ParticleSystemComponent>(item.Handle);
-                DrawParticleSystem(ps, ps.IsLocalSpace() && !ps.FollowActive ? transform : GetParticleSpace({ item.Handle, this }, ps), billboard, id, registry(),
-                                   cameraPosition, projection[3][3] == 0.0f);
+                const glm::mat4 space = ps.IsLocalSpace() && !ps.FollowActive ? transform : GetParticleSpace({ item.Handle, this }, ps);
+                glm::mat4 previousSpace;
+                SurfaceMotion::SetParticleSpace(ParticleMotion2D(item.Handle, space, ps.SimulationSteps, previousSpace) ? &previousSpace : nullptr);
+                DrawParticleSystem(ps, space, billboard, id, registry(), cameraPosition, projection[3][3] == 0.0f);
+                SurfaceMotion::SetParticleSpace(nullptr);
             }
         }
         Renderer2D::SetLit(false);

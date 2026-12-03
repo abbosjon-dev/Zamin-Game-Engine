@@ -32,6 +32,7 @@ namespace Zamin {
         float SizeScale = 1.0f; // multiplies its size (a sub-emitter's particles: the size they inherit)
         int32_t Trail = -1;     // its trail in the system's TrailPool (Trails module); -1: none
         uint32_t Flags = 0;     // ParticleFlag_*
+        glm::vec3 PreviousPosition{ 0.0f }; // where it was before the last simulation step (temporal AA's motion vectors)
 
         // 0 when born, 1 when it dies.
         float GetAge01() const { return Lifetime > 0.0f ? 1.0f - Life / Lifetime : 1.0f; }

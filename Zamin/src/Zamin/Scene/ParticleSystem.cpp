@@ -564,6 +564,7 @@ namespace Zamin {
                 }
                 if (births && ps.Events.size() < MaxEvents)
                     ps.Events.push_back(MakeEvent(ps, p, ParticleEvent::Type::Birth));
+                p.PreviousPosition = p.Position;
                 ps.Particles.push_back(p);
             }
         }
@@ -817,6 +818,9 @@ namespace Zamin {
         void Integrate(ParticleSystemComponent& ps, const glm::mat4& emitterWorld, float ts, const ParticleEnvironment* environment)
         {
             ps.Time += ts;
+            ps.SimulationSteps++;
+            for (Particle& p : ps.Particles)
+                p.PreviousPosition = p.Position; // (motion vectors: this step's motion)
             const float drag = std::max(0.0f, 1.0f - ps.Drag * ts);
             const auto& vol = ps.VelocityOverLifetime;
             const auto& limit = ps.LimitVelocity;
@@ -1142,6 +1146,7 @@ namespace Zamin {
                 if (shift == glm::vec3(0.0f))
                     continue;
                 p.Position += shift;
+                p.PreviousPosition += shift; // (a wrap is no motion)
                 moved++;
                 if (trails && p.Trail >= 0)
                 {

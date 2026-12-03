@@ -1,5 +1,6 @@
 #include "Zamin/Renderer/Renderer.h"
 #include "Zamin/Renderer/GPULightClusters.h"
+#include "Zamin/Renderer/SurfaceMotion.h"
 #include "Zamin/Core/Profiler.h"
 #include "Zamin/Renderer/ShaderCache.h"
 #include "Zamin/Renderer/DisplayPass.h"
@@ -74,6 +75,7 @@ namespace Zamin {
         ParticleRenderer::Shutdown();
         Renderer3D::Shutdown();
         GPULightClusters::Shutdown();
+        SurfaceMotion::Shutdown();
         Renderer2D::Shutdown();
         RenderCommand::Shutdown();
     }

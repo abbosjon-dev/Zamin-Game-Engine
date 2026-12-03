@@ -38,8 +38,8 @@ void main()
 )";
 
         // The resolve: the current (jittered, render size) picture reconstructed at this output pixel from its 3x3
-        // texels (a Gaussian of their distance to the pixel), the history reprojected (motion vector of a moved mesh,
-        // else the camera's motion from the closest depth around), clipped to the neighbourhood's colour spread in
+        // texels (a Gaussian of their distance to the pixel), the history reprojected (motion vector of a moved mesh or
+        // surface - which may carry its own view depth in .b - else the camera's motion from the closest depth around), clipped to the neighbourhood's colour spread in
         // YCoCg, dropped off screen and where the stored view depth shows another surface (disocclusion). Blending
         // happens on 1 / (1 + luma)-weighted colours so a lone bright sample does not flicker.
         const char* s_ResolveFS = R"(#version 410 core
@@ -120,6 +120,8 @@ void main()
     if (velocity.a > 0.5)
     {
         motion = velocity.rg;          // a mesh that moved: its own motion vector
+        if (velocity.b > 0.0)
+            depth = velocity.b;        // a surface without depth writes (transparent, particles, sprites): its own depth
         expected = depth;              // (its depth last frame is not known: about the same)
         tolerance = 0.25;
     }
@@ -159,6 +161,12 @@ void main()
 
     // ------------------------------------------------------------------ jitter
 
+    namespace {
+        bool s_SurfaceMotion = true;
+    }
+    void TemporalAA::SetSurfaceMotionVectors(bool enabled) { s_SurfaceMotion = enabled; }
+    bool TemporalAA::AreSurfaceMotionVectorsEnabled() { return s_SurfaceMotion; }
+
     uint32_t TemporalAA::GetJitterPhaseCount(float renderScale)
     {
         if (!(renderScale > 0.0f) || renderScale >= 1.0f)
@@ -194,9 +202,10 @@ void main()
         }
     }
 
-    void MotionHistory::Record(int entityID, const void* mesh, const glm::mat4& model, const std::vector<glm::mat4>* joints)
+    void MotionHistory::Record(int entityID, const void* mesh, const glm::mat4& model, const std::vector<glm::mat4>* joints, uint64_t stamp)
     {
         Entry& e = m_Current.emplace_back();
+        e.Stamp = stamp;
         e.EntityID = entityID;
         e.Mesh = mesh;
         e.Order = uint32_t(m_Current.size() - 1);

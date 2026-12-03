@@ -3,6 +3,7 @@
 #include "Zamin/Renderer/Renderer.h"
 #include "Zamin/Renderer/RenderCommand.h"
 #include "Zamin/Renderer/Shader.h"
+#include "Zamin/Renderer/SurfaceMotion.h"
 #include "Zamin/Renderer/VertexArray.h"
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -744,6 +745,15 @@ void main()
         s_Data->TextAtlas = atlas;
     }
 
+    // Temporal AA: a quad drawn with a motion delta (a sprite that moved) for its motion vectors.
+    static void RecordMotion(const QuadVertex* vertices, float texIndex, float alpha)
+    {
+        const glm::vec3 corners[4] = { vertices[0].Position, vertices[1].Position, vertices[2].Position, vertices[3].Position };
+        const glm::vec2 uvs[4] = { vertices[0].TexCoord, vertices[1].TexCoord, vertices[2].TexCoord, vertices[3].TexCoord };
+        const int slot = int(texIndex);
+        SurfaceMotion::AddWithDelta(corners, uvs, alpha, slot > 0 ? s_Data->TextureSlots[size_t(slot)] : Ref<Texture2D>());
+    }
+
     static void SubmitQuad(const glm::mat4& transform, const glm::vec4& color, float texIndex, float tiling,
                            const glm::vec2* texCoords, int entityID, const Renderer2D::SpriteEffect* effect = nullptr,
                            const glm::vec4& uvRect = glm::vec4(0.0f, 0.0f, 1.0f, 1.0f))
@@ -769,6 +779,8 @@ void main()
         }
         s_Data->QuadIndexCount += 6;
         Renderer::GetStats().QuadCount++;
+        if (SurfaceMotion::GetDelta())
+            RecordMotion(s_Data->QuadVertexBufferPtr - 4, texIndex, color.a);
     }
 
     void Renderer2D::DrawQuad(const glm::vec2& position, const glm::vec2& size, const glm::vec4& color)
@@ -886,6 +898,8 @@ void main()
         }
         s_Data->QuadIndexCount += 6;
         Renderer::GetStats().QuadCount++;
+        if (SurfaceMotion::GetDelta())
+            RecordMotion(s_Data->QuadVertexBufferPtr - 4, texIndex, tintColor.a);
     }
 
     void Renderer2D::DrawQuadVertices(const glm::vec3 positions[4], const glm::vec4 colors[4], const glm::vec2 uvs[4], const Ref<Texture2D>& texture,
@@ -913,6 +927,8 @@ void main()
         }
         s_Data->QuadIndexCount += 6;
         Renderer::GetStats().QuadCount++;
+        if (SurfaceMotion::GetDelta())
+            RecordMotion(s_Data->QuadVertexBufferPtr - 4, texIndex, 0.25f * (colors[0].a + colors[1].a + colors[2].a + colors[3].a));
     }
 
     // Something is waiting to be drawn (a state change draws it first).
@@ -948,6 +964,13 @@ void main()
         }
         s_Data->CircleIndexCount += 6;
         Renderer::GetStats().CircleCount++;
+        if (SurfaceMotion::GetDelta())
+        {
+            const CircleVertex* v = s_Data->CircleVertexBufferPtr - 4;
+            const glm::vec3 corners[4] = { v[0].WorldPosition, v[1].WorldPosition, v[2].WorldPosition, v[3].WorldPosition };
+            const glm::vec2 uvs[4] = { { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 } };
+            SurfaceMotion::AddWithDelta(corners, uvs, color.a, nullptr, SurfaceMotion::Shape::Circle, thickness, fade);
+        }
     }
 
     // ------------------------------------------------------------------ lines

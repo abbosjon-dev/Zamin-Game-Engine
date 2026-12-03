@@ -36,6 +36,15 @@ namespace Zamin {
         /// A camera that moves farther than this (world units) or turns more than CutAngle (degrees) in one frame cut.
         static constexpr float CutDistance = 20.0f, CutAngle = 60.0f;
 
+        /// Motion vectors of the surfaces that do not write depth (docs/Rendering.md#motion-vectors-of-transparent-surfaces-particles-and-sprites):
+        /// transparent meshes that moved, particles and moving sprites / circles write their own motion - and their view
+        /// depth, for the resolve's disocclusion test - where they cover the pixel enough: their alpha (material x
+        /// texture x colour) at least SurfaceMotionAlpha. Thinner parts keep the motion of what is behind them (it
+        /// dominates the pixel's colour). On by default; off: only opaque meshes have vectors (as before).
+        static void SetSurfaceMotionVectors(bool enabled);
+        static bool AreSurfaceMotionVectorsEnabled();
+        static constexpr float SurfaceMotionAlpha = 0.5f;
+
         static void Init();
         static void Shutdown();
     };
@@ -53,9 +62,10 @@ namespace Zamin {
             glm::mat4 Model{ 1.0f };
             uint32_t JointOffset = 0, JointCount = 0;
             uint32_t Order = 0; ///< recorded n-th this frame (keeps the draws of one entity and mesh in order)
+            uint64_t Stamp = 0; ///< the recorder's own number (a particle system: its simulation step)
         };
         /// Records a draw of this frame (its ordinal: how many draws of the same entity and mesh were recorded before).
-        void Record(int entityID, const void* mesh, const glm::mat4& model, const std::vector<glm::mat4>* joints);
+        void Record(int entityID, const void* mesh, const glm::mat4& model, const std::vector<glm::mat4>* joints, uint64_t stamp = 0);
         void EndFrame();
         void Clear();
         /// The previous frame's draw, or null.

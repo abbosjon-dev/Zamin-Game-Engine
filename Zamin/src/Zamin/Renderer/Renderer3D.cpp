@@ -666,9 +666,19 @@ void main()
 )";
 
         // Motion vectors of a mesh that moved (temporal AA): where each fragment is this frame and was last frame, in
-        // screen UV (unjittered); drawn with the jittered camera so its depth matches the opaque pass.
+        // screen UV (unjittered); drawn with the jittered camera so its depth matches the opaque pass. ALPHA_TEST: a
+        // transparent mesh - only where its alpha (material x albedo map) is at least the threshold, with its view
+        // depth in .b (it writes no depth of its own: the resolve's disocclusion test needs it).
         const char* s_VelocityVS = R"(#version 410 core
 layout(location = 0) in vec3 a_Position;
+#ifdef ALPHA_TEST
+layout(location = 2) in vec2 a_TexCoord;
+uniform vec2 u_Tiling;
+uniform vec2 u_Offset;
+uniform mat4 u_View;
+out vec2 v_TexCoord;
+out float v_ViewDepth;
+#endif
 #ifdef SKINNED
 layout(location = 3) in ivec4 a_Joints;
 layout(location = 4) in vec4 a_Weights;
@@ -696,6 +706,10 @@ void main()
     vec4 world = u_Model * p;
     v_Current = u_CurrentViewProjection * world;
     v_Previous = u_PrevViewProjection * (u_PrevModel * q);
+#ifdef ALPHA_TEST
+    v_TexCoord = a_TexCoord * u_Tiling + u_Offset;
+    v_ViewDepth = -(u_View * world).z;
+#endif
     gl_Position = u_ViewProjection * world;
 }
 )";
@@ -703,11 +717,24 @@ void main()
 layout(location = 0) out vec4 o_Velocity;
 in vec4 v_Current;
 in vec4 v_Previous;
+#ifdef ALPHA_TEST
+in vec2 v_TexCoord;
+in float v_ViewDepth;
+uniform sampler2D u_AlbedoMap;
+uniform float u_AlbedoAlpha;
+uniform float u_AlphaThreshold;
+#endif
 void main()
 {
     vec2 current = v_Current.xy / v_Current.w * 0.5 + 0.5;
     vec2 previous = v_Previous.xy / v_Previous.w * 0.5 + 0.5;
+#ifdef ALPHA_TEST
+    if (u_AlbedoAlpha * texture(u_AlbedoMap, v_TexCoord).a < u_AlphaThreshold)
+        discard;
+    o_Velocity = vec4(current - previous, max(v_ViewDepth, 1e-4), 1.0);
+#else
     o_Velocity = vec4(current - previous, 0.0, 1.0);
+#endif
 }
 )";
 
@@ -1105,6 +1132,7 @@ void main()
             Ref<Shader> SkyShader;
             Ref<Shader> GridShader;
             Ref<Shader> VelocityShader, SkinnedVelocityShader; // temporal AA's motion vectors
+            Ref<Shader> TransparentVelocityShader, SkinnedTransparentVelocityShader; // ... of transparent meshes (alpha threshold)
             Ref<Texture2D> WhiteTexture;
             Ref<Framebuffer> ShadowMap;
             uint32_t ShadowMapSize = 4096; // ShadowSettings::AtlasSize of the last frame with shadows
@@ -1169,6 +1197,10 @@ void main()
         s_Data->GridShader = Shader::Create("Editor_Grid", s_GridVS, s_GridFS);
         s_Data->VelocityShader = Shader::Create("Renderer3D_Velocity", Variant(s_VelocityVS, false), s_VelocityFS);
         s_Data->SkinnedVelocityShader = Shader::Create("Renderer3D_Velocity_Skinned", Variant(s_VelocityVS, true), s_VelocityFS);
+        s_Data->TransparentVelocityShader =
+            Shader::Create("Renderer3D_Velocity_Transparent", Variant(s_VelocityVS, false, true), Variant(s_VelocityFS, false, true));
+        s_Data->SkinnedTransparentVelocityShader =
+            Shader::Create("Renderer3D_Velocity_Transparent_Skinned", Variant(s_VelocityVS, true, true), Variant(s_VelocityFS, false, true));
 
         // The mesh shaders read the frame's values from one uniform buffer; their texture units never change.
         s_Data->FrameUniformBuffer = UniformBuffer::Create((uint32_t)sizeof(FrameUniforms), FrameBlockBinding);
@@ -1730,6 +1762,7 @@ void main()
                 uint32_t JointOffset, JointCount;
             };
             std::vector<Moved> Velocity;
+            std::vector<Moved> VelocityTransparent; // transparent meshes that moved, in their drawing order (back to front)
             std::vector<glm::mat4> VelocityJoints;
             bool InUse = false;
         };
@@ -3099,13 +3132,18 @@ void main()
         for (size_t i = 0; i < queue.size(); i++)
         {
             const DrawItem& item = queue[i];
-            if (item.Foliage || item.Surface || item.WorldHLOD || st.States[i].Queue == SurfaceState::Pass::Transparent)
+            if (item.Foliage || item.Surface || item.WorldHLOD)
                 continue;
             order.push_back({ keyOf(item), i });
         }
         std::sort(order.begin(), order.end()); // by key, then queue order (a stable order without stable_sort's buffer)
         packet.Velocity.clear();
+        packet.VelocityTransparent.clear();
         packet.VelocityJoints.clear();
+        // Transparent meshes write motion vectors too (where their alpha reaches TemporalAA::SurfaceMotionAlpha).
+        const bool surfaces = TemporalAA::AreSurfaceMotionVectorsEnabled();
+        static std::vector<std::pair<size_t, size_t>> movedTransparent; // (queue index, VelocityTransparent index)
+        movedTransparent.clear();
         for (size_t k = 0; k < order.size(); k++)
         {
             const DrawItem& item = queue[order[k].second];
@@ -3115,7 +3153,8 @@ void main()
                 ordinal++;
             const int entity = item.EntityID ^ int(sceneIndex << 24);
             const std::vector<glm::mat4>* joints = item.MeshRef->IsSkinned() ? &item.Joints : nullptr;
-            if (st.Visible[order[k].second] && motion.HasMoved(entity, item.MeshRef.get(), ordinal, item.Transform, joints))
+            const bool transparent = st.States[order[k].second].Queue == SurfaceState::Pass::Transparent;
+            if (st.Visible[order[k].second] && (!transparent || surfaces) && motion.HasMoved(entity, item.MeshRef.get(), ordinal, item.Transform, joints))
             {
                 const MotionHistory::Entry* previous = motion.FindPrevious(entity, item.MeshRef.get(), ordinal);
                 ScenePacket::Moved moved{ order[k].second, previous->Model, uint32_t(packet.VelocityJoints.size()), 0 };
@@ -3125,9 +3164,29 @@ void main()
                         moved.JointCount = std::min<uint32_t>(previous->JointCount, uint32_t(MaxJoints));
                         packet.VelocityJoints.insert(packet.VelocityJoints.end(), data, data + moved.JointCount);
                     }
-                packet.Velocity.push_back(moved);
+                if (transparent)
+                {
+                    movedTransparent.push_back({ order[k].second, packet.VelocityTransparent.size() });
+                    packet.VelocityTransparent.push_back(moved);
+                }
+                else
+                    packet.Velocity.push_back(moved);
             }
             motion.Record(entity, item.MeshRef.get(), item.Transform, joints);
+        }
+        if (movedTransparent.size() > 1)
+        {
+            // In the transparent pass's order (back to front): where two overlap, the front one's vector is kept.
+            static std::vector<uint32_t> rank;
+            rank.assign(queue.size(), 0);
+            for (size_t r = 0; r < st.Transparent.size(); r++)
+                rank[st.Transparent[r]] = uint32_t(r);
+            std::sort(movedTransparent.begin(), movedTransparent.end(), [](const auto& a, const auto& b) { return rank[a.first] < rank[b.first]; });
+            static std::vector<ScenePacket::Moved> sorted;
+            sorted.clear();
+            for (const auto& [item, index] : movedTransparent)
+                sorted.push_back(packet.VelocityTransparent[index]);
+            packet.VelocityTransparent.swap(sorted);
         }
     }
 
@@ -3145,7 +3204,7 @@ void main()
             RenderCommand::SetColorWrite(0, true);
             target->ClearAttachment(0, 0);
         }
-        if (packet.Velocity.empty())
+        if (packet.Velocity.empty() && packet.VelocityTransparent.empty())
             return; // nothing moved: the camera's motion comes from the depth (and the depth copy, a sync on some drivers, is skipped)
         // The opaque depth (the scene's so far), so hidden parts of a moved mesh write nothing.
         const auto& spec = target->GetSpecification();
@@ -3180,7 +3239,40 @@ void main()
             RenderCommand::DrawIndexed(item.MeshRef->GetVertexArray(), item.MeshRef->GetIndexCount());
             stats.DrawCalls++;
         }
+        // The transparent meshes that moved, back to front, depth tested against the opaque surfaces (no bias: they
+        // never wrote that depth), where their alpha reaches the threshold - with their view depth.
         RenderCommand::SetDepthBias(0.0f, 0.0f);
+        for (const ScenePacket::Moved& moved : packet.VelocityTransparent)
+        {
+            const DrawItem& item = packet.Queue[moved.Item];
+            const bool skinned = item.MeshRef->IsSkinned() && moved.JointCount > 0;
+            const Ref<Shader>& sh = skinned ? s_Data->SkinnedTransparentVelocityShader : s_Data->TransparentVelocityShader;
+            if (!sh || !sh->IsValid())
+                continue;
+            sh->Bind();
+            sh->SetMat4("u_Model", item.Transform);
+            sh->SetMat4("u_PrevModel", moved.PrevModel);
+            sh->SetMat4("u_ViewProjection", jittered);
+            sh->SetMat4("u_CurrentViewProjection", current);
+            sh->SetMat4("u_PrevViewProjection", temporal.GetPreviousViewProjection());
+            sh->SetMat4("u_View", temporal.GetView());
+            sh->SetFloat2("u_Tiling", item.Mat.Tiling);
+            sh->SetFloat2("u_Offset", item.Mat.Offset);
+            const Texture2D* albedo = ReadyMap(item.Mat.AlbedoMap);
+            (albedo ? albedo : s_Data->WhiteTexture.get())->Bind(0);
+            sh->SetInt("u_AlbedoMap", 0);
+            sh->SetFloat("u_AlbedoAlpha", item.Mat.Albedo.a);
+            sh->SetFloat("u_AlphaThreshold", TemporalAA::SurfaceMotionAlpha);
+            if (skinned)
+            {
+                sh->SetMat4Array("u_Joints", item.Joints.data(), (uint32_t)std::min<size_t>(item.Joints.size(), MaxJoints));
+                sh->SetMat4Array("u_PrevJoints", packet.VelocityJoints.data() + moved.JointOffset, moved.JointCount);
+            }
+            RenderCommand::SetCullMode(packet.Stage.States[moved.Item].TwoSidedBlend ? CullMode::None : packet.Stage.States[moved.Item].Cull);
+            RenderCommand::DrawIndexed(item.MeshRef->GetVertexArray(), item.MeshRef->GetIndexCount());
+            stats.DrawCalls++;
+            stats.TransparentMotionMeshes++;
+        }
         RenderCommand::SetCullMode(CullMode::None);
         RenderCommand::SetBlendMode(BlendMode::Alpha);
         RenderCommand::SetDepthWrite(true);

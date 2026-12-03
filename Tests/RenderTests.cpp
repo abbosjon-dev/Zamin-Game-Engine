@@ -282,6 +282,80 @@ namespace {
             e.GetTransform().Translation = GhostPosition(frame);
     }
 
+    // Temporal AA ghosting of surfaces without depth writes (docs/Rendering.md#motion-vectors-of-transparent-surfaces-particles-and-sprites):
+    // the ghosting scene with its mover as a transparent cube (alpha 0.85), a blob of particles (local space, carried by
+    // the mover) or a sprite - each sweeping across the panels as the cube does.
+    enum class SurfaceGhost { Transparent, Particles, Sprite };
+    // Orange and dark blue squares (4 x 4): detail inside the moving surface, which its history must follow.
+    // A new one per scene (a cached one would outlive the GL context at exit).
+    Ref<Texture2D> GhostChecker()
+    {
+        TextureSpecification spec;
+        spec.Width = spec.Height = 32;
+        spec.GenerateMips = false;
+        std::vector<uint8_t> texels(32 * 32 * 4);
+        for (uint32_t y = 0; y < 32; y++)
+            for (uint32_t x = 0; x < 32; x++)
+            {
+                const bool orange = ((x / 8) + (y / 8)) % 2 == 0;
+                uint8_t* t = &texels[(y * 32 + x) * 4];
+                t[0] = orange ? 255 : 20;
+                t[1] = orange ? 115 : 30;
+                t[2] = orange ? 13 : 90;
+                t[3] = 255;
+            }
+        Ref<Texture2D> texture = Texture2D::Create(spec);
+        texture->SetData(texels.data(), uint32_t(texels.size()));
+        return texture;
+    }
+    Ref<Scene> BuildSurfaceGhostScene(SurfaceGhost kind)
+    {
+        Ref<Scene> scene = BuildGhostingScene();
+        Entity mover = scene->FindEntityByName("Mover");
+        const glm::vec4 orange(1.0f, 0.45f, 0.05f, 1.0f);
+        if (kind == SurfaceGhost::Transparent)
+        {
+            auto& mat = mover.GetComponent<MeshRendererComponent>().Mat;
+            mat.BlendMode = MaterialBlendMode::Transparent;
+            mat.Albedo = { 1.0f, 1.0f, 1.0f, 0.85f };
+            mat.AlbedoMap = GhostChecker();
+            mat.PreserveSpecular = false;
+            return scene;
+        }
+        mover.RemoveComponent<MeshRendererComponent>();
+        if (kind == SurfaceGhost::Sprite)
+        {
+            auto& sprite = mover.AddComponent<SpriteRendererComponent>();
+            sprite.Texture = GhostChecker();
+            return scene;
+        }
+        using PS = ParticleSystemComponent;
+        PS& ps = mover.AddComponent<PS>();
+        ps.Space = PS::SimulationSpace::Local;
+        ps.Shape = PS::EmitterShape::Sphere;
+        ps.ShapeRadius = 0.32f;
+        ps.SpeedMin = ps.SpeedMax = 0.0f;
+        ps.Gravity = glm::vec3(0.0f);
+        ps.AngularVelocityMax = 0.0f;
+        ps.LifetimeMin = ps.LifetimeMax = 1000.0f;
+        ps.EmissionRate = 600.0f;
+        ps.MaxParticles = 220; // reached in the first second: the same particles in every variant
+        ps.StartSize = ps.EndSize = 0.3f;
+        ps.StartColor = ps.EndColor = orange;
+        ps.Additive = false;
+        ps.RenderAsCircle = true;
+        for (int i = 0; i < 60; i++)
+            scene->UpdateEditorAnimation(1.0f / 60.0f);
+        return scene;
+    }
+    // A frame of the sweep: the mover placed and one step of the editor's particle preview.
+    void MoveSurfaceGhost(Scene& scene, int frame)
+    {
+        MoveGhost(scene, frame);
+        scene.UpdateEditorAnimation(1.0f / 60.0f);
+    }
+    fs::path s_ExtraOutput; // --save-all: the checks' extra pictures go here
+
     Ref<Scene> BuildPostScene()
     {
         Ref<Scene> scene = BuildLitScene();
@@ -808,6 +882,83 @@ namespace {
             cases.push_back(c);
         }
         {
+            // Surfaces that write no depth, moving under temporal AA: with their motion vectors (and view depth) no
+            // trail where they were - compared with the plain frame of where they are now, and with the same sweep
+            // without surface motion vectors (only opaque meshes have them: their trail).
+            struct Ghost
+            {
+                const char* Name;
+                const char* Description;
+                SurfaceGhost Kind;
+            };
+            for (const Ghost g : { Ghost{ "TAAGhostingTransparent", "Temporal AA on a moving transparent checkered cube (alpha 0.85): its motion vectors, no smear or trail",
+                                          SurfaceGhost::Transparent },
+                                   Ghost{ "TAAGhostingParticles", "Temporal AA on a moving blob of particles: their motion vectors, no trail",
+                                          SurfaceGhost::Particles },
+                                   Ghost{ "TAAGhostingSprite", "Temporal AA on a moving checkered sprite in a 3D scene: its motion vectors, no smear or trail",
+                                          SurfaceGhost::Sprite } })
+            {
+                const SurfaceGhost kind = g.Kind;
+                RenderCase c{ g.Name, g.Description, [kind] { return BuildSurfaceGhostScene(kind); }, LookAt({ 0, 1.2f, 0 }, 10.0f, 8.0f, 0.0f) };
+                c.Frames = s_GhostFrames;
+                c.TemporalAA = true;
+                c.Animate = MoveSurfaceGhost;
+                c.Check = [kind](const RenderCase& c, const std::vector<uint8_t>& taa) -> std::string {
+                    const RenderStatistics stats = Renderer::GetStats(); // (the last frame of the sweep)
+                    const uint32_t vectors = kind == SurfaceGhost::Transparent ? stats.TransparentMotionMeshes : stats.SurfaceMotionQuads;
+                    TemporalAA::SetSurfaceMotionVectors(false);
+                    const std::vector<uint8_t> without = Render(Variant(c, true, s_GhostFrames));
+                    const RenderStatistics withoutStats = Renderer::GetStats();
+                    TemporalAA::SetSurfaceMotionVectors(true);
+                    RenderCase still = Variant(c, false, 1);
+                    still.Animate = [](Scene& scene, int) { MoveSurfaceGhost(scene, s_GhostFrames - 1); };
+                    const std::vector<uint8_t> plain = Render(still);
+                    glm::ivec4 trail = ScreenRect(c, GhostPosition(s_GhostFrames - 9), 0.0f);
+                    const glm::ivec4 last = ScreenRect(c, GhostPosition(s_GhostFrames - 2), 0.0f);
+                    trail = { std::min(trail.x, last.x), std::min(trail.y, last.y), std::max(trail.z, last.z), std::max(trail.w, last.w) };
+                    const glm::ivec4 now = ScreenRect(c, GhostPosition(s_GhostFrames - 1), 6.0f);
+                    const double trailError = MeanDifference(taa, plain, trail, now), trailWithout = MeanDifference(without, plain, trail, now);
+                    const glm::ivec4 on = ScreenRect(c, GhostPosition(s_GhostFrames - 1), 0.0f);
+                    const double nowError = MeanDifference(taa, plain, on), nowWithout = MeanDifference(without, plain, on);
+                    const glm::ivec4 sweep = { std::min(trail.x, on.x), std::min(trail.y, on.y), std::max(trail.z, on.z), std::max(trail.w, on.w) };
+                    const double sweepError = MeanDifference(taa, plain, sweep), sweepWithout = MeanDifference(without, plain, sweep);
+                    std::printf("       %u surface motion %s; difference from the plain frame: behind it %.3f (without surface motion vectors %.3f), "
+                                "on it %.3f (%.3f), its sweep %.3f (%.3f), whole picture %.3f (%.3f)\n",
+                                vectors, kind == SurfaceGhost::Transparent ? "mesh(es)" : "quads", trailError, trailWithout, nowError, nowWithout, sweepError,
+                                sweepWithout, MeanDifference(taa, plain), MeanDifference(without, plain));
+                    if (!s_ExtraOutput.empty())
+                    {
+                        Image::WritePNG((s_ExtraOutput / (c.Name + ".without-surface-motion.png")).string(), s_Width, s_Height, 4, without.data());
+                        Image::WritePNG((s_ExtraOutput / (c.Name + ".plain.png")).string(), s_Width, s_Height, 4, plain.data());
+                    }
+                    if (vectors == 0)
+                        return "no surface wrote motion vectors";
+                    if ((kind == SurfaceGhost::Transparent ? withoutStats.TransparentMotionMeshes : withoutStats.SurfaceMotionQuads) != 0)
+                        return "surface motion vectors were written while switched off";
+                    if (trailError >= 6.0)
+                        return std::format("a trail behind the moving surface: {:.3f} > 6 behind it", trailError);
+                    if (kind == SurfaceGhost::Sprite)
+                    {
+                        // A sprite writes depth: without its vectors the resolve's disocclusion test already drops its
+                        // trail (and its leading edge's history); its vectors keep the detail inside it in place, which
+                        // the bilinear history softens - no better by these numbers, never a trail.
+                        return trailError <= trailWithout + 0.25 ? ""
+                                                                : std::format("the trail {:.3f} is above the one without surface motion vectors ({:.3f})",
+                                                                              trailError, trailWithout);
+                    }
+                    // Without depth of its own the surface's history came from the same pixel (smeared inside it, a trail
+                    // behind it): closer to the plain frame over its whole sweep with its vectors.
+                    if (trailError > trailWithout)
+                        return std::format("the trail {:.3f} is above the one without surface motion vectors ({:.3f})", trailError, trailWithout);
+                    return sweepError < 0.9 * sweepWithout
+                               ? ""
+                               : std::format("over its sweep {:.3f} is not below 0.9 x the difference without surface motion vectors ({:.3f})", sweepError,
+                                             sweepWithout);
+                };
+                cases.push_back(c);
+            }
+        }
+        {
             // Clustered lights: 256 lights, each pixel adds only its cluster's. The same picture as a 1 x 1 x 1 grid - one
             // cluster listing every light, the plain loop over all of them.
             RenderCase c{ "ManyLights", "256 point and spot lights, clustered (16 x 9 x 24): the same picture as one cluster with every light",
@@ -1246,6 +1397,8 @@ int main(int argc, char** argv)
         }
     }
 
+    if (saveAll)
+        s_ExtraOutput = outDir;
     std::vector<RenderCase> cases = MakeCases();
     if (list)
     {

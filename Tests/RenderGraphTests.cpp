@@ -3,6 +3,7 @@
 // the jitter sequence, the jittered projection and the history rules of temporal anti-aliasing.
 #include "TestAssertions.h"
 #include <Zamin/Renderer/RenderGraph.h>
+#include <Zamin/Renderer/SurfaceMotion.h>
 #include <Zamin/Renderer/Quality.h>
 #include <Zamin/Renderer/TemporalAA.h>
 #include <Zamin/Scene/Scene.h>
@@ -559,6 +560,64 @@ TEST(TemporalAAMotionHistoryFindsMovedObjects)
     motion.EndFrame();
     CHECK(motion.FindPrevious(10, &meshA, 0) != nullptr);
     CHECK(motion.FindPrevious(7, &meshA, 0)->Model == moved);
+}
+
+TEST(TemporalAAMotionHistoryKeepsStamps)
+{
+    // A recorder's own number per entry (a particle system: its simulation step) comes back with last frame's entry;
+    // a particle system's motion is used only when exactly one step came since (stamp + 1 == steps now).
+    MotionHistory motion;
+    int tag = 0;
+    const glm::mat4 space = glm::translate(glm::mat4(1.0f), glm::vec3(1, 2, 3));
+    motion.Record(4, &tag, space, nullptr, 41);
+    motion.Record(5, &tag, space, nullptr); // (no stamp: 0)
+    motion.EndFrame();
+    const MotionHistory::Entry* e4 = motion.FindPrevious(4, &tag, 0);
+    const MotionHistory::Entry* e5 = motion.FindPrevious(5, &tag, 0);
+    CHECK(e4 && e4->Stamp == 41 && e4->Model == space);
+    CHECK(e5 && e5->Stamp == 0);
+    motion.Record(4, &tag, space, nullptr, 43);
+    motion.EndFrame();
+    CHECK(motion.FindPrevious(4, &tag, 0)->Stamp == 43);
+    CHECK(motion.FindPrevious(5, &tag, 0) == nullptr); // not drawn last frame
+}
+
+TEST(TemporalAASurfaceMotionRecordsMovedQuads)
+{
+    // Surface motion vectors (docs/Rendering.md#motion-vectors-of-transparent-surfaces-particles-and-sprites): on by
+    // default; quads are recorded only while recording, with a delta set, and when their own alpha reaches the rule's
+    // threshold; the previous corners are the delta times the current ones.
+    CHECK(TemporalAA::AreSurfaceMotionVectorsEnabled());
+    TemporalAA::SetSurfaceMotionVectors(false);
+    CHECK(!TemporalAA::AreSurfaceMotionVectorsEnabled());
+    TemporalAA::SetSurfaceMotionVectors(true);
+    CHECK(TemporalAA::SurfaceMotionAlpha == 0.5f);
+
+    const glm::vec3 corners[4] = { { 0, 0, 0 }, { 1, 0, 0 }, { 1, 1, 0 }, { 0, 1, 0 } };
+    const glm::vec2 uvs[4] = { { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 } };
+    const glm::mat4 delta = glm::translate(glm::mat4(1.0f), glm::vec3(-0.25f, 0, 0)); // it moved 0.25 to the right
+    SurfaceMotion::SetDelta(&delta); // not recording: ignored
+    CHECK(SurfaceMotion::GetDelta() == nullptr);
+    SurfaceMotion::Begin();
+    CHECK(SurfaceMotion::IsRecording());
+    SurfaceMotion::AddWithDelta(corners, uvs, 1.0f, nullptr); // no delta: stood still
+    CHECK(SurfaceMotion::GetQuads().empty());
+    SurfaceMotion::SetDelta(&delta);
+    SurfaceMotion::AddWithDelta(corners, uvs, 0.4f, nullptr); // below the threshold: keeps what is behind it
+    CHECK(SurfaceMotion::GetQuads().empty());
+    SurfaceMotion::AddWithDelta(corners, uvs, 0.8f, nullptr, SurfaceMotion::Shape::Circle, 0.3f, 0.01f);
+    CHECK(SurfaceMotion::GetQuads().size() == 1);
+    const SurfaceMotion::Quad& q = SurfaceMotion::GetQuads()[0];
+    CHECK(q.Previous[1] == glm::vec3(0.75f, 0, 0) && q.Current[1] == corners[1]);
+    CHECK(q.Kind == SurfaceMotion::Shape::Circle && q.Thickness == 0.3f && q.Alpha == 0.8f);
+    SurfaceMotion::End();
+    CHECK(!SurfaceMotion::IsRecording() && SurfaceMotion::GetDelta() == nullptr);
+    SurfaceMotion::Add(q); // not recording: ignored
+    CHECK(SurfaceMotion::GetQuads().size() == 1);
+    SurfaceMotion::Begin(); // a new view: the last quads are dropped
+    CHECK(SurfaceMotion::GetQuads().empty());
+    SurfaceMotion::End();
+    SurfaceMotion::Clear();
 }
 
 TEST(TemporalAASceneSettingAndQualityLevels)

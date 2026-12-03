@@ -67,6 +67,8 @@ namespace Zamin {
         uint32_t LightClusterValidated = 0;   ///< clusters of GPU builds compared with the CPU build (Renderer3D::SetLightClusterValidation)
         uint32_t LightClusterMismatches = 0;  ///< of them with another list than the CPU's
         uint32_t LightClusterValidatedReferences = 0; ///< the CPU build's references in those comparisons
+        uint32_t TransparentMotionMeshes = 0; ///< temporal AA: transparent meshes that wrote motion vectors (they moved)
+        uint32_t SurfaceMotionQuads = 0;      ///< temporal AA: sprite, circle and particle quads that wrote motion vectors
         /// Occlusion culling (Renderer3D's two phases; meshes, HLOD proxies and foliage HLOD cells):
         uint32_t OcclusionCandidates = 0;     ///< meshes inside the frustum when the two phases ran
         uint32_t OcclusionOccluders = 0;      ///< of them drawn first, untested (visible in the last frame's pyramid)

@@ -8050,11 +8050,16 @@ namespace Zamin {
             extra.CastShadows = false;
             env.ExtraSuns.push_back(extra);
         }
+        // A light's shadow request: keyed by the entity's ID (the static cache knows it from frame to frame).
+        auto shadowOf = [&](entt::entity e, const auto& l) {
+            const IDComponent* id = m_Registry.try_get<IDComponent>(e);
+            return LocalShadowRequest{ l.CastShadows, l.StaticShadow, l.ShadowPriority, id ? uint64_t(id->ID) : uint64_t(entt::to_integral(e)) + 1 };
+        };
         env.PointLights.reserve(lights.PointLights.size());
         for (entt::entity e : lights.PointLights)
         {
             const auto& l = m_Registry.get<PointLightComponent>(e);
-            env.PointLights.push_back({ glm::vec3(world(e)[3]), l.Color, l.Intensity, l.Radius });
+            env.PointLights.push_back({ glm::vec3(world(e)[3]), l.Color, l.Intensity, l.Radius, shadowOf(e, l) });
         }
         env.SpotLights.reserve(lights.SpotLights.size());
         for (entt::entity e : lights.SpotLights)
@@ -8064,7 +8069,7 @@ namespace Zamin {
             glm::vec3 forward = glm::vec3(t * glm::vec4(0, 0, -1, 0));
             float len = glm::length(forward);
             env.SpotLights.push_back({ glm::vec3(t[3]), len > 1e-6f ? forward / len : glm::vec3(0, -1, 0), l.Color, l.Intensity,
-                                       l.Range, l.GetInnerAngle(), l.GetOuterAngle() });
+                                       l.Range, l.GetInnerAngle(), l.GetOuterAngle(), shadowOf(e, l) });
         }
 
         ZM_PROFILE_SCOPE("Render");

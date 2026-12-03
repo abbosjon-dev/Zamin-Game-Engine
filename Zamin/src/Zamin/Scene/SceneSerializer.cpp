@@ -36,6 +36,23 @@ namespace Zamin {
     static json ToJson(const glm::vec3& v) { return json::array({ v.x, v.y, v.z }); }
     static json ToJson(const glm::vec4& v) { return json::array({ v.x, v.y, v.z, v.w }); }
 
+    // A point / spot light's shadow: written only when it differs from the default (no shadow), so older scenes save
+    // as they did.
+    static void WriteLightShadow(json& j, bool cast, float priority, bool isStatic)
+    {
+        if (cast) j["CastShadows"] = true;
+        if (priority != 1.0f) j["ShadowPriority"] = priority;
+        if (isStatic) j["StaticShadow"] = true;
+    }
+
+    static void ReadLightShadow(const json& j, bool& cast, float& priority, bool& isStatic)
+    {
+        cast = j.value("CastShadows", false);
+        const float p = j.value("ShadowPriority", 1.0f);
+        priority = std::isfinite(p) ? std::clamp(p, 0.0f, 1000.0f) : 1.0f;
+        isStatic = j.value("StaticShadow", false);
+    }
+
     template<typename V>
     static V Vec(const json& j, const char* key, const V& fallback)
     {
@@ -1404,10 +1421,16 @@ namespace Zamin {
         if (auto* c = entity.TryGetComponent<DirectionalLightComponent>())
             e["DirectionalLight"] = { { "Color", ToJson(c->Color) }, { "Intensity", c->Intensity }, { "CastShadows", c->CastShadows } };
         if (auto* c = entity.TryGetComponent<PointLightComponent>())
+        {
             e["PointLight"] = { { "Color", ToJson(c->Color) }, { "Intensity", c->Intensity }, { "Radius", c->Radius } };
+            WriteLightShadow(e["PointLight"], c->CastShadows, c->ShadowPriority, c->StaticShadow);
+        }
         if (auto* c = entity.TryGetComponent<SpotLightComponent>())
+        {
             e["SpotLight"] = { { "Color", ToJson(c->Color) }, { "Intensity", c->Intensity }, { "Range", c->Range },
                                { "InnerAngle", c->InnerAngle }, { "OuterAngle", c->OuterAngle } };
+            WriteLightShadow(e["SpotLight"], c->CastShadows, c->ShadowPriority, c->StaticShadow);
+        }
         if (auto* c = entity.TryGetComponent<Light2DComponent>())
             e["Light2D"] = { { "Type", c->Type == Light2DType::Spot ? "Spot" : "Point" }, { "Color", ToJson(c->Color) },
                              { "Intensity", c->Intensity }, { "Radius", c->Radius }, { "InnerRadius", c->InnerRadius },
@@ -2518,6 +2541,7 @@ namespace Zamin {
             c.Color = Vec(j, "Color", c.Color);
             c.Intensity = j.value("Intensity", c.Intensity);
             c.Radius = j.value("Radius", c.Radius);
+            ReadLightShadow(j, c.CastShadows, c.ShadowPriority, c.StaticShadow);
         }
         if (e.contains("SpotLight"))
         {
@@ -2528,6 +2552,7 @@ namespace Zamin {
             c.Range = j.value("Range", c.Range);
             c.OuterAngle = std::clamp(j.value("OuterAngle", c.OuterAngle), 0.1f, SpotLightComponent::MaxAngle);
             c.InnerAngle = std::clamp(j.value("InnerAngle", c.InnerAngle), 0.0f, c.OuterAngle);
+            ReadLightShadow(j, c.CastShadows, c.ShadowPriority, c.StaticShadow);
         }
         if (e.contains("Light2D"))
         {
@@ -3764,6 +3789,11 @@ namespace Zamin {
                 { "AutoExposureMinEV", s.Post.AutoExposureMinEV }, { "AutoExposureMaxEV", s.Post.AutoExposureMaxEV },
                 { "AutoExposureSpeed", s.Post.AutoExposureSpeed } } },
         };
+        // The local light shadows' settings only when they are not the defaults (older scenes save as they did).
+        if (s.Shadows.LocalLights != ShadowSettings().LocalLights)
+            root["Settings"]["Shadows"]["LocalLights"] = s.Shadows.LocalLights;
+        if (s.Shadows.LocalAtlasSize != ShadowSettings().LocalAtlasSize)
+            root["Settings"]["Shadows"]["LocalAtlasSize"] = s.Shadows.LocalAtlasSize;
         WriteAssetHandle(root["Settings"]["Environment"], "Map", s.EnvironmentMap);
         // Temporal AA only when a scene uses it (files of scenes without it stay as they were).
         if (s.Post.TemporalAA || s.Post.TemporalAAFeedback != PostProcessSettings().TemporalAAFeedback)
@@ -4355,6 +4385,8 @@ namespace Zamin {
                 s.Shadows.CascadeSplit = sh.value("CascadeSplit", s.Shadows.CascadeSplit);
                 s.Shadows.DepthBias = sh.value("DepthBias", s.Shadows.DepthBias);
                 s.Shadows.NormalBias = sh.value("NormalBias", s.Shadows.NormalBias);
+                s.Shadows.LocalLights = sh.value("LocalLights", s.Shadows.LocalLights);
+                s.Shadows.LocalAtlasSize = sh.value("LocalAtlasSize", s.Shadows.LocalAtlasSize);
                 s.Shadows.Sanitize();
             }
             if (j.contains("Post"))

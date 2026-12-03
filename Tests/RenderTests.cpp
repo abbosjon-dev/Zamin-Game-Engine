@@ -574,6 +574,81 @@ namespace {
         return scene;
     }
 
+    // Local light shadows: a dark yard, a few casters, and the light(s) given. `shadows` false: the same lights cast none.
+    Ref<Scene> BuildLocalShadowYard()
+    {
+        Ref<Scene> scene = CreateRef<Scene>();
+        scene->GetSettings().AmbientIntensity = 0.05f;
+        scene->GetSettings().SkyTopColor = { 0.02f, 0.02f, 0.04f };
+        scene->GetSettings().SkyHorizonColor = { 0.04f, 0.04f, 0.06f };
+        AddMesh(scene, "Ground", PrimitiveMesh::Plane, { 0, 0, 0 }, { 24, 1, 24 }, { 0.7f, 0.7f, 0.7f, 1 }, 0.0f, 0.85f);
+        AddMesh(scene, "Crate", PrimitiveMesh::Cube, { -1.2f, 0.6f, 0.4f }, { 1.2f, 1.2f, 1.2f }, { 0.8f, 0.5f, 0.3f, 1 }, 0.0f, 0.6f);
+        AddMesh(scene, "Ball", PrimitiveMesh::Sphere, { 1.4f, 0.7f, -0.6f }, { 1.4f, 1.4f, 1.4f }, { 0.4f, 0.6f, 0.9f, 1 }, 0.0f, 0.4f);
+        AddMesh(scene, "Post", PrimitiveMesh::Cylinder, { 0.3f, 1.0f, 1.8f }, { 0.4f, 2.0f, 0.4f }, { 0.8f, 0.8f, 0.8f, 1 }, 1.0f, 0.3f);
+        return scene;
+    }
+
+    Ref<Scene> BuildSpotShadowScene(bool shadows)
+    {
+        Ref<Scene> scene = BuildLocalShadowYard();
+        Entity spot = AddSpotLight(scene, { -2.5f, 4.5f, 2.5f }, { glm::radians(-60.0f), glm::radians(-40.0f), 0.0f }, { 1.0f, 0.92f, 0.8f }, 90.0f, 14.0f,
+                                   25.0f, 40.0f);
+        spot.GetComponent<SpotLightComponent>().CastShadows = shadows;
+        return scene;
+    }
+
+    Ref<Scene> BuildPointShadowScene(bool shadows)
+    {
+        Ref<Scene> scene = BuildLocalShadowYard();
+        Entity point = AddPointLight(scene, { 0.1f, 1.6f, 0.1f }, { 1.0f, 0.85f, 0.6f }, 40.0f, 9.0f);
+        point.GetComponent<PointLightComponent>().CastShadows = shadows;
+        return scene;
+    }
+
+    // 24 shadowed lights (12 point, 12 spot; every other one static) over rows of pillars: the budget (8) picks the closest.
+    Ref<Scene> BuildManyShadowedLightsScene()
+    {
+        Ref<Scene> scene = CreateRef<Scene>();
+        scene->GetSettings().AmbientIntensity = 0.05f;
+        scene->GetSettings().SkyTopColor = { 0.02f, 0.02f, 0.05f };
+        scene->GetSettings().SkyHorizonColor = { 0.05f, 0.05f, 0.07f };
+        AddMesh(scene, "Ground", PrimitiveMesh::Plane, { 0, 0, 0 }, { 40, 1, 40 }, { 0.6f, 0.6f, 0.6f, 1 }, 0.0f, 0.8f);
+        NightCity::CityRandom rng(7);
+        for (int i = 0; i < 24; i++)
+        {
+            const float x = (i % 6) * 5.0f - 12.5f, z = (i / 6) * 6.0f - 9.0f;
+            AddMesh(scene, "Pillar", i % 3 == 0 ? PrimitiveMesh::Cylinder : PrimitiveMesh::Cube, { x + 1.0f, 1.0f, z + 0.8f }, { 0.8f, 2.0f, 0.8f },
+                    { 0.8f, 0.78f, 0.74f, 1 }, 0.0f, 0.5f);
+            const glm::vec3 color(0.5f + 0.5f * rng.Unit(), 0.5f + 0.5f * rng.Unit(), 0.5f + 0.5f * rng.Unit());
+            Entity light = i % 2 == 0 ? AddPointLight(scene, { x - 0.8f, 2.2f, z - 0.8f }, color, 24.0f, 5.5f)
+                                      : AddSpotLight(scene, { x - 1.2f, 4.0f, z - 1.0f }, { glm::radians(-60.0f), glm::radians(-45.0f), 0.0f }, color, 60.0f,
+                                                     9.0f, 20.0f, 38.0f);
+            if (auto* p = light.TryGetComponent<PointLightComponent>())
+            {
+                p->CastShadows = true;
+                p->StaticShadow = i % 4 == 0;
+            }
+            if (auto* sp = light.TryGetComponent<SpotLightComponent>())
+            {
+                sp->CastShadows = true;
+                sp->StaticShadow = i % 4 == 1;
+            }
+        }
+        return scene;
+    }
+
+    // The mean difference over the picture (RGB), and whether `a` is darker than `b` somewhere by more than `by`.
+    int DarkerPixels(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b, int by)
+    {
+        int count = 0;
+        for (size_t i = 0; i + 3 < a.size() && a.size() == b.size(); i += 4)
+            if (int(b[i]) + int(b[i + 1]) + int(b[i + 2]) - int(a[i]) - int(a[i + 1]) - int(a[i + 2]) > by * 3)
+                count++;
+        return count;
+    }
+
+    int BrighterPixels(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b, int by) { return DarkerPixels(b, a, by); }
+
     // The stress sample's city (a smaller one) for the occlusion culling cases.
     NightCity::CityOptions OcclusionCityOptions()
     {
@@ -748,6 +823,57 @@ namespace {
                 if (stats.LocalLights != 256 || stats.LightClusterOverflow != 0)
                     return std::format("{} lights given, {} dropped (256 and 0 expected)", stats.LocalLights, stats.LightClusterOverflow);
                 return largest <= 1 ? "" : std::format("the clustered picture differs from the plain loop by {} (at most 1)", largest);
+            };
+            cases.push_back(c);
+        }
+        {
+            // Local light shadows: a spot light's cone (one perspective view of the atlas) and a point light's cube (six). Each
+            // picture is checked against the same scene without the shadow: darker where a caster blocks the light, never
+            // brighter anywhere.
+            auto shadowCheck = [](uint32_t views, std::function<Ref<Scene>()> unshadowed) {
+                return [views, unshadowed](const RenderCase& c, const std::vector<uint8_t>& shadowed) -> std::string {
+                    const RenderStatistics stats = Renderer::GetStats();
+                    const std::vector<uint8_t> lit = Render(Variant(c, false, 1, unshadowed));
+                    const int darker = DarkerPixels(shadowed, lit, 24), brighter = BrighterPixels(shadowed, lit, 2);
+                    std::printf("       %u shadowed light(s), %u views, %u caster draws; %d pixels darker than without the shadow, %d brighter\n",
+                                stats.LocalShadowLights, stats.LocalShadowViews, stats.LocalShadowCasters, darker, brighter);
+                    if (!Renderer3D::AreLocalShadowsSupported())
+                        return "";
+                    if (stats.LocalShadowLights != 1 || stats.LocalShadowViews != views)
+                        return std::format("{} lights / {} views shadowed (1 / {} expected)", stats.LocalShadowLights, stats.LocalShadowViews, views);
+                    if (darker < 2000)
+                        return std::format("only {} pixels in shadow", darker);
+                    return brighter == 0 ? "" : std::format("{} pixels brighter than without the shadow", brighter);
+                };
+            };
+            RenderCase spot{ "SpotShadow", "A spot light's shadow: one perspective view in the local shadow atlas, PCF 3x3",
+                             [] { return BuildSpotShadowScene(true); }, LookAt({ 0, 0.5f, 0 }, 9.0f, 35.0f, 20.0f) };
+            spot.Check = shadowCheck(1, [] { return BuildSpotShadowScene(false); });
+            cases.push_back(spot);
+            RenderCase point{ "PointShadow", "A point light's shadow: a cube of six views in the local shadow atlas, PCF 3x3",
+                              [] { return BuildPointShadowScene(true); }, LookAt({ 0, 0.5f, 0 }, 9.0f, 40.0f, -25.0f) };
+            point.Check = shadowCheck(6, [] { return BuildPointShadowScene(false); });
+            cases.push_back(point);
+        }
+        {
+            // 24 shadowed lights, a budget of 8: the closest get a shadow (the rest light without one), the static ones keep
+            // their tiles on the second frame (not drawn again).
+            RenderCase c{ "ManyShadowedLights", "24 shadowed point and spot lights within a budget of 8; static ones kept from the frame before",
+                          BuildManyShadowedLightsScene, LookAt({ 0, 0.5f, 0 }, 16.0f, 35.0f, 10.0f) };
+            c.Frames = 2;
+            c.Check = [](const RenderCase&, const std::vector<uint8_t>&) -> std::string {
+                const RenderStatistics stats = Renderer::GetStats(); // the second frame
+                std::printf("       %u lights ask, %u shadowed (%u left out), %u kept from the first frame, %u views drawn, %u caster draws\n",
+                            stats.LocalShadowCandidates, stats.LocalShadowLights, stats.LocalShadowSkipped, stats.LocalShadowCached, stats.LocalShadowViews,
+                            stats.LocalShadowCasters);
+                if (!Renderer3D::AreLocalShadowsSupported())
+                    return "";
+                if (stats.LocalShadowCandidates != 24 || stats.LocalShadowLights != ShadowSettings().LocalLights)
+                    return std::format("{} of {} lights shadowed ({} of 24 expected)", stats.LocalShadowLights, stats.LocalShadowCandidates,
+                                       ShadowSettings().LocalLights);
+                if (stats.LocalShadowCached == 0)
+                    return "no static light's tiles were kept";
+                return stats.LocalShadowLights + stats.LocalShadowSkipped <= 24 ? "" : "the counts do not add up";
             };
             cases.push_back(c);
         }

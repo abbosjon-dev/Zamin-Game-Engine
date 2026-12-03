@@ -11,6 +11,7 @@
 #include "Zamin/Renderer/Buffer.h"
 #include "Zamin/Renderer/ViewFrame.h"
 #include "Zamin/Renderer/LightClusters.h"
+#include "Zamin/Renderer/LocalShadows.h"
 #include "Zamin/Renderer/OcclusionCulling.h"
 #include "Zamin/Renderer/RenderGraph.h"
 #include "Zamin/Renderer/Renderer2D.h"
@@ -108,8 +109,8 @@ uniform int u_EntityID;
 #define ENTITY_ID u_EntityID
 #endif
 
-// The local lights, clustered (LightClusterGrid): texels 0 .. 3 x lights the lights (position + range, radiance + cos inner,
-// direction + cos outer, as float bits), then one record per cluster (first index, count), then the light indices, four
+// The local lights, clustered (LightClusterGrid): texels 0 .. 4 x lights the lights (position + range, radiance + cos inner,
+// direction + cos outer, as float bits; x of the fourth its shadow's first view + 1, 0 for none), then one record per cluster (first index, count), then the light indices, four
 // to a texel.
 uniform usamplerBuffer u_LightClusters;
 
@@ -149,6 +150,15 @@ uniform int u_Mirrored;       // the transform has a negative scale: the mesh's 
 // uniform block (FrameBlockGLSL, uploaded once per frame for every mesh shader).
 #define MAX_EXTRA_SUNS 3
 uniform sampler2DShadow u_ShadowMap;
+// Point and spot light shadows (LocalShadowPlanner): each shadowed light's views (a spot light 1, a point light 6: +X -X +Y
+// -Y +Z -Z) in the local shadow atlas. A light's cluster record has its first view + 1 (0: no shadow).
+uniform sampler2DShadow u_LocalShadowAtlas;
+layout(std140) uniform ZaminLocalShadows
+{
+    mat4 zl_Matrix[96]; // a view's view-projection
+    vec4 zl_Tile[96];   // xy the tile's corner in the atlas (uv), z its size (uv), w its texel's world size per metre from the light
+    vec4 zl_Params;     // x the atlas texel (uv), y normal bias, z filter (as zf_Shadow.z)
+};
 uniform sampler2D u_EnvMap;
 
 vec2 EquirectUV(vec3 d)
@@ -279,6 +289,50 @@ float ShadowFactor(vec3 N, vec3 L)
     float fadeStart = u_CascadeSplits[u_CascadeCount - 1] * 0.85;
     float fade = clamp((v_ViewDepth - fadeStart) / (u_CascadeSplits[u_CascadeCount - 1] - fadeStart), 0.0, 1.0);
     return mix(shadow, 1.0, fade);
+}
+
+// A point / spot light's shadow (1 lit, 0 in shadow): the view the fragment falls in (a point light: the cube face of the
+// largest axis from the light), a normal offset and a push towards the light scaled by the tile's texel at this distance
+// (instead of a depth bias: the views are perspective), then the scene's filter inside the tile.
+float LocalShadowFactor(int first, bool point, vec3 lightPos, vec3 N, vec3 L, float dist)
+{
+    float NdotL = clamp(dot(N, L), 0.0, 1.0);
+    float texelWorld = zl_Tile[first].w * dist;
+    vec3 p = v_WorldPos + N * texelWorld * zl_Params.y * (1.5 + 2.0 * (1.0 - NdotL)) + L * texelWorld;
+    int view = first;
+    if (point)
+    {
+        vec3 d = p - lightPos;
+        vec3 a = abs(d);
+        view += a.x >= a.y && a.x >= a.z ? (d.x > 0.0 ? 0 : 1) : a.y >= a.z ? (d.y > 0.0 ? 2 : 3) : (d.z > 0.0 ? 4 : 5);
+    }
+    vec4 ls = zl_Matrix[view] * vec4(p, 1.0);
+    if (ls.w <= 0.0)
+        return 1.0;
+    vec3 proj = ls.xyz / ls.w * 0.5 + 0.5;
+    if (proj.z > 1.0 || proj.x < 0.0 || proj.x > 1.0 || proj.y < 0.0 || proj.y > 1.0)
+        return 1.0;
+    vec4 tile = zl_Tile[view];
+    float texel = zl_Params.x;
+    int mode = int(zl_Params.z);
+    float reach = mode == 0 ? 0.0 : mode == 1 ? 1.0 : mode == 2 ? 2.0 : 2.5;
+    float margin = texel * (reach + 0.5);
+    vec2 lo = tile.xy + vec2(margin), hi = tile.xy + vec2(tile.z - margin);
+    vec2 uv = tile.xy + proj.xy * tile.z;
+    if (mode == 0)
+        return texture(u_LocalShadowAtlas, vec3(clamp(uv, lo, hi), proj.z));
+    float sum = 0.0;
+    if (mode == 3)
+    {
+        for (int i = 0; i < 16; i++)
+            sum += texture(u_LocalShadowAtlas, vec3(clamp(uv + c_Poisson[i] * (2.5 * texel), lo, hi), proj.z));
+        return sum / 16.0;
+    }
+    int r = mode == 1 ? 1 : 2;
+    for (int x = -r; x <= r; x++)
+        for (int y = -r; y <= r; y++)
+            sum += texture(u_LocalShadowAtlas, vec3(clamp(uv + vec2(x, y) * texel, lo, hi), proj.z));
+    return sum / float((2 * r + 1) * (2 * r + 1));
 }
 
 vec3 FresnelSchlickRoughness(float cosTheta, vec3 F0, float roughness)
@@ -522,7 +576,7 @@ void main()
         for (uint k = 0u; k < cluster.y; k++)
         {
             uint at = cluster.x + k;
-            int i = int(texelFetch(u_LightClusters, zf_ClusterBase.y + int(at >> 2u))[int(at & 3u)]) * 3;
+            int i = int(texelFetch(u_LightClusters, zf_ClusterBase.y + int(at >> 2u))[int(at & 3u)]) * 4;
             vec4 posRange = uintBitsToFloat(texelFetch(u_LightClusters, i));
             vec4 radiance = uintBitsToFloat(texelFetch(u_LightClusters, i + 1));
             vec4 dirCos = uintBitsToFloat(texelFetch(u_LightClusters, i + 2));
@@ -535,6 +589,13 @@ void main()
             attenuation *= smoothstep(dirCos.w, radiance.w, dot(-L, dirCos.xyz));
             if (attenuation <= 0.0)
                 continue;
+            uint shadow = texelFetch(u_LightClusters, i + 3).x;
+            if (shadow != 0u)
+            {
+                attenuation *= LocalShadowFactor(int(shadow) - 1, dirCos.w < -1.5, posRange.xyz, N, L, dist);
+                if (attenuation <= 0.0)
+                    continue;
+            }
             AddLight(N, V, L, radiance.rgb * attenuation, albedo, metallic, roughness, F0, diffuse, specular);
         }
     }
@@ -756,6 +817,20 @@ layout(std140) uniform ZaminFrame
         static_assert(sizeof(FrameUniforms) == 64 * 6 + 16 * (15 + 9 + 3 + 3 + 4), "std140: vec4 / mat4 members only, no padding");
         constexpr uint32_t LightClusterUnit = 15; // the texture unit of u_LightClusters (the terrain shader uses 0 .. 14)
         constexpr uint32_t FrameBlockBinding = 0;
+
+        // The ZaminLocalShadows block (the mesh fragment shader's point / spot light shadows).
+        struct LocalShadowUniforms
+        {
+            glm::mat4 Matrix[LocalShadowPlanner::MaxViews]{};
+            glm::vec4 Tile[LocalShadowPlanner::MaxViews]{};
+            glm::vec4 Params{ 0.0f };
+        };
+        static_assert(LocalShadowPlanner::MaxViews == 96, "s_MeshFS's ZaminLocalShadows block has these sizes");
+        static_assert(sizeof(LocalShadowUniforms) == 96 * 64 + 96 * 16 + 16, "std140: vec4 / mat4 members only, no padding");
+        constexpr uint32_t LocalShadowBlockBinding = 1;
+        // The local shadow atlas's texture unit: past the OpenGL 4.1 minimum of 16 (the terrain shader uses 0 .. 15), so
+        // local shadows need a GPU with more (every desktop GPU of the 4.x generation has 32); without, lights cast none.
+        constexpr uint32_t LocalShadowUnit = 16;
 
         // `src` with the frame block after its #version line.
         std::string WithFrameBlock(const std::string& src)
@@ -1057,6 +1132,15 @@ void main()
             std::vector<Renderer3D::CapturedDraw> Captured;
 
             Ref<RenderGraphBufferObject> ImmediateClusters; // the light clusters of scenes drawn outside a frame graph
+            // Point / spot light shadows: the atlas (made when a scene first needs it), the shader's block, the planner
+            // (its static cache is what the atlas holds), and what the last scene with shadowed lights did.
+            bool LocalShadowsSupported = false;
+            Ref<Framebuffer> LocalShadowMap;
+            uint32_t LocalShadowMapSize = 0;
+            Ref<UniformBuffer> LocalShadowUniformBuffer;
+            LocalShadowPlanner LocalPlanner;
+            std::vector<Renderer3D::LocalShadowInfo> LastLocalShadows;
+            uint32_t LastLocalShadowAtlas = 0;
             Ref<Shader> HeatmapShader, OverlayCompositeShader; // the editor's light cluster heatmap
         };
 
@@ -1087,10 +1171,19 @@ void main()
 
         // The mesh shaders read the frame's values from one uniform buffer; their texture units never change.
         s_Data->FrameUniformBuffer = UniformBuffer::Create((uint32_t)sizeof(FrameUniforms), FrameBlockBinding);
+        GLint fragmentUnits = 0;
+        glGetIntegerv(GL_MAX_TEXTURE_IMAGE_UNITS, &fragmentUnits);
+        s_Data->LocalShadowsSupported = fragmentUnits > GLint(LocalShadowUnit);
+        if (!s_Data->LocalShadowsSupported)
+            ZM_CORE_WARN("Renderer3D: {} fragment texture units - point and spot lights cast no shadows (they need {})", fragmentUnits,
+                         LocalShadowUnit + 1);
+        s_Data->LocalShadowUniformBuffer = UniformBuffer::Create((uint32_t)sizeof(LocalShadowUniforms), LocalShadowBlockBinding);
         for (auto& shader : { s_Data->MeshShader, s_Data->SkinnedMeshShader, s_Data->InstancedMeshShader, s_Data->TerrainShader })
         {
             if (!shader->BindUniformBlock("ZaminFrame", FrameBlockBinding))
                 ZM_CORE_ERROR("Shader '{}': the ZaminFrame uniform block was not found", shader->GetName());
+            if (!shader->BindUniformBlock("ZaminLocalShadows", LocalShadowBlockBinding))
+                ZM_CORE_ERROR("Shader '{}': the ZaminLocalShadows uniform block was not found", shader->GetName());
             shader->Bind();
             shader->SetInt("u_AlbedoMap", 0);
             shader->SetInt("u_ShadowMap", 1);
@@ -1099,6 +1192,8 @@ void main()
             shader->SetInt("u_EmissiveMap", 4);
             shader->SetInt("u_EnvMap", 5);
             shader->SetInt("u_LightClusters", (int)LightClusterUnit);
+            // (Without the unit the sampler shares the sun's atlas unit - the same sampler type - and is never read.)
+            shader->SetInt("u_LocalShadowAtlas", s_Data->LocalShadowsSupported ? (int)LocalShadowUnit : 1);
         }
 
         TextureSpecification spec;
@@ -1136,6 +1231,21 @@ void main()
     }
 
     uint32_t Renderer3D::GetShadowMapRendererID() { return s_Data->ShadowMap->GetDepthAttachmentRendererID(); }
+
+    const std::vector<Renderer3D::LocalShadowInfo>& Renderer3D::GetLastLocalShadows()
+    {
+        static const std::vector<LocalShadowInfo> s_None;
+        return s_Data ? s_Data->LastLocalShadows : s_None;
+    }
+
+    uint32_t Renderer3D::GetLocalShadowAtlasRendererID()
+    {
+        return s_Data && s_Data->LocalShadowMap ? s_Data->LocalShadowMap->GetDepthAttachmentRendererID() : 0;
+    }
+
+    uint32_t Renderer3D::GetLocalShadowAtlasSize() { return s_Data && s_Data->LocalShadowMap ? s_Data->LocalShadowMapSize : 0; }
+
+    bool Renderer3D::AreLocalShadowsSupported() { return s_Data && s_Data->LocalShadowsSupported; }
 
     void Renderer3D::BeginScene(const glm::mat4& view, const glm::mat4& projection, const glm::vec3& cameraPosition,
                                 const SceneEnvironment& environment)
@@ -1480,6 +1590,10 @@ void main()
         CascadeSplit = std::isfinite(CascadeSplit) ? std::clamp(CascadeSplit, 0.0f, 1.0f) : 0.75f;
         DepthBias = std::isfinite(DepthBias) ? std::clamp(DepthBias, 0.0f, MaxDepthBias) : 0.0005f;
         NormalBias = std::isfinite(NormalBias) ? std::clamp(NormalBias, 0.0f, MaxNormalBias) : 1.0f;
+        LocalLights = std::min(LocalLights, LocalShadowPlanner::MaxLights);
+        if (LocalAtlasSize < 1536) LocalAtlasSize = 1024;
+        else if (LocalAtlasSize < 3072) LocalAtlasSize = 2048;
+        else LocalAtlasSize = 4096;
     }
 
     void SkySettings::Sanitize()
@@ -1570,6 +1684,15 @@ void main()
             std::vector<glm::uvec3> PhaseTwoBatches;
             std::vector<int32_t> TransparentCommand;
             uint32_t CommandBuffer = 0;
+            // Point / spot light shadows: whether this scene has any, the planner's candidates and slots (its shadowed
+            // lights), each view's matrix and atlas tile (as the shader's block), and per local light its first view + 1
+            // (0: none; the cluster records).
+            bool LocalShadows = false;
+            std::vector<LocalShadowCandidate> LocalCandidates;
+            std::vector<LocalShadowSlot> LocalSlots;
+            std::vector<glm::mat4> LocalViews;
+            std::vector<glm::vec4> LocalTiles;
+            std::vector<uint32_t> LightShadowView;
         };
         StageState s_Stage;
 
@@ -1700,7 +1823,8 @@ void main()
     }
 
     // The point + spot lights (point lights first, as the scene gave them) clustered for this camera, and the buffer
-    // texture's contents: 3 texels a light, one record per cluster (first index, count), the indices four to a texel.
+    // texture's contents: 4 texels a light (the fourth: its shadow's first view + 1, st.LightShadowView), one record per
+    // cluster (first index, count), the indices four to a texel.
     static void PackLightClusters(StageState& st, const SceneEnvironment& env, const glm::mat4& view, const glm::mat4& projection)
     {
         auto& stats = Renderer::GetStats();
@@ -1716,6 +1840,8 @@ void main()
             const glm::vec4 posRange(position, range);
             for (const glm::vec4& v : { posRange, radiance, dirCos })
                 st.ClusterData.push_back(glm::floatBitsToUint(v));
+            const size_t light = spheres.size();
+            st.ClusterData.push_back({ light < st.LightShadowView.size() ? st.LightShadowView[light] : 0u, 0u, 0u, 0u });
             spheres.push_back({ position, range });
         };
         for (const PointLight& pl : env.PointLights)
@@ -1737,7 +1863,7 @@ void main()
         const bool few = spheres.size() <= LightClusterGrid::SingleClusterLights && LightClusterGrid::GetRendererDimensions() == defaults;
         const glm::uvec3 dimensions = few ? glm::uvec3(1u) : LightClusterGrid::GetRendererDimensions();
         grid.SetDimensions(dimensions.x, dimensions.y, dimensions.z);
-        const uint64_t fixedTexels = uint64_t(spheres.size()) * 3 + grid.GetClusterCount();
+        const uint64_t fixedTexels = uint64_t(spheres.size()) * 4 + grid.GetClusterCount();
         const uint64_t maxTexels = RenderCommand::GetMaxBufferTextureTexels();
         grid.SetMaxReferences(uint32_t(std::min<uint64_t>(maxTexels > fixedTexels ? (maxTexels - fixedTexels) * 4 : 0, LightClusterGrid::MaxReferences)));
         grid.Build(view, projection, spheres);
@@ -1992,6 +2118,9 @@ void main()
                a.Mat.Tiling == b.Mat.Tiling && a.Mat.Offset == b.Mat.Offset;
     }
 
+    static void PlanLocalShadows(StageState& st, const SceneEnvironment& env, const glm::mat4& viewProj);
+    static void UploadLocalShadows(const StageState& st, RenderStatistics& stats);
+
     // The frame's values for every mesh shader: one upload of the ZaminFrame block.
     static void UploadFrameUniforms(const SceneEnvironment& env, const glm::mat4& viewProj, const CascadeData& cascades,
                                     const ShadowSettings& shadowSettings, const SkySettings& skySettings, bool shadows,
@@ -2045,6 +2174,7 @@ void main()
         s_Data->FrameUniformBuffer->SetData(&f, (uint32_t)used);
         stats.UniformBufferUploads++;
         stats.UniformBufferBytes += (uint32_t)used;
+        UploadLocalShadows(st, stats);
     }
 
     // How many texels of each streamed texture of the visible surfaces fall on a screen pixel at their nearest point: a
@@ -2184,7 +2314,9 @@ void main()
         // Texture residency: the mip level the visible surfaces' textures need (TextureStreaming).
         NoteStreamedTextures(visible);
 
-        // The point and spot lights into this camera's clusters (uploaded by the "Light clusters" pass).
+        // The point and spot lights into this camera's clusters (uploaded by the "Light clusters" pass), with their
+        // shadows' views.
+        PlanLocalShadows(st, env, viewProj);
         PackLightClusters(st, env, s_Data->View, s_Data->Projection);
         st.Occlusion = false;
         st.History = nullptr;
@@ -2241,6 +2373,84 @@ void main()
                 s_Data->Captured.push_back(std::move(draw));
             }
         s_Data->EndSceneCount++;
+    }
+
+    // Draws shadow casters (queue indices; the shadow shaders' u_LightSpace is set): the casters with the same mesh (and
+    // cutout material) in one instanced draw. `local`: a point / spot light's view - packed foliage is not drawn (its
+    // shadow set is culled for the sun's cascades) and the sun's caster statistics are left alone.
+    static void DrawShadowCasters(const std::vector<size_t>& casters, bool local)
+    {
+        StageState& st = s_Stage;
+        auto& stats = Renderer::GetStats();
+        std::vector<SurfaceState>& states = st.States;
+        // Casters with the same mesh (and cutout material) in one instanced draw: depth
+        // only, so the order does not change the result.
+        const bool instancing = s_Data->Instancing;
+        static FlatBatches batches; // (kept between frames: no allocations)
+        GroupInstances(
+            casters.size(), Renderer3D::MaxInstancesPerDraw,
+            [&](size_t k) { return instancing && !s_Data->Queue[casters[k]].MeshRef->IsSkinned() && !s_Data->Queue[casters[k]].Foliage; },
+            [&](size_t k) {
+            const DrawItem& item = s_Data->Queue[casters[k]];
+            size_t h = std::hash<const void*>()(item.MeshRef.get());
+            return HashCombine(h, states[casters[k]].AlphaTestedShadow ? std::hash<const void*>()(item.Mat.AlbedoMap.get()) : 0);
+        },
+            [&](size_t x, size_t y) {
+            bool alpha = states[casters[x]].AlphaTestedShadow;
+            return alpha == states[casters[y]].AlphaTestedShadow &&
+                   SameShadowCaster(s_Data->Queue[casters[x]], s_Data->Queue[casters[y]], alpha);
+        },
+            batches);
+        for (size_t b = 0; b < batches.Count(); b++)
+        {
+            const std::span<const size_t> batch = batches.Batch(b);
+            const DrawItem& item = s_Data->Queue[casters[batch[0]]];
+            const SurfaceState& state = states[casters[batch[0]]];
+            bool skinned = item.MeshRef->IsSkinned();
+            bool instanced = batch.size() > 1 || bool(item.Foliage);
+            auto& sh = instanced                 ? (state.AlphaTestedShadow ? s_Data->InstancedCutoutShadowShader : s_Data->InstancedShadowShader)
+                       : state.AlphaTestedShadow ? (skinned ? s_Data->SkinnedCutoutShadowShader : s_Data->CutoutShadowShader)
+                                                 : (skinned ? s_Data->SkinnedShadowShader : s_Data->ShadowShader);
+            sh->Bind();
+            if (skinned) sh->SetMat4Array("u_Joints", item.Joints.data(), (uint32_t)item.Joints.size());
+            if (!instanced) sh->SetMat4("u_Model", item.Transform);
+            if (state.AlphaTestedShadow)
+            {
+                (item.Mat.AlbedoMap ? item.Mat.AlbedoMap : s_Data->WhiteTexture)->Bind(0);
+                sh->SetInt("u_AlbedoMap", 0);
+                sh->SetFloat("u_AlbedoAlpha", item.Mat.Albedo.a);
+                sh->SetFloat("u_AlphaCutoff", item.Mat.AlphaCutoff);
+                sh->SetFloat2("u_Tiling", item.Mat.Tiling);
+                sh->SetFloat2("u_Offset", item.Mat.Offset);
+            }
+            if (instanced)
+            {
+                if (item.Foliage)
+                {
+                    // The batch's shadow set (culled against the cascades' volumes) for this LOD.
+                    stats.ShadowCasterCount--;
+                    if (!item.Foliage->Draw(item.MeshRef, item.FoliageLOD, true)) continue;
+                    const auto& counts = item.Foliage->GetStats();
+                    auto count = counts.CountsAvailable ? (item.FoliageLOD ? counts.ShadowFar : counts.ShadowNear) : 0u;
+                    stats.ShadowCasterCount += count;
+                    stats.InstancedShadowDrawCount++;
+                    stats.InstancedShadowCasterCount += count;
+                    stats.DrawCalls++;
+                    continue;
+                }
+                UploadInstances(batch, &casters);
+                RenderCommand::DrawIndexedInstanced(item.MeshRef->GetInstancedVertexArray(s_Data->InstanceBuffer),
+                                                    item.MeshRef->GetIndexCount(), (uint32_t)batch.size());
+                if (!local)
+                {
+                    stats.InstancedShadowDrawCount++;
+                    stats.InstancedShadowCasterCount += (uint32_t)batch.size();
+                }
+            }
+            else
+                RenderCommand::DrawIndexed(item.MeshRef->GetVertexArray(), item.MeshRef->GetIndexCount());
+            stats.DrawCalls++;
+        }
     }
 
     static void StageShadows()
@@ -2325,71 +2535,191 @@ void main()
                 stats.ShadowCasterCount += (uint32_t)casters.size();
                 stats.CascadeShadowCasters[c] += (uint32_t)casters.size();
                 stats.CascadeCulledShadowCasters[c] += stats.CulledShadowCasterCount - culledBefore;
-                // Casters with the same mesh (and cutout material) in one instanced draw: depth
-                // only, so the order does not change the result.
-                const bool instancing = s_Data->Instancing;
-                static FlatBatches batches; // (kept between frames: no allocations)
-                GroupInstances(
-                    casters.size(), Renderer3D::MaxInstancesPerDraw,
-                    [&](size_t k) { return instancing && !s_Data->Queue[casters[k]].MeshRef->IsSkinned() && !s_Data->Queue[casters[k]].Foliage; },
-                    [&](size_t k) {
-                    const DrawItem& item = s_Data->Queue[casters[k]];
-                    size_t h = std::hash<const void*>()(item.MeshRef.get());
-                    return HashCombine(h, states[casters[k]].AlphaTestedShadow ? std::hash<const void*>()(item.Mat.AlbedoMap.get()) : 0);
-                },
-                    [&](size_t x, size_t y) {
-                    bool alpha = states[casters[x]].AlphaTestedShadow;
-                    return alpha == states[casters[y]].AlphaTestedShadow &&
-                           SameShadowCaster(s_Data->Queue[casters[x]], s_Data->Queue[casters[y]], alpha);
-                },
-                    batches);
-                for (size_t b = 0; b < batches.Count(); b++)
-                {
-                    const std::span<const size_t> batch = batches.Batch(b);
-                    const DrawItem& item = s_Data->Queue[casters[batch[0]]];
-                    const SurfaceState& state = states[casters[batch[0]]];
-                    bool skinned = item.MeshRef->IsSkinned();
-                    bool instanced = batch.size() > 1 || bool(item.Foliage);
-                    auto& sh = instanced                 ? (state.AlphaTestedShadow ? s_Data->InstancedCutoutShadowShader : s_Data->InstancedShadowShader)
-                               : state.AlphaTestedShadow ? (skinned ? s_Data->SkinnedCutoutShadowShader : s_Data->CutoutShadowShader)
-                                                         : (skinned ? s_Data->SkinnedShadowShader : s_Data->ShadowShader);
-                    sh->Bind();
-                    if (skinned) sh->SetMat4Array("u_Joints", item.Joints.data(), (uint32_t)item.Joints.size());
-                    if (!instanced) sh->SetMat4("u_Model", item.Transform);
-                    if (state.AlphaTestedShadow)
-                    {
-                        (item.Mat.AlbedoMap ? item.Mat.AlbedoMap : s_Data->WhiteTexture)->Bind(0);
-                        sh->SetInt("u_AlbedoMap", 0);
-                        sh->SetFloat("u_AlbedoAlpha", item.Mat.Albedo.a);
-                        sh->SetFloat("u_AlphaCutoff", item.Mat.AlphaCutoff);
-                        sh->SetFloat2("u_Tiling", item.Mat.Tiling);
-                        sh->SetFloat2("u_Offset", item.Mat.Offset);
-                    }
-                    if (instanced)
-                    {
-                        if(item.Foliage)
-                        {
-                            // The batch's shadow set (culled against the cascades' volumes) for this LOD.
-                            stats.ShadowCasterCount--;
-                            if(!item.Foliage->Draw(item.MeshRef,item.FoliageLOD,true))continue;
-                            const auto& counts=item.Foliage->GetStats();
-                            auto count=counts.CountsAvailable?(item.FoliageLOD?counts.ShadowFar:counts.ShadowNear):0u;
-                            stats.ShadowCasterCount+=count;stats.InstancedShadowDrawCount++;stats.InstancedShadowCasterCount+=count;stats.DrawCalls++;
-                            continue;
-                        }
-                        UploadInstances(batch, &casters);
-                        RenderCommand::DrawIndexedInstanced(item.MeshRef->GetInstancedVertexArray(s_Data->InstanceBuffer),
-                                                            item.MeshRef->GetIndexCount(), (uint32_t)batch.size());
-                        stats.InstancedShadowDrawCount++;
-                        stats.InstancedShadowCasterCount += (uint32_t)batch.size();
-                    }
-                    else
-                        RenderCommand::DrawIndexed(item.MeshRef->GetVertexArray(), item.MeshRef->GetIndexCount());
-                    stats.DrawCalls++;
-                }
+                DrawShadowCasters(casters, false);
             }
             RenderCommand::RestoreRenderTarget();
         }
+    }
+
+    // Which point / spot lights get a shadow in this scene (LocalShadowPlanner: the budget, the atlas, the static cache),
+    // their views' matrices and tiles, and per local light its first view + 1 (PackLightClusters puts it in the light's
+    // record). The atlas is made or resized now (recording: nothing draws yet).
+    static void PlanLocalShadows(StageState& st, const SceneEnvironment& env, const glm::mat4& viewProj)
+    {
+        st.LocalShadows = false;
+        st.LocalCandidates.clear();
+        st.LocalSlots.clear();
+        st.LocalViews.clear();
+        st.LocalTiles.clear();
+        st.LightShadowView.clear();
+        const size_t total = std::min<size_t>(env.PointLights.size() + env.SpotLights.size(), Renderer3D::MaxLocalLights);
+        if (!s_Data->LocalShadowsSupported || s_Data->Queue.empty() || total == 0)
+            return;
+        const Frustum frustum = Frustum::FromViewProjection(viewProj);
+        uint32_t light = 0;
+        auto add = [&](bool point, const glm::vec3& position, const glm::vec3& direction, float range, float outer, const LocalShadowRequest& r) {
+            const uint32_t index = light++;
+            if (!r.Cast)
+                return;
+            LocalShadowCandidate c;
+            c.Key = r.Key;
+            c.Point = point;
+            c.Position = position;
+            c.Direction = direction;
+            c.Range = range;
+            c.OuterAngle = outer;
+            c.Priority = r.Priority;
+            c.Static = r.Static;
+            c.Visible = range > 0.0f && frustum.Intersects(Sphere{ position, range });
+            c.Light = index;
+            st.LocalCandidates.push_back(c);
+        };
+        for (const PointLight& pl : env.PointLights)
+        {
+            if (light == total) break;
+            add(true, pl.Position, glm::vec3(0.0f, -1.0f, 0.0f), pl.Radius, 90.0f, pl.Shadow);
+        }
+        for (const SpotLight& sl : env.SpotLights)
+        {
+            if (light == total) break;
+            const float len = glm::length(sl.Direction);
+            add(false, sl.Position, len > 1e-6f ? sl.Direction / len : glm::vec3(0.0f, -1.0f, 0.0f), sl.Range, sl.OuterAngle, sl.Shadow);
+        }
+        s_Data->LastLocalShadows.clear();
+        if (st.LocalCandidates.empty())
+            return;
+        auto& stats = Renderer::GetStats();
+        stats.LocalShadowCandidates += uint32_t(st.LocalCandidates.size());
+        const LocalShadowPlanner::Settings settings = LocalShadowPlanner::Settings::ForAtlas(st.Shadow.LocalAtlasSize, st.Shadow.LocalLights);
+        if (settings.Budget > 0 && (!s_Data->LocalShadowMap || s_Data->LocalShadowMapSize != settings.AtlasSize))
+        {
+            RenderCommand::SaveRenderTarget();
+            if (s_Data->LocalShadowMap)
+                s_Data->LocalShadowMap->Resize(settings.AtlasSize, settings.AtlasSize);
+            else
+            {
+                FramebufferSpecification spec;
+                spec.Width = spec.Height = settings.AtlasSize;
+                spec.Attachments = { FramebufferTextureFormat::DEPTH32F };
+                s_Data->LocalShadowMap = Framebuffer::Create(spec);
+            }
+            RenderCommand::RestoreRenderTarget();
+            s_Data->LocalShadowMapSize = settings.AtlasSize;
+            s_Data->LocalPlanner.Invalidate(); // (a new texture holds nothing)
+        }
+        LocalShadowPlanner& planner = s_Data->LocalPlanner;
+        const std::vector<LocalShadowSlot>& slots = planner.Plan(st.LocalCandidates, s_Data->CameraPosition, settings);
+        const LocalShadowStats& ps = planner.GetStats();
+        stats.LocalShadowLights += ps.Selected;
+        stats.LocalShadowSkipped += ps.OverBudget + ps.NoRoom;
+        stats.LocalShadowCached += ps.Cached;
+
+        // The editor's view of it: every light that asked, with its tiles when it got them.
+        for (const LocalShadowCandidate& c : st.LocalCandidates)
+            s_Data->LastLocalShadows.push_back({ c.Key, c.Point, false, c.Visible, false, 0, {} });
+        for (const LocalShadowSlot& slot : slots)
+        {
+            Renderer3D::LocalShadowInfo& info = s_Data->LastLocalShadows[slot.Candidate];
+            info.Shadowed = true;
+            info.Cached = !slot.Render;
+            info.TileSize = slot.TileSize;
+            info.Block = slot.Block;
+        }
+        s_Data->LastLocalShadowAtlas = settings.AtlasSize;
+        if (slots.empty())
+            return;
+
+        st.LocalSlots.assign(slots.begin(), slots.end());
+        st.LightShadowView.assign(total, 0u);
+        const float atlas = float(settings.AtlasSize);
+        for (const LocalShadowSlot& slot : st.LocalSlots)
+        {
+            const LocalShadowCandidate& c = st.LocalCandidates[slot.Candidate];
+            st.LightShadowView[c.Light] = slot.FirstView + 1;
+            // A texel's world size per metre from the light (the shader's normal offset).
+            const float texelPerMetre = 2.0f * std::tan(0.5f * LocalShadowPlanner::GetFieldOfView(c)) / float(slot.TileSize);
+            for (uint32_t v = 0; v < slot.ViewCount; v++)
+            {
+                const LocalShadowRect tile = slot.GetTile(v);
+                st.LocalViews.push_back(LocalShadowPlanner::GetViewProjection(c, v));
+                st.LocalTiles.push_back({ float(tile.X) / atlas, float(tile.Y) / atlas, float(tile.Width) / atlas, texelPerMetre });
+            }
+        }
+        st.LocalShadows = true;
+    }
+
+    // The local shadows' block and atlas for the mesh shaders (a scene without them: the block is not read).
+    static void UploadLocalShadows(const StageState& st, RenderStatistics& stats)
+    {
+        if (!st.LocalShadows || !s_Data->LocalShadowMap)
+            return;
+        static LocalShadowUniforms u;
+        const size_t views = std::min<size_t>(st.LocalViews.size(), LocalShadowPlanner::MaxViews);
+        std::copy_n(st.LocalViews.begin(), views, u.Matrix);
+        std::copy_n(st.LocalTiles.begin(), views, u.Tile);
+        u.Params = { 1.0f / float(s_Data->LocalShadowMapSize), st.Shadow.NormalBias, float(int(st.Shadow.Filter)), 1.0f };
+        s_Data->LocalShadowUniformBuffer->SetData(&u, (uint32_t)sizeof(u));
+        stats.UniformBufferUploads++;
+        stats.UniformBufferBytes += (uint32_t)sizeof(u);
+    }
+
+    static void BindLocalShadowAtlas(const StageState& st)
+    {
+        if (st.LocalShadows && s_Data->LocalShadowMap)
+            RenderCommand::BindTextureUnit(LocalShadowUnit, s_Data->LocalShadowMap->GetDepthAttachmentRendererID());
+    }
+
+    // The point / spot light shadows (PlanLocalShadows' slots): each view of a light drawn this frame (a static light
+    // the atlas still holds is not) into its tile of the local shadow atlas, cleared first, with the casters inside the
+    // view (its far plane is the light's range).
+    static void StageLocalShadows()
+    {
+        StageState& st = s_Stage;
+        if (!st.LocalShadows || !s_Data->LocalShadowMap)
+            return;
+        ZM_PROFILE_SCOPE("Local shadows");
+        auto& stats = Renderer::GetStats();
+        const auto start = std::chrono::steady_clock::now();
+        RenderCommand::SaveRenderTarget();
+        GLint scissorBox[4];
+        glGetIntegerv(GL_SCISSOR_BOX, scissorBox);
+        const GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST);
+        s_Data->LocalShadowMap->Bind();
+        RenderCommand::SetDepthWrite(true);
+        glEnable(GL_SCISSOR_TEST);
+        static std::vector<size_t> casters;
+        for (const LocalShadowSlot& slot : st.LocalSlots)
+        {
+            if (!slot.Render)
+                continue;
+            for (uint32_t v = 0; v < slot.ViewCount; v++)
+            {
+                const LocalShadowRect tile = slot.GetTile(v);
+                RenderCommand::SetViewport(tile.X, tile.Y, tile.Width, tile.Height);
+                glScissor(GLint(tile.X), GLint(tile.Y), GLsizei(tile.Width), GLsizei(tile.Height));
+                glClear(GL_DEPTH_BUFFER_BIT);
+                const glm::mat4& lightSpace = st.LocalViews[slot.FirstView + v];
+                for (auto& sh : { s_Data->ShadowShader, s_Data->SkinnedShadowShader, s_Data->CutoutShadowShader, s_Data->SkinnedCutoutShadowShader,
+                                  s_Data->InstancedShadowShader, s_Data->InstancedCutoutShadowShader })
+                {
+                    sh->Bind();
+                    sh->SetMat4("u_LightSpace", lightSpace);
+                }
+                const Frustum view = Frustum::FromViewProjection(lightSpace);
+                casters.clear();
+                for (size_t i = 0; i < s_Data->Queue.size(); i++)
+                    if (st.States[i].CastsShadow && !s_Data->Queue[i].Foliage && view.Intersects(s_Data->Queue[i].WorldBounds))
+                        casters.push_back(i);
+                stats.LocalShadowCasters += uint32_t(casters.size());
+                stats.LocalShadowViews++;
+                DrawShadowCasters(casters, true);
+            }
+        }
+        glScissor(scissorBox[0], scissorBox[1], scissorBox[2], scissorBox[3]);
+        if (!scissor)
+            glDisable(GL_SCISSOR_TEST);
+        RenderCommand::RestoreRenderTarget();
+        stats.LocalShadowMilliseconds += float(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
     }
 
     static void StageOpaqueMeshes(int phase);
@@ -2431,6 +2761,7 @@ void main()
                 shader->SetInt("u_DebugView", (int)env.DebugView);
             }
             RenderCommand::BindTextureUnit(1, s_Data->ShadowMap->GetDepthAttachmentRendererID());
+            BindLocalShadowAtlas(st);
             (env.EnvMap ? env.EnvMap->GetTexture() : s_Data->WhiteTexture)->Bind(5);
 
             // Editor "edges only" view: the edges would write the entity IDs only on their own
@@ -2613,6 +2944,7 @@ void main()
         ZM_PROFILE_SCOPE("Transparent surfaces");
         const std::vector<size_t>& transparent = st.Transparent;
         RenderCommand::BindBufferTexture(LightClusterUnit, st.ClusterLights > 0 ? st.ClusterTexture : 0);
+        BindLocalShadowAtlas(st);
         if (!transparent.empty())
         {
             RenderCommand::SetBlendMode(BlendMode::Premultiplied);
@@ -3255,6 +3587,12 @@ void main()
             }
             atlas = graph.Import(sceneIndex == 0 ? std::string_view("Shadow atlas") : std::string_view("Shadow atlas (more scenes)"), s_Data->ShadowMap);
         }
+        // Point / spot light shadows: their atlas (planned while the scene was prepared; drawn by "Local shadows").
+        RenderGraphResource localAtlas;
+        const bool localShadows = st.LocalShadows && s_Data->LocalShadowMap;
+        if (localShadows)
+            localAtlas = graph.Import(sceneIndex == 0 ? std::string_view("Local shadow atlas") : std::string_view("Local shadow atlas (more scenes)"),
+                                      s_Data->LocalShadowMap);
         const bool more = sceneIndex > 0;
         // The light clusters: a buffer the opaque and transparent passes (and the heatmap) read.
         RenderGraphResource clusters;
@@ -3310,6 +3648,8 @@ void main()
                 [&](RenderGraphBuilder& b) {
                 if (readsAtlas && atlas.IsValid())
                     b.Read(atlas);
+                if (readsAtlas && localAtlas.IsValid())
+                    b.Read(localAtlas);
                 if (d.Clusters.IsValid())
                     b.Read(d.Clusters);
                 if (after.IsValid())
@@ -3334,6 +3674,18 @@ void main()
                 more ? "Shadows (more scenes)" : "Shadows", [&](RenderGraphBuilder& b) { b.Write(atlas); },
                 [d](RenderGraphContext&) {
                     // (The cascades bind the atlas themselves and come back to whatever was bound.)
+                SwapPacket(*d.Packet);
+                d.Run();
+                SwapPacket(*d.Packet);
+            });
+        }
+        if (localShadows)
+        {
+            const Stage d{ packet, &StageLocalShadows, {} };
+            graph.AddPass(
+                more ? "Local shadows (more scenes)" : "Local shadows", [&](RenderGraphBuilder& b) { b.Write(localAtlas); },
+                [d](RenderGraphContext&) {
+                // (The lights' views bind the atlas themselves and come back to whatever was bound.)
                 SwapPacket(*d.Packet);
                 d.Run();
                 SwapPacket(*d.Packet);
@@ -3559,6 +3911,7 @@ void main()
             st.ClusterTexture = s_Data->ImmediateClusters->Texture;
         }
         StageShadows();
+        StageLocalShadows();
         StageOpaque();
         StageSky();
         StageGrid();

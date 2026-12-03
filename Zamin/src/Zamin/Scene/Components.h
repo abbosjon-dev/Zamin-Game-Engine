@@ -1094,6 +1094,11 @@ namespace Zamin {
         glm::vec3 Color{ 1.0f };
         float Intensity = 5.0f;
         float Radius = 10.0f;
+        /// Shadows (off by default): six views of a cube in the local shadow atlas, for the lights the scene's budget
+        /// (ShadowSettings::LocalLights) picks each frame - the closest and those with the highest ShadowPriority.
+        bool CastShadows = false;
+        float ShadowPriority = 1.0f; ///< x the light's score in that choice (0: never shadowed)
+        bool StaticShadow = false;   ///< its shadow is drawn once and kept while the light does not move or change
     };
 
     /// A cone of light from the entity's position along its forward axis (-Z, like the directional
@@ -1106,6 +1111,10 @@ namespace Zamin {
         float Range = 15.0f;
         float InnerAngle = 20.0f;
         float OuterAngle = 30.0f;
+        /// Shadows (off by default): one perspective view of the cone in the local shadow atlas (see PointLightComponent).
+        bool CastShadows = false;
+        float ShadowPriority = 1.0f;
+        bool StaticShadow = false;
 
         static constexpr float MaxAngle = 89.0f;
         /// The angles the renderer uses: outer in (0, MaxAngle], inner in [0, outer].

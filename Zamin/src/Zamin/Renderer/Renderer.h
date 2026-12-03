@@ -74,6 +74,14 @@ namespace Zamin {
         uint32_t OcclusionIndirectDraws = 0;  ///< phase two's indirect draws (GPU test); their instances are OcclusionTested
         uint32_t OcclusionLatency = 0;        ///< GPU test: how many frames late OcclusionCulled is (its asynchronous readback)
         uint32_t OcclusionValidated = 0, OcclusionMismatches = 0; ///< Renderer3D::SetOcclusionValidation: records compared / differing
+        /// Point and spot light shadows (LocalShadowPlanner):
+        uint32_t LocalShadowCandidates = 0;   ///< lights whose CastShadows is on
+        uint32_t LocalShadowLights = 0;       ///< of them with a shadow this frame (within the budget, in the atlas)
+        uint32_t LocalShadowSkipped = 0;      ///< visible ones left without: past the budget or no room in the atlas
+        uint32_t LocalShadowCached = 0;       ///< shadowed lights whose tiles were kept (static, unchanged)
+        uint32_t LocalShadowViews = 0;        ///< views drawn into the atlas this frame (a spot light 1, a point light 6)
+        uint32_t LocalShadowCasters = 0;      ///< caster draws into those views
+        float LocalShadowMilliseconds = 0;    ///< CPU time of the views' culling and draws
 
         /// One line for logs (ZAMIN_EDITOR_STATS / ZAMIN_PLAYER_STATS): what was drawn, culled
         /// and instanced.

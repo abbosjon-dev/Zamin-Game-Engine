@@ -3,6 +3,10 @@
 // and the views' matrices (the face the shader picks holds the point).
 #include "TestAssertions.h"
 #include <Zamin/Renderer/LocalShadows.h>
+#include <Zamin/Scene/Components.h>
+#include <Zamin/Scene/Entity.h>
+#include <Zamin/Scene/Scene.h>
+#include <Zamin/Scene/SceneSerializer.h>
 
 #include <algorithm>
 #include <random>
@@ -289,4 +293,49 @@ TEST(LocalShadowViewsProjectWhatTheShaderLooksUp)
     CHECK(std::abs(e.x / e.w) < 1.0f && std::abs(e.y / e.w) < 1.0f);
     CHECK_NEAR(LocalShadowPlanner::GetFieldOfView(point), glm::radians(90.0f), 1e-6f);
     CHECK(LocalShadowPlanner::GetNear(10.0f) > 0.0f && LocalShadowPlanner::GetNear(10.0f) < 0.5f);
+}
+
+TEST(LightShadowSettingsSaveOnlyWhenSet)
+{
+    // A light without a shadow saves as it always did (no new keys); one with a shadow keeps its settings.
+    Ref<Scene> scene = CreateRef<Scene>();
+    Entity plain = scene->CreateEntity("Plain");
+    plain.AddComponent<PointLightComponent>();
+    Entity point = scene->CreateEntity("Shadowed point");
+    auto& p = point.AddComponent<PointLightComponent>();
+    p.CastShadows = true;
+    p.ShadowPriority = 2.5f;
+    Entity spot = scene->CreateEntity("Shadowed spot");
+    auto& s = spot.AddComponent<SpotLightComponent>();
+    s.CastShadows = true;
+    s.StaticShadow = true;
+    scene->GetSettings().Shadows.LocalLights = 3;
+    SceneSerializer writer(scene);
+    const std::string text = writer.SerializeToString();
+    CHECK(text.find("\"CastShadows\": true") != std::string::npos);
+    CHECK(text.find("\"LocalLights\": 3") != std::string::npos);
+    CHECK(text.find("\"LocalAtlasSize\"") == std::string::npos); // the default: not written
+
+    Ref<Scene> loaded = CreateRef<Scene>();
+    SceneSerializer reader(loaded);
+    CHECK(reader.DeserializeFromString(text));
+    int found = 0;
+    for (auto e : loaded->GetAllEntitiesWith<PointLightComponent>())
+    {
+        Entity entity(e, loaded.get());
+        const auto& l = entity.GetComponent<PointLightComponent>();
+        if (entity.GetName() == "Plain")
+            CHECK(!l.CastShadows && l.ShadowPriority == 1.0f && !l.StaticShadow);
+        else
+            CHECK(l.CastShadows && l.ShadowPriority == 2.5f && !l.StaticShadow);
+        found++;
+    }
+    for (auto e : loaded->GetAllEntitiesWith<SpotLightComponent>())
+    {
+        const auto& l = loaded->GetRegistry().get<SpotLightComponent>(e);
+        CHECK(l.CastShadows && l.StaticShadow && l.ShadowPriority == 1.0f);
+        found++;
+    }
+    CHECK(found == 3);
+    CHECK(loaded->GetSettings().Shadows.LocalLights == 3 && loaded->GetSettings().Shadows.LocalAtlasSize == 2048);
 }

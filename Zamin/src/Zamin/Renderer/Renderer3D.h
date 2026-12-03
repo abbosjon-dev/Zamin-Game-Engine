@@ -10,6 +10,7 @@
 #include "Zamin/Renderer/EditorViewSettings.h"
 #include "Zamin/Renderer/RendererAPI.h"
 #include "Zamin/Renderer/Frustum.h"
+#include "Zamin/Renderer/LocalShadows.h"
 
 #include <glm/glm.hpp>
 #include <unordered_set>
@@ -28,12 +29,22 @@ namespace Zamin {
         bool CastShadows = true;
     };
 
+    /// A point or spot light's shadow settings (LocalShadowPlanner: the budget, the atlas, the static cache).
+    struct LocalShadowRequest
+    {
+        bool Cast = false;     ///< off: no shadow (the default)
+        bool Static = false;   ///< the shadow is kept while the light does not change
+        float Priority = 1.0f; ///< x the light's score when the budget picks the shadowed lights
+        uint64_t Key = 0;      ///< the light from frame to frame (the scene: its entity's ID); 0: not kept
+    };
+
     struct PointLight
     {
         glm::vec3 Position{ 0.0f };
         glm::vec3 Color{ 1.0f };
         float Intensity = 5.0f;
         float Radius = 10.0f;
+        LocalShadowRequest Shadow;
     };
 
     /// A cone of light: full brightness within InnerAngle of Direction, a smooth fade
@@ -48,6 +59,7 @@ namespace Zamin {
         float Range = 15.0f;
         float InnerAngle = 20.0f;
         float OuterAngle = 30.0f;
+        LocalShadowRequest Shadow;
     };
 
     /// Editor view modes of the 3D scene: what the mesh shader shows instead of the lit picture.
@@ -101,6 +113,11 @@ namespace Zamin {
         float CascadeSplit = 0.75f;           ///< where the cascades end: 0 evenly spaced .. 1 logarithmic (finer near the camera)
         float DepthBias = 0.0005f;            ///< subtracted from the depth that is compared (light space, 0..1): less acne, more gap
         float NormalBias = 1.0f;              ///< x the offset along the surface normal (about 1.5 .. 3.5 shadow texels)
+        /// Point and spot light shadows (the lights whose CastShadows is on): at most this many lights a frame get one
+        /// (0 .. LocalShadowPlanner::MaxLights), in an atlas of LocalAtlasSize texels per side (1024 / 2048 / 4096).
+        /// They use Filter too.
+        uint32_t LocalLights = 8;
+        uint32_t LocalAtlasSize = 2048;
 
         /// Values from a file or a script brought into range: the atlas size to the nearest of
         /// 1024 / 2048 / 4096, the counts and biases clamped, anything not finite to its default.
@@ -390,6 +407,25 @@ namespace Zamin {
                              const GridSettings& settings = {});
 
         static uint32_t GetShadowMapRendererID();  ///< the shadow atlas texture (the editor's debug view)
+
+        /// A point / spot light that asked for a shadow in the last scene with local lights (the editor: the light's
+        /// inspector, the render graph viewer's atlas view).
+        struct LocalShadowInfo
+        {
+            uint64_t Key = 0;        ///< LocalShadowRequest::Key (the scene: the entity's ID)
+            bool Point = false;
+            bool Shadowed = false;   ///< it got a shadow (else: past the budget, no room, or lighting nothing in view)
+            bool Visible = false;    ///< its range touches the view
+            bool Cached = false;     ///< its tiles were kept from an earlier frame (static)
+            uint32_t TileSize = 0;   ///< texels per side of each view
+            LocalShadowRect Block;   ///< its tiles in the atlas
+        };
+        static const std::vector<LocalShadowInfo>& GetLastLocalShadows();
+        /// The local shadow atlas (0 until a scene has a shadowed point / spot light) and its size.
+        static uint32_t GetLocalShadowAtlasRendererID();
+        static uint32_t GetLocalShadowAtlasSize();
+        /// False when the GPU has too few texture units for them (point and spot lights then cast no shadows).
+        static bool AreLocalShadowsSupported();
 
         /// How a mesh with this material and world transform is drawn (no GPU needed).
         static SurfaceState GetSurfaceState(const Material& material, const glm::mat4& transform, bool castShadows = true);

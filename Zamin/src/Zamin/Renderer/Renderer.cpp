@@ -138,7 +138,11 @@ namespace Zamin {
                                                   OcclusionMilliseconds,
                                                   OcclusionGPUScenes ? std::format(" (GPU: {} indirect draws, counts {} frames late)", OcclusionIndirectDraws, OcclusionLatency)
                                                                      : std::string(" (readback)"))
-                                    : std::string());
+                                    : std::string()) +
+               (LocalShadowCandidates ? std::format(" | local shadows: {} of {} lights ({} without, {} kept), {} views, {} casters, {:.2f} ms",
+                                                    LocalShadowLights, LocalShadowCandidates, LocalShadowSkipped, LocalShadowCached, LocalShadowViews,
+                                                    LocalShadowCasters, LocalShadowMilliseconds)
+                                      : std::string());
     }
 
     std::filesystem::path Renderer::GetResourcesDirectory()

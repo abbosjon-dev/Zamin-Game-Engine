@@ -223,6 +223,13 @@ comes from. The signal handler uses only safe (async-signal-safe) calls; the pro
 exit code. `--no-crash-handler` - for a debugger / core dump, `--no-crash-dialog` - without the window.
 In automatic runs (`ZAMIN_MAX_FRAMES`, `--benchmark`) the window is not shown.
 
+A copy of every report also goes to the **crash folder** shared by the editor, the player and exported games:
+`$ZAMIN_CRASH_DIR`, else `$XDG_DATA_HOME/zamin/crashes`, else `~/.local/share/zamin/crashes`, named
+`crash-<date_time>-<program>.txt`. Since report format 2 the header has `Report format: 2`, `Build ID` (libZamin.so's GNU
+build ID), `Program build ID` and a `System:` line, and after the backtrace come the x86-64 registers, 256 bytes of stack
+at `rsp` and the code bytes at `rip`. `zamin-release crashes` and the editor's Help > Crash reports window list them;
+uploading them is opt-in and has no built-in service ([Release.md](Release.md#crash-reports-and-telemetry)).
+
 **Asserts.** `ZM_ASSERT(condition, "message {}", value)` / `ZM_CORE_ASSERT` are checked in Debug builds (and in a
 Release built with `-DZAMIN_ASSERTS=ON`). On a failure a `CRITICAL` line goes to the log (the expression, the message,
 `file:line`, the function), then: with a debugger attached it stops at that place, otherwise the program `abort`s and
@@ -468,6 +475,9 @@ itself does not change (the Release module is in `<project>/Build/ExportRelease`
 | `ZAMIN_EDITOR_STATS=memory` / `jobs` | editor | The Memory / Job system sections of the Statistics panel are open; memory and jobs to the log on exit |
 | `ZAMIN_PLAYER_CRASH_TEST=<frame>:<segv / abort / fpe / exception / assert>` | player | A deliberate crash (`assert` - a failed `ZM_ASSERT`) |
 | `ZAMIN_CRASH_DIALOG=1` | player | The crash window in automatic runs too |
+| `ZAMIN_CRASH_DIR=<folder>` | all | The crash folder (section 7; default `~/.local/share/zamin/crashes`); the unit tests point it at a temporary folder |
+| `ZAMIN_TELEMETRY_CONFIG=<file>` | all, `zamin-release` | The crash upload consent file instead of `~/.config/zamin/crash-telemetry.json` ([Release.md](Release.md#crash-reports-and-telemetry)) |
+| `ZAMIN_EDITOR_CRASH_REPORTS=1` | editor | The Crash Reports window is open (Help > Crash reports) |
 | `ZAMIN_PLAYER_NO_CULLING=1`, `ZAMIN_PLAYER_NO_INSTANCING=1` | player | Frustum culling / instancing off (for a comparison) |
 | `ZAMIN_EDITOR_EXPORT=<folder>` | editor | Exports the game in frame 5 and waits for it to finish |
 | `ZAMIN_EDITOR_EXPORT_REPORT=<folder>` | editor | Opens an earlier export report in its window |

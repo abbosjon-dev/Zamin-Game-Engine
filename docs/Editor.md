@@ -126,7 +126,7 @@ statistics, Compilation, Profiler, Audio Mixer, Localization, Animation, Animato
 assets, Sprite editor, Tile palette, Undo history, Views (extra scene views, 4 views
 (a 2x2 layout)), Layout, ImGui demo.
 
-**Help**: Keyboard shortcuts (`F1`), About Zamin.
+**Help**: Keyboard shortcuts (`F1`), Crash reports (the crash folder's reports and the opt-in upload setting - [Release.md](Release.md#crash-reports-and-telemetry)), About Zamin.
 
 ## 4. Hierarchy
 

@@ -139,6 +139,7 @@ Given at configure time with `-D<NAME>=<value>`.
 | `ZAMIN_OPTIMIZE_SERIALIZER_IN_DEBUG` | `ON` | The scene serializer with `-O2` in Debug too (large scenes several times faster); `OFF` to step through it in a debugger |
 | `ZAMIN_OPTIMIZE_PARTICLES_IN_DEBUG` | `ON` | The particle simulation with `-O2` in Debug too (~30x faster); `OFF` for the debugger |
 | `ZAMIN_GAME_MODULE_OUTPUT_DIR` | empty (in a build folder other than `build/`: `<build>/GameModules`) | The game modules are written to this folder instead of `Projects/<Game>/Binaries`, and the build's own programs (`<build>/bin`) load them from there (when the project's module is newer - an editor compile - that one). The main `build/` folder writes the modules to `Binaries/`; a second build (Release, Clang, a benchmark) does not overwrite them |
+| `ZAMIN_PACKAGE_SAMPLES` | `Brookside2D;Brookside3D;LanternKeeper;BeaconPass` | The sample projects the engine's own release package carries in `Projects/` (compiler-free ones only) - [Release.md](Release.md#1-the-package) |
 | `ZAMIN_PLUGIN_OUTPUT_DIR` | empty | Where `zamin_add_plugin` writes a plugin's library instead of `Binaries/` next to its `CMakeLists.txt` (unset in a sanitizer build: `<ZAMIN_GAME_MODULE_OUTPUT_DIR>/Plugins/<Name>`) - [Plugins.md](Plugins.md#building) |
 
 For example - only the engine and the player, Shipping:
@@ -187,6 +188,8 @@ of the log, in crash reports and in the editor's "About Zamin" window ([Runtime.
 | `render_tests`, `update_render_references` | The rendering regression test / regenerating the reference pictures ([Testing.md](Testing.md)) |
 | `editor_smoke`, `hot_reload_test`, `export_test` | Every editor window, script hot reload, the export test |
 | `package_games` | The three sample games: export + check + `.tar.gz` (section 10) |
+| `package` | The engine's own release package `Zamin-<version>-linux-x86_64.tar.gz` (+ `.sha256`; CPack, signed with `ZAMIN_RELEASE_SIGNING_KEY`) - [Release.md](Release.md#2-building-the-package) |
+| `zamin-release` | The release tool: keys, manifest, sign, verify, install / update / rollback, crash reports ([Release.md](Release.md)) |
 | `bench`, `render_bench`, `player_bench`, `particle_bench`, `nav_bench` | Benchmarks ([Benchmarks.md](Benchmarks.md)) |
 | `format_check`, `format_stats` | The clang-format check ([Testing.md, section 9](Testing.md#9-formatting---clang-format)) |
 | `docs` | The Doxygen API reference (section 7; only when Doxygen is found) |
@@ -455,6 +458,11 @@ ZAMIN_EDITOR_EXPORT=/tmp/Platformer2D ZAMIN_MAX_FRAMES=8 xvfb-run -a ./build/bin
   runs the tests and uploads the game builds as artifacts (`player-builds-gcc`,
   `player-builds-clang`: `.tar.gz` + `.sha256`, 14 days). The other jobs: `sanitizers`, `format`, `coverage`
   ([Testing.md](Testing.md#ci-githubworkflowslinuxyml)).
+
+**The engine itself** (the editor, the player and `zamin-release`, not a game) is packaged with
+`cmake --install <build> --component Engine --prefix <folder> --strip` or `cmake --build <build> --target package`: a
+relocatable folder (RUNPATH `$ORIGIN`) with `release-manifest.json` (every file's SHA-256), `THIRD_PARTY_LICENSES` and an
+Ed25519 signature; installed, updated and rolled back with `zamin-release` - [Release.md](Release.md).
 
 The performance test for checking an export (`--benchmark N`, `--benchmark-out`, the limits) - [Runtime.md, section 12](Runtime.md#12-the-performance-test-headless).
 

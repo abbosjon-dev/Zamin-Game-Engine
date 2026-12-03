@@ -24,6 +24,7 @@ scripts. Numbers and measured results: [Quality.md](Quality.md).
 | Networking (transport, session, RPCs, graph networking nodes, NetArena) | `./build/bin/ZaminTests --filter Net`, `ctest --test-dir build -R 'NetworkIntegration|BenchNetSmoke|SampleNetArena'`, `xvfb-run -a -s '-screen 0 1600x1000x24 -nolisten tcp' python3 Tests/network_editor_test.py` | ~1 s, ~1 minute, ~2 minutes |
 | Plugins (manifests, load / unload / reload, crash isolation, the Plugins window, export) | `./build/bin/ZaminTests --filter Plugin`, `ctest --test-dir build -R PluginSystem`, `xvfb-run -a -s '-screen 0 1600x1000x24 -nolisten tcp' python3 Tests/plugin_editor_test.py` | ~1 s, ~20 s, ~3 minutes |
 | Long sessions (leaks, growth, crashes over time), saving, autosave, crash handling | `python3 Tests/soak.py` (ctest `Soak`; `--profile long` for 60 minutes a scenario), `python3 Tests/crash_recovery_test.py` (ctest `CrashRecovery`) | ~8 minutes, ~5 minutes |
+| Release packaging, signing, update / rollback, the crash folder and the Crash Reports window | `./build/bin/ZaminTests --filter 'Release*,Crash*'`, `ctest --test-dir build -R 'ThirdPartyLicenses|ReleasePackage|ReleaseInstall|CrashReportsEditor'` ([Release.md](Release.md#9-tests)) | ~10 s, ~30 s, ~1.5 minutes, ~30 s |
 | Documentation, a component, the script API or a player option | `Tests/docs_check.py` (after a component change first `Tests/docs_components.py --update docs/Components.md`), `Tests/docs_snippets.py` | ~1 s, ~5 s |
 | Content authoring: import settings, materials, atlases, the cook, asset undo | `ctest --test-dir build -R ContentRoundtrip` (`python3 Tests/content_roundtrip_test.py --sample Brookside3D`), `xvfb-run -a -s '-screen 0 1600x1000x24 -nolisten tcp' python3 Tests/content_editor_test.py` | ~1.5 minutes, ~1 minute |
 | The render graph, temporal AA, the Render Graph window | `./build/bin/ZaminTests "RenderGraph*:TemporalAA*"`, `Tests/render_tests.sh --filter TAA`, `xvfb-run -a -s '-screen 0 1600x1000x24 -nolisten tcp' python3 Tests/render_graph_editor_test.py` | ~1 s, ~10 s, ~3 minutes |
@@ -437,6 +438,10 @@ itself: the lines that would change in the whole code base must not exceed 3.5 %
 | `PluginSystem` | `sdk;plugins` | `Tests/PluginLoadTests.cpp` (`ZaminPluginTests`): real plugin libraries in a temporary project - dependency order, a crashing and a throwing startup, ABI / missing / too old dependency refusals, a name clash that keeps the owner's registration, unload with dependents (data kept, everything unregistered), 100 load / reload / unload rounds (run it in an AddressSanitizer build too), a rebuilt library picked up by Reload, strip, enable / disable, the runtime host, the export and the exported game in `ZaminPlayer --headless` ([Plugins.md](Plugins.md#8-tests)) |
 | `Soak` | `soak;gui;slow` | `Tests/soak.py` (short profile, ~10 minutes; section 5b) - `build/Soak` |
 | `CrashRecovery` | `crash;gui;slow` | `Tests/crash_recovery_test.py` (section 5c) - `build/CrashRecovery` |
+| `ThirdPartyLicenses` | `release` | `Tests/third_party_licenses_test.py`: every dependency, vendor folder, libsodium and font has a licence entry whose text is in `THIRD_PARTY_LICENSES` ([Release.md](Release.md#third-party-licences)) |
+| `ReleasePackage` | `release` | `Tests/release_package_test.py`: the CPack package signed with a throw-away key; verify, install, update, refused tampered / unsigned / untrusted / symlinked packages, a broken update rolled back by itself, explicit rollback ([Release.md](Release.md#9-tests)) |
+| `ReleaseInstall` | `release;gui;slow` | `Tests/release_install_test.py`: the clean-machine test - install into a fresh prefix, then with the repository hidden (mount namespace) and `env -i`: ldd, editor smoke, export, the exported game run and crashed, crash folder and opt-in upload, the system requirements check - `build/ReleaseInstall` |
+| `CrashReportsEditor` | `release;gui` | `Tests/crash_reports_editor_test.py`: the Crash Reports window on two real player crashes - select, the opt-in, delete - `build/CrashReportsEditor` |
 | `EditorSmoke` | `gui;slow` | `Tests/editor_smoke.sh` |
 | `ScriptHotReload` | `gui;slow` | `Tests/hot_reload_test.sh` |
 | `ExportTest` | `gui;slow` | `Tests/export_test.sh` (Platformer2D) |
@@ -461,6 +466,7 @@ the GUI tests (sequential, need a display or xvfb), `ctest --test-dir build -L s
 | `build`: World partition tests | `ctest -R 'BenchWorldSmoke|WorldScaleFlythrough'`, `Tests/world_editor_test.py` (xvfb) | `world-partition-<cc>` |
 | `build`: Networking tests | `ctest -R 'NetworkIntegration|BenchNetSmoke'`, `Tests/network_editor_test.py` (xvfb) | `network-tests-<cc>` |
 | `build`: Long-session soak, crash and recovery | `Tests/soak.py --out soak`, `Tests/crash_recovery_test.py --out crash-recovery` | `soak-<cc>` (both folders) |
+| `build`: Release package and clean-machine install, Crash Reports window | `Tests/release_package_test.py`, `Tests/release_install_test.py --shots release-install`, `Tests/crash_reports_editor_test.py` (xvfb) | `soak-<cc>` (`release-install/`) |
 | `build`: Export test + game builds | `Tests/package_games.sh --out player-builds` | `export-test-<cc>`, `player-builds-<cc>` |
 | `build`: headless screenshots | `ZaminPlayer` / `ZaminEditor` (`ZAMIN_MAX_FRAMES`, `ZAMIN_SCREENSHOT`) | `screenshots-<cc>` |
 | `sanitizers` (`asan`, `ubsan-clang`) | `Tests/sanitize.sh address --smoke --editor-smoke`, `Tests/sanitize.sh undefined --compiler clang` | `sanitizer-<name>` |
@@ -500,7 +506,7 @@ tab (found by code coverage).
 The section name is the section heading in `Tests/ZaminTests.cpp` (a code comment, in English).
 
 <!-- test-catalog:begin -->
-_Generated by `Tests/test_catalog.py --update docs/Testing.md`: 1563 unit tests, 170 sections (in the order of the files of the `ZaminTests` target). To run one test: `./build/bin/ZaminTests <Name>`._
+_Generated by `Tests/test_catalog.py --update docs/Testing.md`: 1568 unit tests, 173 sections (in the order of the files of the `ZaminTests` target). To run one test: `./build/bin/ZaminTests <Name>`._
 
 | # | Section | Tests | Names |
 |---|---|---|---|
@@ -673,7 +679,10 @@ _Generated by `Tests/test_catalog.py --update docs/Testing.md`: 1563 unit tests,
 | 167 | occlusion culling: the depth pyramid | 2 | `OcclusionPyramidNeverCullsAVisibleBox`, `OcclusionPyramidEdgeCases` |
 | 168 | phase two's indirect draws (the GPU test's oracle) | 1 | `OcclusionDrawListMatchesTheBoxTestAndPacksInOrder` |
 | 169 | local light shadows: budget, atlas, cache | 6 | `LocalShadowsSelectTheBestLightsWithinTheBudget`, `LocalShadowsPackBlocksWithoutOverlapInsideTheAtlas`, `LocalShadowsUseSmallerTilesWhenTheAtlasIsFull`, `LocalShadowsKeepAStaticLightsTilesUntilItChanges`, `LocalShadowViewsProjectWhatTheShaderLooksUp`, `LightShadowSettingsSaveOnlyWhenSet` |
-| 170 | M16 Editor II | 16 | `ConsoleFilterAndCollapse`, `GameViewResolutionLayout`, `EditorPreferencesSettings`, `ShortcutRegistryLookup`, `KeyChordAtPress`, `RecentFilesMRU`, `EditorAutosaveRecovery`, `UndoHistoryNamingAndJumps`, `EditorLayoutLibraryFiles`, `SceneViewAxesAndCamera`, `EntityLabelsLayoutAndFade`, `SceneStatisticsCounting`, `ExternalEditorCommands`, `CompilerOutputParsing`, `IdleThrottleDecision`, `EditorIIPureLogic` |
+| 170 | P7 release: signatures, manifest, verification | 2 | `ReleaseSha256AndEd25519`, `ReleaseManifestVerification` |
+| 171 | P7 release: install, update, rollback | 1 | `ReleaseInstallUpdateRollback` |
+| 172 | P7 release: the crash folder and the opt-in upload hook | 2 | `CrashFolderReportsWithBuildIdAndRegisters`, `CrashUploadIsOptInWithLocalSink` |
+| 173 | M16 Editor II | 16 | `ConsoleFilterAndCollapse`, `GameViewResolutionLayout`, `EditorPreferencesSettings`, `ShortcutRegistryLookup`, `KeyChordAtPress`, `RecentFilesMRU`, `EditorAutosaveRecovery`, `UndoHistoryNamingAndJumps`, `EditorLayoutLibraryFiles`, `SceneViewAxesAndCamera`, `EntityLabelsLayoutAndFade`, `SceneStatisticsCounting`, `ExternalEditorCommands`, `CompilerOutputParsing`, `IdleThrottleDecision`, `EditorIIPureLogic` |
 <!-- test-catalog:end -->
 
 

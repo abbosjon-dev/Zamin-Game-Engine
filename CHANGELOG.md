@@ -15,6 +15,17 @@ milestone starts, add a section for it ([CONTRIBUTING.md](CONTRIBUTING.md#9-the-
 
 2026-11-08 · tasks 481–500 · from `670faf9` on (the newest milestone)
 
+- **Release, update and crash reports v1 - P7, Linux** (2026-12-03, [docs/Release.md](docs/Release.md)): the engine's
+  own release package (`cmake --install --component Engine`, CPack `.tar.gz` + `.sha256`, relocatable with RUNPATH
+  `$ORIGIN`, stripped, the compiler-free samples), `release-manifest.json` with every file's SHA-256 and a
+  `THIRD_PARTY_LICENSES` bundle (configure fails when a dependency has no licence entry); the `zamin-release` tool with
+  Ed25519 signatures (libsodium) - keygen, sign, verify, install / update into versioned folders with atomic
+  `current` / `previous` links, a health check with automatic rollback, explicit rollback, status, verify-installed;
+  crash reports format 2 (build IDs, system, registers, stack and code bytes) copied into a shared crash folder,
+  `zamin-release crashes` and the editor's Help > Crash reports window; an opt-in, off-by-default crash upload hook
+  with only a local test sink (nothing is sent over the network); system requirements measured from the binaries;
+  `ThirdPartyLicenses`, `ReleasePackage`, `ReleaseInstall` (clean machine: the repository hidden, a scrubbed
+  environment) and `CrashReportsEditor` tests. Windows / macOS not started (on request).
 - **Networking v1** (2026-11-28, [docs/Networking.md](docs/Networking.md)): a UDP transport of its own (handshake with
   version/project checks and a challenge token, reliable-ordered and unreliable channels, fragmentation, rate limits,
   session resume, a link conditioner), a server-authoritative replication session (delta snapshots against the acked

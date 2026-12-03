@@ -65,6 +65,7 @@ The home page is the [README](../README.md).
 |---|---|
 | [BuildAndExport.md](BuildAndExport.md) | Requirements, CMake options and presets, building a game module, Doxygen, export, packaging, distribution |
 | [Runtime.md, section 11](Runtime.md#11-export) | An exported game from the player's side |
+| [Release.md](Release.md) | The engine's own release package: CPack `.tar.gz`, the SHA-256 manifest, Ed25519 signing, install / update / automatic and explicit rollback, system requirements measured from the binaries, third-party licences, the crash folder and the opt-in crash upload hook |
 
 The API reference (Doxygen, from the comments in the headers): `cmake --build build --target docs` →
 `build/docs/html/index.html` ([BuildAndExport.md, section 7](BuildAndExport.md#7-the-api-reference-doxygen)).

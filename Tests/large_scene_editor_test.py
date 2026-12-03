@@ -140,7 +140,11 @@ def has(key):
 
 try:
     # ---- 1. the city in Play: clustered lights and the two occlusion phases (the window's section opened first)
-    click('rendergraph/largescene')
+    for _ in range(5):  # (a click lost while the editor loads the city is repeated)
+        click('rendergraph/largescene')
+        time.sleep(2)
+        if 'rendergraph/clustered-lights' in values():
+            break
     wait(lambda: values().get('rendergraph/clustered-lights', 0) > 100 and values().get('rendergraph/occlusion-culled', 0) > 0,
          'the city with clustered lights and occlusion culling', 300)
     for key in ('pass/Light clusters', 'pass/Opaque', 'pass/Occlusion pyramid', 'pass/Opaque (occlusion tested)', 'target/Light clusters',

@@ -8,6 +8,7 @@
 #include "Zamin/Math/Geometry.h"
 
 #include <glm/glm.hpp>
+#include <glm/gtc/type_precision.hpp>
 
 #include <algorithm>
 #include <cstdint>
@@ -22,6 +23,16 @@ namespace Zamin {
     {
         glm::vec3 Position{ 0.0f };
         float Range = 1.0f;
+    };
+
+    /// A light as the cluster assignment tests it (LightClusterGrid::Prepare): its sphere in view space and the
+    /// clusters its view-space box can reach (the candidates: tiles Min.xy .. Max.xy, slices Min.z .. Max.z).
+    struct ClusterCandidate
+    {
+        glm::vec3 Center{ 0.0f };       ///< view space
+        float ReachSquared = 0.0f;      ///< the range (a hair wider) squared
+        glm::u8vec3 Min{ 0 }, Max{ 0 };
+        bool Valid = false;             ///< false: its sphere misses the view volume (in no list)
     };
 
     /// What one build of the grid did (the scene statistics, the benchmark).
@@ -70,10 +81,34 @@ namespace Zamin {
         /// The most light indices a build stores (at most MaxReferences; the renderer lowers it to what its buffer
         /// texture can hold).
         void SetMaxReferences(uint32_t count) { m_MaxReferences = std::min(count, MaxReferences); }
+        uint32_t GetMaxReferences() const { return m_MaxReferences; }
 
         /// Lists the lights of every cluster for a camera (`projection` perspective or orthographic, OpenGL clip space,
-        /// jitter allowed). Lights whose sphere misses the view volume are in no list.
+        /// jitter allowed). Lights whose sphere misses the view volume are in no list. Prepare, then Assign.
         void Build(const glm::mat4& view, const glm::mat4& projection, std::span<const ClusterLight> lights);
+
+        /// The first half of Build: the slices, every cluster's box and every light's candidates (the GPU build's input).
+        void Prepare(const glm::mat4& view, const glm::mat4& projection, std::span<const ClusterLight> lights);
+        /// The second half on the CPU: each light into the candidate clusters its sphere touches (light by light).
+        void Assign();
+        /// Assign the GPU's way, on the CPU (the GPU build's reference): each cluster walks every light in order and
+        /// keeps the first MaxLightsPerCluster touching it; a prefix sum gives the offsets and the global limit cuts the
+        /// last lists. The same lists as Assign while nothing overflows (Assign drops past the global limit light by
+        /// light instead).
+        void AssignPerCluster();
+        /// Whether a candidate's sphere touches a cluster's box (the test both sides make, float for float).
+        bool Touches(const ClusterCandidate& candidate, uint32_t cluster) const;
+        /// Prepare's candidates (one per light given).
+        const std::vector<ClusterCandidate>& GetCandidates() const { return m_Candidates; }
+        /// Whether Prepare found a usable camera (false: no light is listed).
+        bool IsPrepared() const { return m_Prepared; }
+        /// At most this many light indices the lists can hold (the candidates' clusters, at most the limits): the GPU
+        /// build's index buffer size.
+        uint64_t GetReferenceBound() const;
+        /// The GPU build's input after Prepare, 16-byte texels: per cluster its box (min.xyz, max.xyz as float bits), then
+        /// per light its view-space centre and reach squared (float bits) and its candidate range (x0 | x1 << 8 | y0 << 16
+        /// | y1 << 24, z0 | z1 << 8; x0 > x1 for none).
+        void PackGPUInput(std::vector<glm::uvec4>& out) const;
 
         /// The slice a view depth (distance along the view direction) falls into, as the shader computes it:
         /// floor(log(depth) * scale + bias) (perspective) or floor(depth * scale + bias), clamped to the slices.
@@ -104,10 +139,14 @@ namespace Zamin {
         float m_SliceScale = 1.0f, m_SliceBias = 0.0f, m_Near = 0.1f, m_Far = 100.0f;
         bool m_Logarithmic = true;
         uint32_t m_MaxReferences = MaxReferences;
+        bool m_Prepared = false;
         std::vector<AABB> m_Bounds;
+        std::vector<ClusterCandidate> m_Candidates;
         std::vector<uint32_t> m_Offsets, m_Counts, m_Indices;
         std::vector<uint64_t> m_Pairs; // (cluster << 32 | light), kept between builds
         LightClusterStats m_Stats;
+
+        void FinishLists(bool fromPairs);
     };
 
 }

@@ -648,7 +648,8 @@ void main()
         glUniform1i(phase, 1);
         glUniform1ui(count, list.GetDrawCount());
         glDispatchCompute(Groups(list.GetDrawCount(), 64), 1, 1);
-        glMemoryBarrier(GL_COMMAND_BARRIER_BIT | GL_VERTEX_ATTRIB_ARRAY_BARRIER_BIT | GL_SHADER_STORAGE_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT);
+        // (No barrier after the last dispatch: the caller's render graph puts one after its compute pass, with the bits
+        // of the passes that use the commands, the visibility and the packed instances.)
         for (GLuint i = 0; i < 7; i++)
             glBindBufferBase(GL_SHADER_STORAGE_BUFFER, i, 0);
         return true;

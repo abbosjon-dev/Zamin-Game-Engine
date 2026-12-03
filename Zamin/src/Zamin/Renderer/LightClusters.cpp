@@ -57,6 +57,14 @@ namespace Zamin {
     void LightClusterGrid::Build(const glm::mat4& view, const glm::mat4& projection, std::span<const ClusterLight> lights)
     {
         const auto start = std::chrono::steady_clock::now();
+        Prepare(view, projection, lights);
+        Assign();
+        m_Stats.CPUMilliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    }
+
+    void LightClusterGrid::Prepare(const glm::mat4& view, const glm::mat4& projection, std::span<const ClusterLight> lights)
+    {
+        const auto start = std::chrono::steady_clock::now();
         const uint32_t clusterCount = GetClusterCount();
         m_Stats = {};
         m_Stats.Lights = uint32_t(lights.size());
@@ -65,6 +73,9 @@ namespace Zamin {
         m_Offsets.assign(clusterCount, 0);
         m_Indices.clear();
         m_Pairs.clear();
+        m_Candidates.assign(lights.size(), ClusterCandidate{});
+        m_Bounds.resize(clusterCount);
+        m_Prepared = false;
 
         // The camera's depth range (OpenGL clip space; glm's perspective / ortho with or without a jitter).
         m_Logarithmic = projection[3][3] == 0.0f;
@@ -84,6 +95,7 @@ namespace Zamin {
             m_Stats.CPUMilliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
             return;
         }
+        m_Prepared = true;
         if (m_Logarithmic)
             camNear = std::max(camNear, 1e-4f);
 
@@ -133,7 +145,6 @@ namespace Zamin {
             const double d = z + 1 >= m_Slices ? double(m_Far) : boundary(z + 1);
             return m_Logarithmic ? d * 1.002 : d + thickness * 0.01 + 1e-4;
         };
-        m_Bounds.resize(clusterCount);
         for (uint32_t z = 0; z < m_Slices; z++)
         {
             const double d0 = lowDepth(z), d1 = highDepth(z);
@@ -165,11 +176,12 @@ namespace Zamin {
                 }
         }
 
-        // Every light into the clusters its sphere touches: the slices and tiles its view-space box can reach (one more
-        // on each side), then the sphere against each cluster's box.
+        // Every light's candidates: the slices and tiles its view-space box can reach (one more on each side); Assign
+        // (or the GPU) then tests the sphere against each candidate cluster's box.
         const glm::vec2 tiles = { float(m_TilesX), float(m_TilesY) };
         for (uint32_t i = 0; i < lights.size(); i++)
         {
+            ClusterCandidate& cand = m_Candidates[i];
             const float r = std::max(lights[i].Range, 0.0f);
             const glm::vec3 c = glm::vec3(view * glm::vec4(lights[i].Position, 1.0f));
             const float depth = -c.z;
@@ -199,16 +211,69 @@ namespace Zamin {
                 x1 = std::min(int(m_TilesX) - 1, int(b.x));
                 y1 = std::min(int(m_TilesY) - 1, int(b.y));
             }
-            const float reachSquared = (r * 1.0001f + 1e-5f) * (r * 1.0001f + 1e-5f);
+            if (x0 > x1 || y0 > y1 || z0 > z1)
+                continue;
+            cand.Center = c;
+            cand.ReachSquared = (r * 1.0001f + 1e-5f) * (r * 1.0001f + 1e-5f);
+            cand.Min = { uint8_t(x0), uint8_t(y0), uint8_t(z0) };
+            cand.Max = { uint8_t(x1), uint8_t(y1), uint8_t(z1) };
+            cand.Valid = true;
+        }
+        m_Stats.CPUMilliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    }
+
+    bool LightClusterGrid::Touches(const ClusterCandidate& cand, uint32_t cluster) const
+    {
+        // (The same operations in the same order as the GPU's test: no fused multiply-add on either side.)
+        const AABB& box = m_Bounds[cluster];
+        const glm::vec3 d = cand.Center - glm::clamp(cand.Center, box.Min, box.Max);
+        const float distance = d.x * d.x + d.y * d.y + d.z * d.z;
+        return !(distance > cand.ReachSquared);
+    }
+
+    void LightClusterGrid::FinishLists(bool fromPairs)
+    {
+        const uint32_t clusterCount = GetClusterCount();
+        // The lists, one after another in cluster order; each in ascending light order.
+        uint32_t offset = 0;
+        for (uint32_t k = 0; k < clusterCount; k++)
+        {
+            m_Offsets[k] = offset;
+            offset += m_Counts[k];
+            m_Stats.UsedClusters += m_Counts[k] ? 1 : 0;
+            m_Stats.MaxPerCluster = std::max(m_Stats.MaxPerCluster, m_Counts[k]);
+        }
+        m_Stats.References = offset;
+        if (!fromPairs)
+            return;
+        m_Indices.resize(offset);
+        std::vector<uint32_t>& fill = m_Counts; // reused as the fill position, then restored
+        std::fill(fill.begin(), fill.end(), 0u);
+        for (uint64_t pair : m_Pairs)
+        {
+            const uint32_t cluster = uint32_t(pair >> 32);
+            m_Indices[m_Offsets[cluster] + fill[cluster]++] = uint32_t(pair & 0xffffffffu);
+        }
+    }
+
+    void LightClusterGrid::Assign()
+    {
+        const auto start = std::chrono::steady_clock::now();
+        if (!m_Prepared)
+            return;
+        // Every light into the candidate clusters its sphere touches (light by light: the pairs are in light order).
+        for (uint32_t i = 0; i < m_Candidates.size(); i++)
+        {
+            const ClusterCandidate& cand = m_Candidates[i];
+            if (!cand.Valid)
+                continue;
             bool any = false;
-            for (int z = z0; z <= z1; z++)
-                for (int y = y0; y <= y1; y++)
-                    for (int x = x0; x <= x1; x++)
+            for (int z = cand.Min.z; z <= cand.Max.z; z++)
+                for (int y = cand.Min.y; y <= cand.Max.y; y++)
+                    for (int x = cand.Min.x; x <= cand.Max.x; x++)
                     {
                         const uint32_t cluster = GetClusterIndex(uint32_t(x), uint32_t(y), uint32_t(z));
-                        const AABB& box = m_Bounds[cluster];
-                        const glm::vec3 d = c - glm::clamp(c, box.Min, box.Max);
-                        if (glm::dot(d, d) > reachSquared)
+                        if (!Touches(cand, cluster))
                             continue;
                         if (m_Counts[cluster] >= MaxLightsPerCluster || m_Pairs.size() >= m_MaxReferences)
                         {
@@ -221,26 +286,93 @@ namespace Zamin {
                     }
             m_Stats.VisibleLights += any ? 1 : 0;
         }
+        FinishLists(true);
+        m_Stats.CPUMilliseconds += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    }
 
-        // The lists, one after another in cluster order; each in ascending light order (the pairs are in light order).
+    void LightClusterGrid::AssignPerCluster()
+    {
+        if (!m_Prepared)
+            return;
+        // The GPU's way: each cluster on its own walks every light in order (count, a prefix sum, fill).
+        const uint32_t clusterCount = GetClusterCount();
+        std::vector<uint8_t> visible(m_Candidates.size(), 0);
+        auto inside = [&](const ClusterCandidate& cand, uint32_t x, uint32_t y, uint32_t z) {
+            return cand.Valid && x >= cand.Min.x && x <= cand.Max.x && y >= cand.Min.y && y <= cand.Max.y && z >= cand.Min.z && z <= cand.Max.z;
+        };
+        std::vector<uint32_t> found(clusterCount, 0);
+        for (uint32_t z = 0; z < m_Slices; z++)
+            for (uint32_t y = 0; y < m_TilesY; y++)
+                for (uint32_t x = 0; x < m_TilesX; x++)
+                {
+                    const uint32_t cluster = GetClusterIndex(x, y, z);
+                    uint32_t n = 0;
+                    for (uint32_t i = 0; i < m_Candidates.size(); i++)
+                        if (inside(m_Candidates[i], x, y, z) && Touches(m_Candidates[i], cluster))
+                            n++;
+                    found[cluster] = n;
+                    m_Counts[cluster] = std::min(n, MaxLightsPerCluster);
+                }
+        // The prefix sum, the global limit cutting the last lists.
         uint32_t offset = 0;
         for (uint32_t k = 0; k < clusterCount; k++)
         {
-            m_Offsets[k] = offset;
-            offset += m_Counts[k];
-            m_Stats.UsedClusters += m_Counts[k] ? 1 : 0;
-            m_Stats.MaxPerCluster = std::max(m_Stats.MaxPerCluster, m_Counts[k]);
+            const uint32_t room = offset < m_MaxReferences ? m_MaxReferences - offset : 0u;
+            const uint32_t kept = std::min(m_Counts[k], room);
+            m_Stats.Overflow += found[k] - kept;
+            m_Counts[k] = kept;
+            offset += kept;
         }
-        m_Indices.resize(offset);
-        std::vector<uint32_t>& fill = m_Counts; // reused as the fill position, then restored
-        std::fill(fill.begin(), fill.end(), 0u);
-        for (uint64_t pair : m_Pairs)
+        FinishLists(false);
+        m_Indices.assign(m_Stats.References, 0u);
+        for (uint32_t z = 0; z < m_Slices; z++)
+            for (uint32_t y = 0; y < m_TilesY; y++)
+                for (uint32_t x = 0; x < m_TilesX; x++)
+                {
+                    const uint32_t cluster = GetClusterIndex(x, y, z);
+                    uint32_t n = 0;
+                    for (uint32_t i = 0; i < m_Candidates.size() && n < m_Counts[cluster]; i++)
+                        if (inside(m_Candidates[i], x, y, z) && Touches(m_Candidates[i], cluster))
+                        {
+                            m_Indices[m_Offsets[cluster] + n++] = i;
+                            visible[i] = 1;
+                        }
+                }
+        for (uint8_t v : visible)
+            m_Stats.VisibleLights += v;
+    }
+
+    uint64_t LightClusterGrid::GetReferenceBound() const
+    {
+        uint64_t total = 0;
+        for (const ClusterCandidate& cand : m_Candidates)
+            if (cand.Valid)
+                total += uint64_t(cand.Max.x - cand.Min.x + 1) * uint64_t(cand.Max.y - cand.Min.y + 1) * uint64_t(cand.Max.z - cand.Min.z + 1);
+        return std::min<uint64_t>(total, std::min<uint64_t>(m_MaxReferences, uint64_t(GetClusterCount()) * MaxLightsPerCluster));
+    }
+
+    void LightClusterGrid::PackGPUInput(std::vector<glm::uvec4>& out) const
+    {
+        out.clear();
+        if (!m_Prepared)
+            return;
+        out.reserve(size_t(GetClusterCount()) * 2 + m_Candidates.size() * 2);
+        for (const AABB& box : m_Bounds)
         {
-            const uint32_t cluster = uint32_t(pair >> 32);
-            m_Indices[m_Offsets[cluster] + fill[cluster]++] = uint32_t(pair & 0xffffffffu);
+            out.push_back(glm::floatBitsToUint(glm::vec4(box.Min, 0.0f)));
+            out.push_back(glm::floatBitsToUint(glm::vec4(box.Max, 0.0f)));
         }
-        m_Stats.References = offset;
-        m_Stats.CPUMilliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        for (const ClusterCandidate& cand : m_Candidates)
+        {
+            out.push_back(glm::floatBitsToUint(glm::vec4(cand.Center, cand.ReachSquared)));
+            if (!cand.Valid)
+            {
+                out.push_back({ 1u, 0u, 0u, 0u }); // an empty range (x0 1 > x1 0)
+                continue;
+            }
+            out.push_back({ uint32_t(cand.Min.x) | uint32_t(cand.Max.x) << 8 | uint32_t(cand.Min.y) << 16 | uint32_t(cand.Max.y) << 24,
+                            uint32_t(cand.Min.z) | uint32_t(cand.Max.z) << 8, 0u, 0u });
+        }
     }
 
 }

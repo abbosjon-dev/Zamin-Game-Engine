@@ -157,7 +157,8 @@ namespace Zamin {
         /// The buffers of one test (made by the caller, e.g. render graph buffers): the list's boxes, draws and instance
         /// data are uploaded, the commands template too, then the test writes `commands`' instance counts, `visible`
         /// (a uint per record) and packs the instances into `packedInstances` (a vertex buffer of at least
-        /// GetInstances().size() floats). `counters` (16 bytes) receives the hidden records and draws.
+        /// GetInstances().size() floats). `counters` (16 bytes) receives the hidden records and draws. No memory barrier
+        /// after the last dispatch: the caller issues it (the render graph, after the compute pass).
         struct TestBuffers
         {
             uint32_t Levels = 0, Boxes = 0, Draws = 0, Instances = 0, Commands = 0, Visible = 0, Packed = 0, Counters = 0;

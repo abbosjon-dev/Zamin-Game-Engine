@@ -62,7 +62,11 @@ namespace Zamin {
         uint32_t LightClusterReferences = 0;  ///< light indices in the clusters' lists
         uint32_t LightClusterMax = 0;         ///< the longest list of one cluster
         uint32_t LightClusterOverflow = 0;    ///< references dropped (a cluster past its limit; then some light is missing)
-        float LightClusterMilliseconds = 0;   ///< CPU time of the cluster builds
+        float LightClusterMilliseconds = 0;   ///< CPU time of the cluster builds (the GPU build: preparing its input)
+        uint32_t LightClusterGPUBuilds = 0;   ///< scenes whose lists a compute pass built (their numbers above: the last GPU build read back)
+        uint32_t LightClusterValidated = 0;   ///< clusters of GPU builds compared with the CPU build (Renderer3D::SetLightClusterValidation)
+        uint32_t LightClusterMismatches = 0;  ///< of them with another list than the CPU's
+        uint32_t LightClusterValidatedReferences = 0; ///< the CPU build's references in those comparisons
         /// Occlusion culling (Renderer3D's two phases; meshes, HLOD proxies and foliage HLOD cells):
         uint32_t OcclusionCandidates = 0;     ///< meshes inside the frustum when the two phases ran
         uint32_t OcclusionOccluders = 0;      ///< of them drawn first, untested (visible in the last frame's pyramid)

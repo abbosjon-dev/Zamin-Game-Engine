@@ -292,6 +292,15 @@ namespace Zamin {
         /// Tests only: every GPU test is read back and compared with OcclusionDrawList::Resolve on the same pyramid (a
         /// wait); RenderStatistics::OcclusionValidated / OcclusionMismatches count it, and OcclusionCulled is exact.
         static void SetOcclusionValidation(bool enabled);
+        /// The light clusters' GPU build (a compute pass of a view's frame graph on GL 4.3; on by default). Off, or
+        /// without compute shaders, the CPU builds the lists (LightClusterGrid::Build) - the GL 4.1 path.
+        static void SetGPULightClusters(bool enabled);
+        static bool IsGPULightClustersEnabled();
+        /// Enabled and supported by the context.
+        static bool IsGPULightClustersActive();
+        /// Tests: every GPU build is read back and compared with the CPU build of the same grid (statistics
+        /// LightClusterValidated / LightClusterMismatches). A wait per build: off by default.
+        static void SetLightClusterValidation(bool enabled);
         static constexpr uint32_t MinOcclusionCandidates = 48;
         /// A view whose test hid less than this share of its candidates skips occlusion culling for the next
         /// OcclusionRetryFrames frames (an open scene pays neither the second pass nor the readback), then tests again.

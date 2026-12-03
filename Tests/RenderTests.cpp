@@ -813,15 +813,37 @@ namespace {
             RenderCase c{ "ManyLights", "256 point and spot lights, clustered (16 x 9 x 24): the same picture as one cluster with every light",
                           BuildManyLightsScene, LookAt({ 0, 0.5f, 0 }, 26.0f, 38.0f, 30.0f) };
             c.Check = [](const RenderCase& c, const std::vector<uint8_t>& clustered) -> std::string {
-                const RenderStatistics stats = Renderer::GetStats(); // (the clustered picture's last frame)
+                // The GPU build (a compute pass, GL 4.3) once more with every cluster's list read back and compared with
+                // the CPU build of the same grid (LightClusterGrid::Assign, the oracle); then the CPU build's picture.
+                const bool gpu = Renderer3D::IsGPULightClustersActive();
+                Renderer3D::SetLightClusterValidation(true);
+                const std::vector<uint8_t> validated = Render(Variant(c, false, 1));
+                Renderer3D::SetLightClusterValidation(false);
+                const RenderStatistics stats = Renderer::GetStats(); // (the validated frame: its statistics are exact)
+                Renderer3D::SetGPULightClusters(false);
+                const std::vector<uint8_t> cpuBuilt = Render(Variant(c, false, 1));
+                const RenderStatistics cpuStats = Renderer::GetStats();
+                Renderer3D::SetGPULightClusters(true);
                 RenderCase plain = Variant(c, false, 1);
                 plain.ClusterGrid = { 1, 1, 1 };
                 const std::vector<uint8_t> all = Render(plain);
-                const int largest = MaxDifference(clustered, all);
-                std::printf("       %u lights, %u clustered, at most %u in a cluster, %u dropped; largest difference from the plain loop %d\n",
-                            stats.LocalLights, stats.ClusteredLights, stats.LightClusterMax, stats.LightClusterOverflow, largest);
+                const int largest = MaxDifference(clustered, all), fromCPU = MaxDifference(clustered, cpuBuilt);
+                std::printf("       %u lights, %u clustered, %u references, at most %u in a cluster, %u dropped; largest difference from the plain loop %d\n",
+                            stats.LocalLights, stats.ClusteredLights, stats.LightClusterReferences, stats.LightClusterMax, stats.LightClusterOverflow, largest);
+                std::printf("       %s build: %u clusters checked against the CPU build (%u references), %u differ; the CPU build's picture differs by %d "
+                            "(%u references)\n",
+                            gpu ? "GPU" : "CPU (no GL 4.3)", stats.LightClusterValidated, stats.LightClusterValidatedReferences, stats.LightClusterMismatches,
+                            fromCPU, cpuStats.LightClusterReferences);
                 if (stats.LocalLights != 256 || stats.LightClusterOverflow != 0)
                     return std::format("{} lights given, {} dropped (256 and 0 expected)", stats.LocalLights, stats.LightClusterOverflow);
+                if (gpu && (stats.LightClusterGPUBuilds == 0 || stats.LightClusterValidated == 0))
+                    return "the GPU light cluster build did not run";
+                if (stats.LightClusterMismatches != 0)
+                    return std::format("{} clusters of the GPU build differ from the CPU build", stats.LightClusterMismatches);
+                if (gpu && (stats.LightClusterReferences != cpuStats.LightClusterReferences || stats.ClusteredLights != cpuStats.ClusteredLights))
+                    return "the GPU and CPU builds' statistics differ";
+                if (fromCPU != 0 || MaxDifference(validated, clustered) != 0)
+                    return std::format("the GPU build's picture differs from the CPU build's by {}", fromCPU);
                 return largest <= 1 ? "" : std::format("the clustered picture differs from the plain loop by {} (at most 1)", largest);
             };
             cases.push_back(c);
@@ -937,7 +959,9 @@ namespace {
                 // The lamps' clusters too: the same picture as one cluster with every light (320 lights, fewer than 256 touch the view).
                 RenderCase plain = Variant(c, false, c.Frames);
                 plain.ClusterGrid = { 1, 1, 1 };
+                Renderer3D::SetLightClusterValidation(true); // (the GPU build checked against the CPU's every frame)
                 const std::vector<uint8_t> clustered = Render(Variant(c, false, c.Frames));
+                Renderer3D::SetLightClusterValidation(false);
                 const RenderStatistics lights = Renderer::GetStats();
                 const std::vector<uint8_t> all = Render(plain);
                 const RenderStatistics loop = Renderer::GetStats();
@@ -945,6 +969,11 @@ namespace {
                 std::printf("       the last frame: %u lights, %u touch the view, at most %u in a cluster (one cluster: %u, %u dropped); "
                             "largest difference from one cluster with every light %d\n",
                             lights.LocalLights, loop.ClusteredLights, lights.LightClusterMax, loop.LightClusterMax, loop.LightClusterOverflow, lightError);
+                std::printf("       light clusters: %u checked against the CPU build, %u differ\n", lights.LightClusterValidated, lights.LightClusterMismatches);
+                if (lights.LightClusterMismatches > 0)
+                    return std::format("{} light clusters of the GPU build differ from the CPU build", lights.LightClusterMismatches);
+                if (Renderer3D::IsGPULightClustersActive() && lights.LightClusterValidated == 0)
+                    return "the GPU light cluster build was never validated";
                 if (loop.LightClusterOverflow > 0)
                     return "the one-cluster oracle dropped lights: the case needs fewer lights in view";
                 if (lightError > 1)

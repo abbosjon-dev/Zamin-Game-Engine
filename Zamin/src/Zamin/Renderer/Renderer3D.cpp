@@ -11,6 +11,7 @@
 #include "Zamin/Renderer/Buffer.h"
 #include "Zamin/Renderer/ViewFrame.h"
 #include "Zamin/Renderer/LightClusters.h"
+#include "Zamin/Renderer/GPULightClusters.h"
 #include "Zamin/Renderer/LocalShadows.h"
 #include "Zamin/Renderer/OcclusionCulling.h"
 #include "Zamin/Renderer/RenderGraph.h"
@@ -1384,7 +1385,11 @@ void main()
 
     static bool s_ShadowReceiverCulling = true;
     static bool s_OcclusionCulling = true, s_LightClusterOverlay = false, s_OcclusionOverlay = false;
-    static bool s_GPUOcclusion = true, s_OcclusionValidation = false;
+    static bool s_GPUOcclusion = true, s_OcclusionValidation = false, s_ClusterValidation = false;
+    void Renderer3D::SetLightClusterValidation(bool enabled) { s_ClusterValidation = enabled; }
+    void Renderer3D::SetGPULightClusters(bool enabled) { GPULightClusters::SetEnabled(enabled); }
+    bool Renderer3D::IsGPULightClustersEnabled() { return GPULightClusters::IsEnabled(); }
+    bool Renderer3D::IsGPULightClustersActive() { return GPULightClusters::IsActive(); }
 
     void Renderer3D::SetGPUOcclusion(bool enabled) { s_GPUOcclusion = enabled; }
     bool Renderer3D::IsGPUOcclusionEnabled() { return s_GPUOcclusion; }
@@ -1669,6 +1674,12 @@ void main()
             std::vector<glm::uvec4> ClusterData;
             uint32_t ClusterLights = 0, ClusterBase = 0, IndexBase = 0;
             uint32_t ClusterTexture = 0;
+            // The GPU build (a compute pass of the frame graph): ClusterData holds only the lights, the pass writes the
+            // records and indices into a buffer of ClusterTexels texels from ClusterInput (LightClusterGrid::PackGPUInput).
+            bool ClusterGPU = false;
+            uint64_t ClusterTexels = 0;
+            std::vector<glm::uvec4> ClusterInput;
+            GPULightClusters::Layout ClusterLayout;
             // Occlusion culling: per queued mesh 0 = phase one (drawn untested), 1 = phase two (tested first).
             bool Occlusion = false;
             uint32_t Candidates = 0;             // meshes inside the frustum when the phases ran
@@ -1831,6 +1842,9 @@ void main()
         st.ClusterData.clear();
         st.ClusterLights = 0;
         st.ClusterTexture = 0;
+        st.ClusterGPU = false;
+        st.ClusterTexels = 0;
+        st.ClusterInput.clear();
         const size_t total = std::min<size_t>(env.PointLights.size() + env.SpotLights.size(), Renderer3D::MaxLocalLights);
         if (total == 0)
             return;
@@ -1866,8 +1880,41 @@ void main()
         const uint64_t fixedTexels = uint64_t(spheres.size()) * 4 + grid.GetClusterCount();
         const uint64_t maxTexels = RenderCommand::GetMaxBufferTextureTexels();
         grid.SetMaxReferences(uint32_t(std::min<uint64_t>(maxTexels > fixedTexels ? (maxTexels - fixedTexels) * 4 : 0, LightClusterGrid::MaxReferences)));
-        grid.Build(view, projection, spheres);
         st.ClusterLights = uint32_t(spheres.size());
+        // A grid of more than one cluster in a view's frame graph on GL 4.3: the CPU prepares it, a compute pass lists the
+        // lights (GPULightClusters). Otherwise (one cluster, drawn at once, no compute shaders) the CPU builds it all.
+        if (grid.GetClusterCount() > 1 && FrameRecording::GetActive() && GPULightClusters::IsActive())
+        {
+            grid.Prepare(view, projection, spheres);
+            st.ClusterGPU = true;
+            st.ClusterBase = uint32_t(st.ClusterData.size());
+            st.IndexBase = st.ClusterBase + grid.GetClusterCount();
+            st.ClusterTexels = uint64_t(st.IndexBase) + (grid.GetReferenceBound() + 3) / 4;
+            grid.PackGPUInput(st.ClusterInput);
+            st.ClusterInput.push_back(glm::uvec4(0u)); // the statistics
+            st.ClusterInput.push_back(glm::uvec4(0u));
+            GPULightClusters::Layout& layout = st.ClusterLayout;
+            layout.Clusters = grid.GetClusterCount();
+            layout.TilesX = grid.GetTilesX();
+            layout.TilesY = grid.GetTilesY();
+            layout.Lights = st.ClusterLights;
+            layout.ClusterBase = st.ClusterBase;
+            layout.IndexBase = st.IndexBase;
+            layout.MaxReferences = grid.GetMaxReferences();
+            // The numbers of the last GPU build that came back (a frame or two late; validated: the validation's, exact).
+            GPULightClusters::Stats late;
+            if (!GPULightClusters::PollStats(late) || s_ClusterValidation)
+                late = {};
+            stats.LocalLights += st.ClusterLights;
+            stats.ClusteredLights += late.VisibleLights;
+            stats.LightClusterReferences += late.References;
+            stats.LightClusterMax = std::max(stats.LightClusterMax, late.MaxPerCluster);
+            stats.LightClusterOverflow += late.Overflow;
+            stats.LightClusterMilliseconds += float(grid.GetStats().CPUMilliseconds);
+            stats.LightClusterGPUBuilds++;
+            return;
+        }
+        grid.Build(view, projection, spheres);
         st.ClusterBase = uint32_t(st.ClusterData.size());
         for (uint32_t k = 0; k < grid.GetClusterCount(); k++)
             st.ClusterData.push_back({ grid.GetOffsets()[k], grid.GetCounts()[k], 0u, 0u });
@@ -1892,7 +1939,8 @@ void main()
     // The bytes of the clusters' buffer (a size that changes every frame keeps one description).
     static RenderGraphBufferDesc LightClusterBufferDesc(const StageState& st)
     {
-        return { RenderGraphBufferDesc::RoundUp(st.ClusterData.size() * sizeof(glm::uvec4)), RenderGraphBufferFormat::RGBA32UI };
+        const uint64_t texels = st.ClusterGPU ? st.ClusterTexels : uint64_t(st.ClusterData.size());
+        return { RenderGraphBufferDesc::RoundUp(texels * sizeof(glm::uvec4)), RenderGraphBufferFormat::RGBA32UI };
     }
 
     // The directional lights besides the sun as the shader's uniform arrays (no shadows).
@@ -2453,6 +2501,23 @@ void main()
         }
     }
 
+    // The frame graph's "Foliage culling" pass: packed foliage's camera set and (with the sun's shadows) shadow set -
+    // the compute dispatches (or the CPU loop) the shadow and opaque passes used to start with.
+    static void StageFoliageCulling()
+    {
+        StageState& st = s_Stage;
+        if (st.Shadows)
+        {
+            const CascadeData cascades = ComputeCascades(s_Data->Environment, s_Data->CameraPosition, s_Data->View, s_Data->Projection);
+            Frustum volumes[ShadowSettings::MaxCascades];
+            for (int c = 0; c < cascades.Count; c++)
+                volumes[c] = Frustum::FromViewProjection(cascades.LightSpace[c]);
+            CullFoliage(st, std::span<const Frustum>(volumes, size_t(cascades.Count)));
+        }
+        else
+            CullFoliage(st, {});
+    }
+
     static void StageShadows()
     {
         StageState& st = s_Stage;
@@ -2479,6 +2544,7 @@ void main()
                 s_Data->ShadowMap->Resize(s_Data->ShadowMapSize, s_Data->ShadowMapSize);
             }
             cascades = ComputeCascades(env, s_Data->CameraPosition, s_Data->View, s_Data->Projection);
+            if (!st.FoliageCulled) // (a frame graph culls it in a compute pass of its own: "Foliage culling")
             {
                 // Packed foliage: the camera and shadow sets in one pass, before the cascades draw the shadow set.
                 Frustum volumes[ShadowSettings::MaxCascades];
@@ -3396,6 +3462,7 @@ void main()
         }
         if (tested && s_OcclusionValidation)
         {
+            glMemoryBarrier(GL_ALL_BARRIER_BITS); // (the graph's barrier comes after this pass)
             // Tests: what the GPU wrote against the CPU's resolution of the same level 0.
             auto& stats = Renderer::GetStats();
             const glm::uvec2 base = HiZBuffer::GetBaseSize(width, height);
@@ -3537,6 +3604,52 @@ void main()
         RenderCommand::SetColorWrite(1, true);
     }
 
+    // Tests: the GPU build's records and indices read back (a wait) and compared with the CPU build of the same grid
+    // (LightClusterGrid::Assign, the oracle) - every cluster's list must be identical.
+    // The GPU light cluster build checked against the CPU's (LightClusterGrid::Assign on the same prepared grid, the
+    // oracle): every cluster's record and list, and the build's statistics. Reads back and waits (tests only); with it on
+    // the frame's statistics are this build's, exact (not the late asynchronous ones).
+    static void ValidateGPUClusters(const StageState& st, uint32_t buffer, uint32_t input)
+    {
+        auto& stats = Renderer::GetStats();
+        glMemoryBarrier(GL_ALL_BARRIER_BITS);
+        LightClusterGrid cpu = st.Clusters; // (prepared: the same slices, boxes and candidates)
+        cpu.Assign();
+        const uint32_t clusters = cpu.GetClusterCount();
+        std::vector<glm::uvec4> records(clusters);
+        glBindBuffer(GL_COPY_READ_BUFFER, buffer);
+        glGetBufferSubData(GL_COPY_READ_BUFFER, GLintptr(uint64_t(st.ClusterBase) * 16), GLsizeiptr(uint64_t(clusters) * 16), records.data());
+        uint64_t references = 0;
+        for (const glm::uvec4& r : records)
+            references = std::max<uint64_t>(references, uint64_t(r.x) + r.y);
+        std::vector<uint32_t> indices(std::max<uint64_t>(references, 1));
+        if (references)
+            glGetBufferSubData(GL_COPY_READ_BUFFER, GLintptr(uint64_t(st.IndexBase) * 16), GLsizeiptr(references * 4), indices.data());
+        glm::uvec4 gpuStats[2];
+        glBindBuffer(GL_COPY_READ_BUFFER, input);
+        glGetBufferSubData(GL_COPY_READ_BUFFER, GLintptr(GPULightClusters::GetStatsTexel(st.ClusterLayout) * 16), sizeof(gpuStats), gpuStats);
+        glBindBuffer(GL_COPY_READ_BUFFER, 0);
+        uint32_t mismatches = 0;
+        for (uint32_t k = 0; k < clusters; k++)
+        {
+            const std::span<const uint32_t> expected = cpu.GetLights(k);
+            bool same = records[k].x == cpu.GetOffsets()[k] && records[k].y == cpu.GetCounts()[k];
+            for (uint32_t i = 0; same && i < records[k].y; i++)
+                same = indices[records[k].x + i] == expected[i];
+            mismatches += same ? 0 : 1;
+        }
+        const LightClusterStats& cs = cpu.GetStats();
+        if (gpuStats[0] != glm::uvec4(cs.References, cs.MaxPerCluster, cs.Overflow, cs.UsedClusters) || gpuStats[1].x != cs.VisibleLights)
+            mismatches++;
+        stats.ClusteredLights += gpuStats[1].x;
+        stats.LightClusterReferences += gpuStats[0].x;
+        stats.LightClusterMax = std::max(stats.LightClusterMax, gpuStats[0].y);
+        stats.LightClusterOverflow += gpuStats[0].z;
+        stats.LightClusterValidated += clusters;
+        stats.LightClusterMismatches += mismatches;
+        stats.LightClusterValidatedReferences += cpu.GetStats().References;
+    }
+
     // A view's frame graph is recording (ViewFrame): the scene's passes go into it - its light clusters, shadows, opaque
     // surfaces (in two phases around the occlusion pyramid when occlusion culling runs), motion vectors, sky, the editor
     // grid, its transparent surfaces and the editor's debug overlays - and draw when the graph runs. False: draw now.
@@ -3617,6 +3730,15 @@ void main()
             commandsDesc = { RenderGraphBufferDesc::RoundUp(list.GetCommands().size() * sizeof(OcclusionDrawCommand)), RenderGraphBufferFormat::None };
             visibleDesc = { RenderGraphBufferDesc::RoundUp(size_t(list.GetRecordCount()) * sizeof(uint32_t)), RenderGraphBufferFormat::None };
         }
+        // Packed foliage: culled by a compute pass of its own before the passes that draw it (a stand-in resource for the
+        // batches' instance and command buffers orders them and places the barrier).
+        bool foliage = false;
+        for (const DrawItem& item : s_Data->Queue)
+            if (item.Foliage)
+            {
+                foliage = true;
+                break;
+            }
         SwapPacket(*packet); // the scene moves into the packet; the renderer is free for the next one
         const RenderGraphResource scene = rec->SceneTarget;
         if (clusters.IsValid())
@@ -3633,7 +3755,55 @@ void main()
                 const std::vector<glm::uvec4>& data = d.Packet->Stage.ClusterData;
                 ctx.UploadBuffer(d.Buffer, data.data(), data.size() * sizeof(glm::uvec4));
             });
+            if (packet->Stage.ClusterGPU)
+            {
+                // The GPU build: its input (boxes, spheres, candidates) uploaded, then the compute pass writes the records
+                // and indices after the lights; the barrier after it makes them visible to the buffer texture's readers.
+                const RenderGraphResource input = graph.CreateBuffer(
+                    more ? "Light cluster input (more scenes)" : "Light cluster input",
+                    { RenderGraphBufferDesc::RoundUp(packet->Stage.ClusterInput.size() * sizeof(glm::uvec4)), RenderGraphBufferFormat::None });
+                struct BuildData
+                {
+                    ScenePacket* Packet;
+                    RenderGraphResource Input, Clusters;
+                };
+                const BuildData c{ packet, input, clusters };
+                graph.AddComputePass(
+                    more ? "Light cluster build (more scenes)" : "Light cluster build",
+                    [&](RenderGraphBuilder& b) {
+                    b.Write(c.Input, RenderGraphUsage::Transfer | RenderGraphUsage::Storage);
+                    b.ReadWrite(c.Clusters, RenderGraphUsage::Storage);
+                },
+                    [c](RenderGraphContext& ctx) {
+                    ZM_PROFILE_SCOPE("Light cluster build (GPU)");
+                    const StageState& stage = c.Packet->Stage;
+                    ctx.UploadBuffer(c.Input, stage.ClusterInput.data(), stage.ClusterInput.size() * sizeof(glm::uvec4));
+                    if (GPULightClusters::Build(stage.ClusterLayout, ctx.GetBuffer(c.Input), ctx.GetBuffer(c.Clusters)))
+                        GPULightClusters::QueueStatsReadback(stage.ClusterLayout, ctx.GetBuffer(c.Input));
+                    if (s_ClusterValidation)
+                        ValidateGPUClusters(stage, ctx.GetBuffer(c.Clusters), ctx.GetBuffer(c.Input));
+                });
+            }
         }
+        RenderGraphResource foliageInstances;
+        if (foliage)
+        {
+            foliageInstances = graph.ImportBuffer(more ? "Foliage instances (more scenes)" : "Foliage instances", 0, 0, {});
+            struct CullData
+            {
+                ScenePacket* Packet;
+                RenderGraphResource Instances;
+            };
+            const CullData f{ packet, foliageInstances };
+            graph.AddComputePass(
+                more ? "Foliage culling (more scenes)" : "Foliage culling", [&](RenderGraphBuilder& b) { b.Write(f.Instances, RenderGraphUsage::Storage); },
+                [f](RenderGraphContext&) {
+                SwapPacket(*f.Packet);
+                StageFoliageCulling();
+                SwapPacket(*f.Packet);
+            });
+        }
+        constexpr RenderGraphUsage drawsFoliage = RenderGraphUsage::Vertex | RenderGraphUsage::Indirect;
         struct Stage
         {
             ScenePacket* Packet;
@@ -3656,6 +3826,8 @@ void main()
                     b.Read(after);
                 if (d.Commands.IsValid())
                     b.Read(d.Commands);
+                if (readsClusters && foliageInstances.IsValid())
+                    b.Read(foliageInstances, drawsFoliage);
                 b.ReadWrite(scene);
             },
                 [d, scene](RenderGraphContext& ctx) {
@@ -3671,7 +3843,12 @@ void main()
         {
             const Stage d{ packet, &StageShadows, {} };
             graph.AddPass(
-                more ? "Shadows (more scenes)" : "Shadows", [&](RenderGraphBuilder& b) { b.Write(atlas); },
+                more ? "Shadows (more scenes)" : "Shadows",
+                [&](RenderGraphBuilder& b) {
+                if (foliageInstances.IsValid())
+                    b.Read(foliageInstances, drawsFoliage);
+                b.Write(atlas);
+            },
                 [d](RenderGraphContext&) {
                     // (The cascades bind the atlas themselves and come back to whatever was bound.)
                 SwapPacket(*d.Packet);
@@ -3712,12 +3889,12 @@ void main()
                     RenderGraphResource Scene, Target, Levels;
                 };
                 const GPUPyramidData p{ scene, pyramid, levels };
-                graph.AddPass(
+                graph.AddComputePass(
                     more ? "Occlusion pyramid (more scenes)" : "Occlusion pyramid",
                     [&](RenderGraphBuilder& b) {
-                    b.Read(p.Scene);
-                    b.Write(p.Target);
-                    b.Write(p.Levels);
+                    b.Read(p.Scene, RenderGraphUsage::Texture);
+                    b.Write(p.Target, RenderGraphUsage::Attachment);
+                    b.Write(p.Levels, RenderGraphUsage::Storage);
                 },
                     [p](RenderGraphContext& ctx) {
                     ZM_PROFILE_SCOPE("Occlusion pyramid (GPU)");
@@ -3738,15 +3915,17 @@ void main()
                     RenderGraphResource Scene, Pyramid, Levels, Boxes, Draws, Commands, Visible;
                 };
                 const TestData t{ packet, scene, pyramid, levels, boxes, draws, gpuCommands, gpuVisible };
-                graph.AddPass(
+                graph.AddComputePass(
                     more ? "Occlusion test (more scenes)" : "Occlusion test",
                     [&](RenderGraphBuilder& b) {
-                    b.Read(t.Pyramid);
-                    b.Read(t.Levels);
-                    b.Write(t.Boxes);
-                    b.Write(t.Draws);
-                    b.Write(t.Commands);
-                    b.Write(t.Visible);
+                    // (The commands, visibility and packed instances it stores: the barrier after it covers the opaque
+                    // pass's indirect draws and instance attributes and the overlay's readback.)
+                    b.Read(t.Pyramid, RenderGraphUsage::Texture | RenderGraphUsage::Transfer);
+                    b.Read(t.Levels, RenderGraphUsage::Storage);
+                    b.Write(t.Boxes, RenderGraphUsage::Transfer | RenderGraphUsage::Storage);
+                    b.Write(t.Draws, RenderGraphUsage::Transfer | RenderGraphUsage::Storage);
+                    b.Write(t.Commands, RenderGraphUsage::Transfer | RenderGraphUsage::Storage);
+                    b.Write(t.Visible, RenderGraphUsage::Storage);
                 },
                     [t](RenderGraphContext& ctx) {
                     SwapPacket(*t.Packet);

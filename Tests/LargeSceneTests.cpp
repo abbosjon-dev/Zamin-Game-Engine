@@ -6,6 +6,7 @@
 #include <Zamin/Renderer/OcclusionCulling.h>
 
 #include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/type_precision.hpp>
 
 #include <algorithm>
 #include <random>
@@ -159,6 +160,89 @@ TEST(LightClustersSkipLightsOutsideTheViewAndCountTheGrid)
     std::vector<ClusterLight> crowd(LightClusterGrid::MaxLightsPerCluster + 20, ClusterLight{ { 0, 0, -10 }, 3.0f });
     grid.Build(view, projection, crowd);
     CHECK(grid.GetStats().MaxPerCluster == LightClusterGrid::MaxLightsPerCluster && grid.GetStats().Overflow > 0);
+}
+
+TEST(LightClustersGPUWayMatchesTheCPUBuild)
+{
+    // The GPU build (GPULightClusters) walks the lights per cluster; LightClusterGrid::AssignPerCluster is that on the
+    // CPU. On random scenes it lists exactly what the light-major CPU build (Assign) lists: the same offsets, counts,
+    // indices and statistics - also with crowded clusters past MaxLightsPerCluster.
+    std::mt19937 rng(77);
+    std::uniform_real_distribution<float> u(-1.0f, 1.0f), unit(0.0f, 1.0f);
+    uint64_t compared = 0;
+    for (int trial = 0; trial < 16; trial++)
+    {
+        const Camera cam = RandomCamera(rng, trial % 4 != 3);
+        const glm::vec3 eye = glm::vec3(glm::inverse(cam.View)[3]);
+        std::vector<ClusterLight> lights(1 + rng() % 500);
+        for (ClusterLight& l : lights)
+        {
+            l.Position = eye + glm::vec3(u(rng), u(rng) * 0.3f, u(rng)) * (trial % 3 == 2 ? 8.0f : 100.0f); // a crowd every third
+            const float kind = unit(rng);
+            l.Range = kind < 0.05f ? 0.0f : (kind < 0.1f ? 60.0f * unit(rng) : 0.5f + 12.0f * unit(rng));
+        }
+        LightClusterGrid built, prepared;
+        if (trial % 5 == 4)
+        {
+            built.SetDimensions(7, 5, 11);
+            prepared.SetDimensions(7, 5, 11);
+        }
+        built.Build(cam.View, cam.Projection, lights); // Prepare + Assign
+        prepared.Prepare(cam.View, cam.Projection, lights);
+        CHECK(prepared.IsPrepared() && prepared.GetCandidates().size() == lights.size());
+        LightClusterGrid perCluster = prepared;
+        perCluster.AssignPerCluster();
+        CHECK(perCluster.GetOffsets() == built.GetOffsets());
+        CHECK(perCluster.GetCounts() == built.GetCounts());
+        CHECK(perCluster.GetIndices() == built.GetIndices());
+        const LightClusterStats &a = built.GetStats(), &b = perCluster.GetStats();
+        CHECK(a.References == b.References && a.MaxPerCluster == b.MaxPerCluster && a.Overflow == b.Overflow);
+        CHECK(a.UsedClusters == b.UsedClusters && a.VisibleLights == b.VisibleLights && a.Lights == b.Lights);
+        // The index buffer the GPU build gets is big enough.
+        CHECK(prepared.GetReferenceBound() >= a.References);
+        compared += a.References;
+        // The input the compute pass reads: per cluster its box, per light its sphere and candidate range.
+        std::vector<glm::uvec4> input;
+        prepared.PackGPUInput(input);
+        CHECK(input.size() == size_t(prepared.GetClusterCount()) * 2 + lights.size() * 2);
+        const uint32_t k = prepared.GetClusterCount() / 2;
+        CHECK(glm::uintBitsToFloat(input[k * 2].x) == prepared.GetClusterBounds(k).Min.x);
+        CHECK(glm::uintBitsToFloat(input[k * 2 + 1].z) == prepared.GetClusterBounds(k).Max.z);
+        for (uint32_t i = 0; i < lights.size(); i++)
+        {
+            const ClusterCandidate& c = prepared.GetCandidates()[i];
+            const glm::uvec4 sphere = input[prepared.GetClusterCount() * 2 + i * 2], range = input[prepared.GetClusterCount() * 2 + i * 2 + 1];
+            CHECK(glm::uintBitsToFloat(sphere.w) == c.ReachSquared);
+            if (c.Valid)
+                CHECK(range.x == (uint32_t(c.Min.x) | uint32_t(c.Max.x) << 8 | uint32_t(c.Min.y) << 16 | uint32_t(c.Max.y) << 24) &&
+                      range.y == (uint32_t(c.Min.z) | uint32_t(c.Max.z) << 8));
+            else
+                CHECK(range == glm::uvec4(1u, 0u, 0u, 0u));
+        }
+    }
+    CHECK(compared > 10000);
+
+    // The global limit: the per-cluster way cuts the last clusters' lists (in cluster order), the light-major way drops
+    // light by light - the same number kept and dropped, every kept list a prefix of the full one.
+    const glm::mat4 view = glm::lookAt(glm::vec3(0, 0, 0), glm::vec3(0, 0, -1), glm::vec3(0, 1, 0));
+    const glm::mat4 projection = glm::perspective(glm::radians(60.0f), 16.0f / 9.0f, 0.1f, 500.0f);
+    std::vector<ClusterLight> many;
+    for (int i = 0; i < 200; i++)
+        many.push_back({ { u(rng) * 20.0f, u(rng) * 10.0f, -5.0f - 30.0f * unit(rng) }, 4.0f });
+    LightClusterGrid full, limited;
+    full.Build(view, projection, many);
+    limited.SetMaxReferences(full.GetStats().References / 2);
+    limited.Prepare(view, projection, many);
+    LightClusterGrid cut = limited;
+    cut.AssignPerCluster();
+    limited.Assign();
+    CHECK(cut.GetStats().References == full.GetStats().References / 2 && limited.GetStats().References == cut.GetStats().References);
+    CHECK(cut.GetStats().Overflow == limited.GetStats().Overflow && cut.GetStats().Overflow > 0);
+    for (uint32_t k = 0; k < cut.GetClusterCount(); k++)
+    {
+        auto kept = cut.GetLights(k), all = full.GetLights(k);
+        CHECK(kept.size() <= all.size() && std::equal(kept.begin(), kept.end(), all.begin()));
+    }
 }
 
 // ------------------------------------------------------------------ occlusion culling: the depth pyramid

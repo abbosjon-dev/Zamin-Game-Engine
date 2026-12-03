@@ -80,6 +80,9 @@ if(ZAMIN_BUILD_EXAMPLES)
     # PluginWorkshop: its two plugins (docs/Plugins.md) - Spinner (editor + game) and SpinnerTools (editor only).
     add_subdirectory(Projects/PluginWorkshop)
 endif()
+# The AppImage tools (the package_appimage target, the ReleaseAppImage test; docs/Release.md#distribution-formats).
+set(ZAMIN_APPIMAGETOOL "" CACHE FILEPATH "appimagetool for the package_appimage target (empty: the AppDir only, docs/Release.md#distribution-formats)")
+set(ZAMIN_APPIMAGE_RUNTIME "" CACHE FILEPATH "The AppImage type 2 runtime file given to appimagetool (it does not download one then)")
 if(ZAMIN_BUILD_TESTS)
     enable_testing()
     add_subdirectory(Tests)

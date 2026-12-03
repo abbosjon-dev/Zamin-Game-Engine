@@ -1,0 +1,31 @@
+.TH ZAMIN-EDITOR 1 "2026-12-03" "Zamin Engine" "User Commands"
+.SH NAME
+zamin-editor \- the editor of Zamin Engine
+.SH SYNOPSIS
+.B zamin-editor
+[\fIproject\fR] [\fB\-\-log\-level\fR \fIlevel\fR]
+.SH DESCRIPTION
+Opens the Zamin Engine editor: scenes, Visual Script graphs, C++ scripts, terrain and animation, and the export of a
+finished game for Linux. \fIproject\fR is a \fB.zproject\fR file or a project folder; without one the launcher opens
+(new project, recent projects, the sample games, the installed engine versions).
+.PP
+Double-clicking a \fB.zproject\fR file in a file manager opens it here (MIME type \fBapplication/x\-zamin\-project\fR).
+.SH OPTIONS
+.TP
+.BR \-\-log\-level " " \fIlevel\fR
+The log level at start (trace, debug, info, warn, error), or per category ("Renderer=debug,warn").
+.SH FILES
+.TP
+.I /opt/zamin
+The engine: ZaminEditor, ZaminPlayer, libZamin.so, Resources, the sample projects, the signed release manifest.
+.TP
+.I ~/.config/zamin
+The editor's preferences.
+.TP
+.I ~/.local/share/zamin/crashes
+Crash reports of every Zamin program (Help > Crash reports).
+.SH SEE ALSO
+.BR zamin-player (1),
+.BR zamin-release (1)
+.PP
+The documentation: https://github.com/abbosjon-dev/Zamin-Game-Engine/tree/main/docs

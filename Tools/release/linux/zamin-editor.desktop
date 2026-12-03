@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Zamin Editor
+GenericName=Game Engine Editor
+Comment=Make 2D and 3D games with Zamin Engine
+Exec=zamin-editor %f
+Icon=zamin-editor
+Terminal=false
+Categories=Development;IDE;
+MimeType=application/x-zamin-project;
+Keywords=game;engine;editor;2D;3D;gamedev;

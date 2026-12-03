@@ -35,7 +35,7 @@ namespace Zamin::Release {
     bool WriteKeyFiles(const std::filesystem::path& base, const KeyPair& keys, std::string& error);
     bool ReadPublicKey(const std::filesystem::path& file, std::string& publicKey, std::string& keyId, std::string& error);
     bool ReadSecretKey(const std::filesystem::path& file, KeyPair& keys, std::string& error);
-    // A "<id>.pub" file for a raw public key (a key a rotation statement introduces, docs/Release.md#key-rotation).
+    // A "<id>.pub" file for a raw public key (a key a rotation statement introduces, docs/Release.md#key-rotation-and-revocation).
     bool WritePublicKeyFile(const std::filesystem::path& file, std::string_view publicKey, std::string& error);
 
     // Ed25519 detached signatures (64 bytes).

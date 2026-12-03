@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The .zproject file type of Zamin Engine: double-clicking a project opens it in the editor (zamin-editor.desktop). -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-zamin-project">
+    <comment>Zamin Engine project</comment>
+    <sub-class-of type="application/json"/>
+    <icon name="application-x-zamin-project"/>
+    <glob pattern="*.zproject"/>
+  </mime-type>
+</mime-info>

@@ -1,0 +1,23 @@
+.TH ZAMIN-PLAYER 1 "2026-12-03" "Zamin Engine" "User Commands"
+.SH NAME
+zamin-player \- runs a Zamin Engine game
+.SH SYNOPSIS
+.B zamin-player
+[\fIGame.zproject\fR | \fIproject folder\fR] [\fIoptions\fR]
+.SH DESCRIPTION
+Runs a game made with Zamin Engine. Without a project the .zproject in the Game/ folder next to the player is opened
+(an exported game). \fBzamin\-player \-\-help\fR lists every option: window and resolution, start scene, quality,
+language, OpenGL version, worker threads, debug drawing, benchmarks and log files.
+.SH OPTIONS
+.TP
+.B \-\-help
+Every option with a short description.
+.TP
+.B \-\-version
+The engine version, build and commit.
+.TP
+.BR \-\-windowed ", " \-\-fullscreen ", " \-\-resolution " " \fIW\fRx\fIH\fR
+How the window opens.
+.SH SEE ALSO
+.BR zamin-editor (1),
+.BR zamin-release (1)

@@ -1,0 +1,33 @@
+.TH ZAMIN-RELEASE 1 "2026-12-03" "Zamin Engine" "User Commands"
+.SH NAME
+zamin-release \- signs, verifies, installs and updates Zamin Engine releases
+.SH SYNOPSIS
+.B zamin-release
+\fIcommand\fR [\fIoptions\fR]
+.SH DESCRIPTION
+The release tool of Zamin Engine: Ed25519 signing keys, the package manifest and its signature, verification,
+versioned install roots with an atomic \fIcurrent\fR link, updates from a signed update feed, automatic rollback when a
+new version fails its health check, key rotation and revocation, and the local crash report folder.
+\fBzamin\-release \-\-help\fR lists every command.
+.SH COMMANDS
+.TP
+.BR verify " " \-\-keys\-dir " " \fIdir\fR " " \fIfolder\fR
+Checks a package's signature and every file. The .deb ships its public key:
+\fBzamin\-release verify \-\-keys\-dir /usr/share/zamin/trusted\-keys /opt/zamin\fR.
+.TP
+.BR install ", " update ", " rollback ", " switch ", " status " " \-\-root " " \fIR\fR
+A per-user install root with versions/, current and previous.
+.TP
+.BR check\-update ", " update " " \-\-feed " " \fIurl\fR
+The signed update feed: a newer version is downloaded, checked and installed.
+.TP
+.BR rotate\-key ", " revoke\-keys ", " trust
+Key rotation statements, revocation lists and the trust store of an install root.
+.TP
+.B crashes
+The crash reports in ~/.local/share/zamin/crashes.
+.SH EXIT STATUS
+0 done or verified, 1 refused or failed, 2 wrong usage.
+.SH SEE ALSO
+.BR zamin-editor (1),
+.BR zamin-player (1)

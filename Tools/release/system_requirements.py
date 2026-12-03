@@ -7,6 +7,10 @@
                                          exit code 1 when a measured minimum is newer than the one the document states
                                          (the <!-- sysreq:... --> markers) or a binary needs a library the document
                                          does not list
+    Tools/release/system_requirements.py <folder> --debian out.cmake
+                                         the .deb's Depends / Recommends / Suggests computed from the same measurement
+                                         (CPack variables; cmake/CPackDebian.cmake runs it on the staged package): a
+                                         library that DEBIAN_PACKAGES does not map is an error
 
 What it measures, for every ELF file of the folder (programs, libZamin.so):
   - the newest symbol version each one needs from glibc (GLIBC_x.y), libstdc++ (GLIBCXX_x.y.z, CXXABI_1.3.x) and
@@ -97,6 +101,82 @@ def measure(folder):
     return report
 
 
+# ---- Debian / Ubuntu packages for what was measured (the .deb's control fields)
+# The libstdc++ symbol version -> the GCC release that introduced it (the libstdc++6 package's upstream version).
+GLIBCXX_TO_GCC = {"3.4.28": "10.1", "3.4.29": "11.1", "3.4.30": "12.1", "3.4.31": "13.1", "3.4.32": "13.2", "3.4.33": "14.1",
+                  "3.4.34": "15.1"}
+# Linked libraries: always needed (Depends), with the version from the symbol family.
+LINKED_PACKAGES = {"libc.so.6": ("libc6", "GLIBC"), "libm.so.6": ("libc6", "GLIBC"), "ld-linux-x86-64.so.2": ("libc6", "GLIBC"),
+                   "libpthread.so.0": ("libc6", "GLIBC"), "libdl.so.2": ("libc6", "GLIBC"), "librt.so.1": ("libc6", "GLIBC"),
+                   "libstdc++.so.6": ("libstdc++6", "GLIBCXX"), "libgcc_s.so.1": ("libgcc-s1", "GCC")}
+# Libraries opened at run time: (package or "a | b" alternatives, field). Rendering through X11 is required (Depends: a
+# window and libGL); Wayland, EGL, the audio back-ends are recommended; GLES / OSMesa / Vulkan probes are suggestions.
+DLOPEN_PACKAGES = {
+    "libGL.so": ("libgl1", "Depends"), "libGLX.so": ("libglx0", "Depends"), "libOpenGL.so": ("libopengl0", "Recommends"),
+    "libEGL.so": ("libegl1", "Recommends"), "libGLESv2.so": ("libgles2", "Suggests"), "libGLES_CM.so": ("libgles1", "Suggests"),
+    "libGLESv1_CM.so": ("libgles1", "Suggests"), "libOSMesa.so": ("libosmesa6", "Suggests"), "libvulkan.so": ("libvulkan1", "Suggests"),
+    "libX11.so": ("libx11-6", "Depends"), "libX11-xcb.so": ("libx11-xcb1", "Depends"), "libXcursor.so": ("libxcursor1", "Depends"),
+    "libXext.so": ("libxext6", "Depends"), "libXi.so": ("libxi6", "Depends"), "libXinerama.so": ("libxinerama1", "Depends"),
+    "libXrandr.so": ("libxrandr2", "Depends"), "libXrender.so": ("libxrender1", "Depends"), "libXxf86vm.so": ("libxxf86vm1", "Depends"),
+    "libwayland-client.so": ("libwayland-client0", "Recommends"), "libwayland-cursor.so": ("libwayland-cursor0", "Recommends"),
+    "libwayland-egl.so": ("libwayland-egl1", "Recommends"), "libxkbcommon.so": ("libxkbcommon0", "Recommends"),
+    "libdecor-0.so": ("libdecor-0-0", "Recommends"),
+    # any one sound back-end: one alternatives group
+    "libasound.so": ("libasound2t64 | libasound2 | libpulse0 | libjack-jackd2-0", "Recommends"),
+    "libpulse.so": ("libasound2t64 | libasound2 | libpulse0 | libjack-jackd2-0", "Recommends"),
+    "libjack.so": ("libasound2t64 | libasound2 | libpulse0 | libjack-jackd2-0", "Recommends"),
+}
+# Not libraries the binaries name: a Mesa driver for libGL, xdg-open (Open folder), a C++ toolchain (projects with C++ scripts).
+EXTRA_PACKAGES = {"Recommends": ["libgl1-mesa-dri"], "Suggests": ["xdg-utils", "g++ (>= 4:13)", "cmake"]}
+
+
+def debian_fields(r):
+    """{"Depends": [...], "Recommends": [...], "Suggests": [...]} for the measurement; raises KeyError naming a library
+    or symbol version the tables above do not know."""
+    fields = {"Depends": [], "Recommends": [], "Suggests": []}
+
+    def add(field, entry):
+        if entry not in fields[field]:
+            fields[field].append(entry)
+
+    versions = {}
+    for lib in r["Needed"]:
+        if lib not in LINKED_PACKAGES:
+            raise KeyError(f"the linked library {lib} has no Debian package in LINKED_PACKAGES")
+        package, family = LINKED_PACKAGES[lib]
+        measured = r["Minimum"].get(family)
+        if family == "GLIBCXX" and measured:
+            if measured not in GLIBCXX_TO_GCC:
+                raise KeyError(f"GLIBCXX_{measured} has no GCC release in GLIBCXX_TO_GCC")
+            measured = GLIBCXX_TO_GCC[measured]
+        elif family == "GCC" and measured:
+            measured = ".".join(measured.split(".")[:2])
+        versions[package] = measured
+    for package in sorted(versions):
+        add("Depends", f"{package} (>= {versions[package]})" if versions[package] else package)
+    for lib in r["Dlopen"]:
+        base = lib.split(".so")[0] + ".so"
+        if base not in DLOPEN_PACKAGES:
+            raise KeyError(f"the run-time library {lib} has no Debian package in DLOPEN_PACKAGES")
+        package, field = DLOPEN_PACKAGES[base]
+        add(field, package)
+    for field, packages in EXTRA_PACKAGES.items():
+        for package in packages:
+            add(field, package)
+    # a package that Depends needs is not also recommended
+    fields["Recommends"] = [p for p in fields["Recommends"] if p not in fields["Depends"]]
+    return fields
+
+
+def write_debian(r, path):
+    fields = debian_fields(r)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("# Written by Tools/release/system_requirements.py --debian (measured from the staged binaries)\n")
+        for field, variable in (("Depends", "DEPENDS"), ("Recommends", "RECOMMENDS"), ("Suggests", "SUGGESTS")):
+            f.write(f'set(CPACK_DEBIAN_PACKAGE_{variable} "{", ".join(fields[field])}")\n')
+    return fields
+
+
 def format_report(r):
     lines = ["Zamin package system requirements (measured from the binaries)", ""]
     for family in SYMBOL_FAMILIES:
@@ -138,6 +218,7 @@ def main():
     parser.add_argument("folder")
     parser.add_argument("--json")
     parser.add_argument("--check")
+    parser.add_argument("--debian", help="write the .deb control fields (CPack variables) to this file")
     args = parser.parse_args()
     r = measure(args.folder)
     if not r["Files"]:
@@ -147,6 +228,14 @@ def main():
     if args.json:
         with open(args.json, "w", encoding="utf-8") as f:
             json.dump(r, f, indent=2)
+    if args.debian:
+        try:
+            fields = write_debian(r, args.debian)
+        except KeyError as e:
+            print("PROBLEM: " + str(e.args[0]))
+            return 1
+        for field, packages in fields.items():
+            print(f"  {field}: {', '.join(packages)}")
     if args.check:
         problems = check(r, args.check)
         for p in problems:

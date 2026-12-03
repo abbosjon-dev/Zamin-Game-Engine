@@ -1,0 +1,6 @@
+# The engine is one self-contained, relocatable folder with its own signed release manifest (every file's SHA-256,
+# checked by zamin-release verify); it is installed under /opt/zamin as a unit, with links in /usr/bin.
+zamin: dir-or-file-in-opt [opt/zamin/*]
+zamin: dir-or-file-in-opt [opt/zamin/]
+# The editor's monospace font is part of that folder (the same files as the .tar.gz and the AppImage).
+zamin: duplicate-font-file also in (fonts-dejavu-mono) [opt/zamin/Resources/fonts/DejaVuSansMono.ttf]

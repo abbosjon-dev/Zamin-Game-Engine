@@ -414,6 +414,18 @@ if(Python3_Interpreter_FOUND)
                 ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/Tests/engine_versions_editor_test.py --out ${CMAKE_BINARY_DIR}/EngineVersionsEditor)
             set_tests_properties(EngineVersionsEditor PROPERTIES LABELS "release;gui" TIMEOUT 600 RUN_SERIAL TRUE
                 ENVIRONMENT "ZAMIN_BUILD_DIR=${CMAKE_BINARY_DIR}")
+            # The AppImage (or, with no appimagetool / runtime, the AppDir) run headless.
+            add_test(NAME ReleaseAppImage COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/Tests/release_appimage_test.py
+                --build ${CMAKE_BINARY_DIR} --shots ${CMAKE_BINARY_DIR}/ReleaseAppImage
+                --appimagetool "${ZAMIN_APPIMAGETOOL}" --runtime "${ZAMIN_APPIMAGE_RUNTIME}")
+            set_tests_properties(ReleaseAppImage PROPERTIES LABELS "release;gui;slow" TIMEOUT 1800 RUN_SERIAL TRUE)
+            # The .deb: built with CPack, checked (dpkg-deb, lintian), installed with dpkg --root and run.
+            find_program(ZAMIN_RELEASE_DPKG_DEB dpkg-deb)
+            if(ZAMIN_RELEASE_DPKG_DEB)
+                add_test(NAME ReleaseDeb COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/Tests/release_deb_test.py
+                    --build ${CMAKE_BINARY_DIR} --shots ${CMAKE_BINARY_DIR}/ReleaseDeb)
+                set_tests_properties(ReleaseDeb PROPERTIES LABELS "release;gui;slow" TIMEOUT 2400 RUN_SERIAL TRUE)
+            endif()
         endif()
     endif()
 endif()

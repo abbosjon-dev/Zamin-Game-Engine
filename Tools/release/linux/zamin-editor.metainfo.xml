@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>zamin-editor</id>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Zamin Editor</name>
+  <summary>Make 2D and 3D games with Zamin Engine</summary>
+  <description>
+    <p>The editor of Zamin Engine, a C++20 game engine: scenes, Visual Script graphs and C++ scripts, terrain, animation,
+    and exports of the finished game for Linux.</p>
+  </description>
+  <launchable type="desktop-id">zamin-editor.desktop</launchable>
+  <url type="homepage">https://github.com/abbosjon-dev/Zamin-Game-Engine</url>
+  <provides>
+    <binary>zamin-editor</binary>
+    <mediatype>application/x-zamin-project</mediatype>
+  </provides>
+  <categories>
+    <category>Development</category>
+  </categories>
+  <content_rating type="oars-1.1"/>
+</component>

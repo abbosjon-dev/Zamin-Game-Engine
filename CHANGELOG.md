@@ -124,6 +124,15 @@ milestone starts, add a section for it ([CONTRIBUTING.md](CONTRIBUTING.md#9-the-
   `Tests/local_shadows_editor_test.py`, Night City's lamps (H), the `city-shadows` bench case. Occlusion culling's test
   moved to the GPU (a compute pass over the depth pyramid writes phase two's indirect draws; no mid-frame readback, the
   readback path stays as the fallback; checked against the CPU oracle every frame of `OcclusionCity`).
+- **Compute passes and surface motion vectors** (2026-12-03, P4, [docs/Rendering.md](docs/Rendering.md#compute-passes)):
+  the render graph declares compute passes and each pass's use of a resource (storage, image, texture, indirect, vertex
+  ...) and issues one `glMemoryBarrier` after a pass that stored data, with the bits of its later uses; *Window > Render
+  graph* shows compute passes, their GPU time and each pass's barrier. The light cluster build is a GL 4.3 compute pass
+  (the CPU build stays the GL 4.1 fallback and the oracle: identical lists and pictures), packed foliage culling runs in
+  its own compute pass. Temporal AA gets motion vectors of transparent meshes, particles and moving sprites / circles
+  where their alpha reaches 0.5 ([docs/Rendering.md](docs/Rendering.md#motion-vectors-of-transparent-surfaces-particles-and-sprites));
+  render cases `TAAGhostingTransparent` / `TAAGhostingParticles` / `TAAGhostingSprite` (the 23 earlier references
+  unchanged), 5 unit tests, `Tests/compute_passes_editor_test.py`, the `city-cpuclusters` bench case.
 - **Key chords** read the modifiers held when their key went down (`Zamin/ImGui/KeyChordPress.h`): a Ctrl released in the
   same frame right after the S (xdotool, a quick chord) no longer loses Ctrl+S in the code editor or the other panels.
 

@@ -125,6 +125,7 @@ the player's way (a view's render graph, post-processing to the window) while th
 | `city-256-oneloop` | 256 lights in a 1 x 1 x 1 grid: every lit pixel loops over all lights touching the view (a plain forward loop) |
 | `city-32` | 32 lights (the old fixed limit), clustered, occlusion culling on |
 | `city-readback` | `city` with the occlusion test on the CPU (the pyramid read back in the middle of the frame: the path before the GPU test, and the fallback without compute shaders) |
+| `city-cpuclusters` | `city` with the light clusters built on the CPU (the `Light cluster build` compute pass off: the GL 4.1 path) |
 | `city-shadows` | `city` with shadowed lamps and neon spots (static, the default budget of 8, PCF 3x3, a 2048 atlas) |
 
 ### Baseline (2026-12-02, Release)
@@ -199,6 +200,56 @@ How to read it:
   drawn a frame - nearly all of it shading, the PCF 3x3 lookups (9 depth-compared taps per pixel per shadowed lamp
   reaching it) rasterized on the CPU in phase one. Night City shows its lamps' shadows by default for the picture; the
   cost of a filtered lookup on a GPU is a small fraction of this and is not measured.
+
+### Compute passes and surface motion vectors (2026-12-03, Release)
+
+**llvmpipe numbers** (no physical GPU measured): the same computer and settings (4 vCPU, llvmpipe LLVM 20.1.2, xvfb,
+1280x720, GCC 13.3, **Release**, 120 frames). Before: `d5e8f55` (the CPU light cluster build, foliage culling inside the
+shadow / opaque pass, no surface motion vectors), built in Release before the work started; after: this work (the
+`Light cluster build` and `Foliage culling` compute passes, memory barriers from the graph, motion vectors of
+transparent surfaces, particles and sprites). Run 1 of each was made hours apart, run 2 one right after the other;
+`Tests/Baselines/large-scene-release.json` and `render-release.json` are the after runs 2.
+
+| Case (`--large-scene`) | Before: frame ms (run 1 / run 2) | After: frame ms (run 1 / run 2) | Cluster build CPU ms (before -> after) |
+|---|---|---|---|
+| city | 106.0 / 102.9 | 108.2 / 106.1 | 1.08 -> 0.19 |
+| city-noocclusion | 137.3 / 138.3 | 142.5 / 139.9 | 1.14 -> 0.20 |
+| city-readback | 107.1 / 102.1 | 107.0 / 109.4 | 1.15 -> 0.20 |
+| city-cpuclusters (new) | - | 111.5 / 105.5 | - / 1.45 - 1.56 |
+| city-256 | 76.6 / 84.8 | 81.8 / 81.7 | 0.18 -> 0.10 |
+| city-256-oneloop | 240.0 / 259.5 | 241.5 / 240.5 | 0.02 -> 0.02 |
+| city-32 | 79.1 / 80.0 | 82.1 / 79.1 | 0.09 -> 0.08 |
+| city-shadows | 177.2 / 187.9 | 181.3 / 181.7 | 1.11 -> 0.19 |
+
+| Case (`--render`) | Before: frame ms (run 1 / run 2) | After: frame ms (run 1 / run 2) | Allocations / frame (both) |
+|---|---|---|---:|
+| sprites | 20.00 / 22.51 | 21.02 / 21.44 | 1 |
+| meshes | 62.63 / 64.81 | 62.31 / 68.21 | 5 |
+| meshes-noinst | 67.06 / 68.67 | 70.92 / 74.01 | 5 |
+| meshes-taa | 85.81 / 90.30 | 88.86 / 87.79 | 5 |
+| meshes-taa50 | 61.10 / 69.78 | 62.39 / 63.13 | 5 |
+| meshes-allshadow | 68.49 / 73.61 | 71.83 / 69.72 | 5 |
+| combined | 72.97 / 70.17 | 73.00 / 73.82 | 6 |
+| mixed2d | 14.45 / 15.52 | 14.86 / 12.48 | 1 |
+| mixed2d-sorted | 16.80 / 19.82 | 18.20 / 16.89 | 1 |
+
+How to read it:
+
+- **The GPU cluster build moves ~1 ms of CPU work off the main thread** (1.1 -> 0.2 ms in the 1 957-light cities: what
+  is left is preparing its input), but on llvmpipe the compute pass runs on the CPU as well, so the frame does not get
+  faster: `city` against `city-cpuclusters` in the same run is -3.3 ms (run 1) and +0.6 ms (run 2): the noise. A first
+  version that tested every light for every cluster cost **+8 ms** a frame here (3 456 clusters x 1 957 lights, twice);
+  the per-slice candidate lists the CPU now hands it (`LightClusterGrid::PackGPUSliceLists`) removed that. The cities
+  are within 0 - 5 ms of before (llvmpipe's run-to-run spread; `city-256` and `city-256-oneloop` moved both ways).
+- **Foliage culling in its own pass and the graph's barriers** change nothing measurable: the `--render` scenes have no
+  packed foliage and no local lights, so they run the same work; the differences (-4 .. +5 ms) go both ways between the
+  runs, the size of the spread earlier sections saw. No new allocations per frame.
+- **Surface motion vectors** cost nothing when nothing transparent moves (`meshes-taa`); the moving cases are measured
+  for quality, not time, by the `TAAGhosting*` render cases
+  ([Rendering.md](Rendering.md#motion-vectors-of-transparent-surfaces-particles-and-sprites)).
+- In GPU mode the cluster numbers (lights in view, references) are the GPU's own, read back a frame or two late: their
+  averages over the fly-through differ slightly from the CPU build's (28 331 against 28 209 references, 923 against 920
+  lights); the lists themselves are identical (`ManyLights`, `OcclusionCity` validate them).
 
 ## Dense packed foliage (`ZaminBench --foliage`)
 

@@ -1689,6 +1689,7 @@ _In the inspector: **Particle System**; add with: **+ Component → Effects and 
 | `BurstDone` _(runtime only)_ | `bool` | `false` |
 | `RandomState` _(runtime only)_ | `uint32_t` | `0x9E3779B9u` |
 | `Time` | `float` | `0.0f` |
+| `SimulationSteps` _(runtime only)_ | `uint64_t` | `0` |
 | `PlayTime` _(runtime only)_ | `float` | `0.0f` |
 | `Prewarmed` _(runtime only)_ | `bool` | `false` |
 | `Finished` _(runtime only)_ | `bool` | `false` |

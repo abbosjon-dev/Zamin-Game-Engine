@@ -833,9 +833,11 @@ frame.AddPostProcessing(post, scene->GetSettings().Post, frame.GetGraph().Import
 frame.Execute();
 ```
 
-- **The passes of a frame**, in the order they run: `Clear`, then per 3D scene `Shadows` (into the imported shadow atlas),
-  `Opaque` (opaque and cutout surfaces), `Velocity` (motion vectors of moved meshes), `Sky`, `Editor grid`, `Transparent`,
-  then `2D and UI` (sprites, text, tilemaps, particles, the screen UI); `TAA resolve`; post-processing (`SSAO`, `SSAO blur`,
+- **The passes of a frame**, in the order they run: `Clear`, then per 3D scene `Light clusters` and the compute pass
+  `Light cluster build`, the compute pass `Foliage culling` (packed foliage), `Shadows` (into the imported shadow atlas),
+  `Opaque` (opaque and cutout surfaces), `Velocity` (motion vectors of moved meshes, transparent ones included), `Sky`,
+  `Editor grid`, `Transparent`, then `2D and UI` (sprites, text, tilemaps, particles, the screen UI) and `Velocity (2D)`
+  (the motion vectors of moving sprites and particles); `TAA resolve`; post-processing (`SSAO`, `SSAO blur`,
   `Bloom downsample` / `Bloom upsample` per level, the `Luminance` chain and `Exposure adaptation`, `Tonemap`, `FXAA`); the
   view's own passes (the editor's `Scene statistics`, `Picking readback`, `Editor overlays`; the player's `Overlays`: the
   deferred UI, debug drawing, the scene fade). An additive scene adds its own set (`Opaque (more scenes)` ...).
@@ -864,6 +866,48 @@ frame.Execute();
 
 `PostProcessor::Apply` (one picture: thumbnails, previews) builds a graph of its own with the same passes
 (`PostProcessor::AddPasses`).
+
+### Compute passes
+
+A graph has **compute passes** too (`RenderGraph::AddComputePass`, `RenderGraphPassKind::Compute`): passes that dispatch
+compute shaders (OpenGL 4.3) reading and writing buffers and images. They are declared, ordered, culled and timed like
+the others (a GPU timer each), and every pass says *how* it touches a resource (`RenderGraphBuilder::Read` / `Write` /
+`ReadWrite` with a `RenderGraphUsage`: `Attachment`, `Texture`, `Storage`, `Image`, `Uniform`, `Indirect`, `Vertex`,
+`Index`, `Transfer`; without one, the pass kind's default). What a shader stores through `Storage` or `Image` is not
+ordered with the rest of the pipeline, so `Compile` puts **one memory barrier** right after the storing pass
+(`glMemoryBarrier`) with the bits of every later use of what it stored (`Texture` -> texture fetch, `Indirect` ->
+command, `Vertex` -> vertex attrib, `Transfer` -> buffer update / pixel buffer ...) until the next storing write; what is
+still pending at the end of the frame gets buffer update (and storage, for an imported resource read by the next frame).
+`RenderGraph::GetBarriers` gives a pass's barrier, `GetRenderGraphBarrierNames` names it. Below GL 4.3 the cluster build
+and the occlusion passes are not declared (their CPU paths run), `Foliage culling` runs its CPU loop and no barrier is
+issued (no `glMemoryBarrier`).
+
+The compute passes of today's frames:
+
+- **`Light cluster build`** (per 3D scene, GL 4.3, on by default): the CPU still prepares the grid
+  (`LightClusterGrid::Prepare`: the slices, each cluster's box, each light's view-space sphere and the clusters it can
+  touch - linear work - and each depth slice's candidate lights, `PackGPUSliceLists`), uploads it as the transient
+  `Light cluster input` buffer, and the pass (`GPULightClusters`) counts the lights of its slice's candidates touching
+  each cluster with the CPU's exact float test, in light order, makes each cluster's first index with a prefix sum, and
+  fills the lists into the `Light clusters` buffer the mesh passes read through their buffer texture
+  (barrier: texture fetch). Its statistics come back asynchronously (a copy and a fence, a frame or two late). Without
+  compute shaders, or with `Renderer3D::SetGPULightClusters(false)` (*Build clusters on the GPU* in the Render Graph
+  window), the CPU builds the lists (`LightClusterGrid::Build`) - the GL 4.1 path and the oracle:
+  `Renderer3D::SetLightClusterValidation(true)` reads every GPU build back and compares each cluster's list and the
+  statistics with the CPU build (`LightClusterValidated` / `LightClusterMismatches`); the `ManyLights` and `OcclusionCity`
+  render cases and `LightClustersGPUWayMatchesTheCPUBuild` require zero mismatches, and `ManyLights` renders both ways to
+  the identical picture.
+- **`Foliage culling`** (packed foliage, GL 4.3): the camera's and the sun's shadow cascades' instance sets
+  (`OcclusionCulling`'s compute dispatches, or the CPU loop below GL 4.3), which the `Shadows` and `Opaque` passes used to
+  start with; it writes the imported `Foliage instances` and is followed by the barrier for their instanced, indirect
+  draws (vertex attrib, command - and buffer update / pixel buffer / texture update for the refill copies).
+- **`Occlusion pyramid`** and **`Occlusion test`** ([Occlusion culling](#occlusion-culling)): the depth pyramid's levels
+  and the visibility / indirect draw commands of phase two (barrier: command for the indirect draws, storage for the next
+  level).
+
+The Render Graph window marks compute passes with a gear icon and shows each pass's barrier (*Barrier after*: the
+barrier's bits) and the graph's numbers of compute passes and barriers. Tests: `RenderGraphComputePasses*` (the barriers
+of a graph without a GPU), the render cases above, `Tests/compute_passes_editor_test.py`.
 
 ### The Render Graph window
 
@@ -913,13 +957,49 @@ temporal AA the render scale keeps the linear upscale.
 turns a scene's temporal AA off on that level. Views that render one picture (thumbnails, previews), value debug views
 (normals, albedo ...) and pixel-perfect upscaling never use it. Automation: `ZAMIN_EDITOR_TEMPORAL_AA=0 / 1`.
 
-Limits: transparent surfaces, particles and moving 2D sprites write no motion vectors (they rely on the camera's motion
-and the clipping); thin features well under a rendered pixel can break up at 50 % render scale; the resolve costs a full
+Limits: trails, text and tilemaps write no motion vectors (they rely on the camera's motion and the clipping); thin features well under a rendered pixel can break up at 50 % render scale; the resolve costs a full
 screen pass (llvmpipe numbers: [Benchmarks.md](Benchmarks.md#the-render-graph-and-temporal-aa-p4)).
 
 ![TAA off and on](images/rendering-taa-on-off.jpg)
 
 *Showcase3D in the editor viewport: temporal AA off (left) and on (right).*
+
+### Motion vectors of transparent surfaces, particles and sprites
+
+What does not write depth, or is drawn outside the mesh passes, writes its own motion into the velocity target (RGBA16F:
+rg the motion in screen UV, b the surface's view depth, a 1 where a vector was written):
+
+- **The rule** (`TemporalAA::SurfaceMotionAlpha` = 0.5): a surface writes its motion where its alpha - the material's
+  alpha x its albedo texture's x the vertex / sprite colour's - is **at least 0.5**. There it is the surface the eye
+  follows; thinner parts (soft particle edges, glass) keep the motion of what is behind them. The last surface drawn over
+  a pixel wins (transparent meshes in their back-to-front order, quads in the order they were drawn).
+- **Transparent meshes** (static and skinned) that moved since the last frame are drawn in the `Velocity` pass after the
+  opaque ones, with an alpha-tested velocity shader, depth tested against the opaque depth, without writing depth.
+- **Sprites and circles** (`Renderer2D`): a sprite whose transform changed since this view's last frame is drawn with a
+  motion delta (`SurfaceMotion::SetDelta`); the 2D pass records those quads and the `Velocity (2D)` pass writes them after
+  it (`SurfaceMotion::Draw`: the texture's alpha, a circle's ring).
+- **Particles**: every particle keeps `PreviousPosition` (where it was before the last simulation step) and the system
+  counts its steps (`SimulationSteps`); when exactly one step came since this view's last frame, each particle's quad
+  carries its centre's motion (local-space systems with the emitter's previous transform).
+- **The blue channel** carries the surface's view depth: the resolve compares it, not the depth buffer's (which a
+  transparent surface does not write), with last frame's, so a transparent object's disocclusion drops its stale history.
+
+Off: `TemporalAA::SetSurfaceMotionVectors(false)` (the render cases compare both). Statistics: `TransparentMotionMeshes`,
+`SurfaceMotionQuads`. Render cases `TAAGhostingTransparent` (a checkered cube at alpha 0.85 moving across stripes),
+`TAAGhostingParticles` (a moving local-space cloud of 220 particles) and `TAAGhostingSprite` (a moving checkered sprite)
+measure the error behind the mover, on it and over its sweep against the plain frame, with and without the vectors:
+
+| Case (llvmpipe) | behind it | on it | its sweep |
+|---|---|---|---|
+| Transparent, without -> with | 3.57 -> 2.89 | 19.4 -> 16.1 | 9.08 -> 7.46 |
+| Particles, without -> with | 2.78 -> 2.36 | 7.93 -> 4.84 | 4.49 -> 3.14 |
+| Sprite, without -> with | 2.70 -> 2.70 | 14.0 -> 16.2 | 6.60 -> 7.39 |
+
+Limits: a particle's vector is its centre's motion (not its growth or spin); a system that did not step exactly once
+since the view's last frame (paused, slowed below the frame rate, two views) writes none; parallax-repeated sprites,
+trails, text and tilemaps write none. Sprites already write depth, so their disocclusion worked before - their vector
+makes the history follow their detail, which the bilinear history sample softens: no measured gain (the case only
+requires no worse trail behind it).
 
 ## Clustered lights and occlusion culling
 
@@ -944,7 +1024,8 @@ In a view's frame graph the clusters are a **buffer resource** of the graph (`Re
 `RenderGraphBufferDesc`): the `Light clusters` pass uploads it, the `Opaque` and `Transparent` passes read it, and
 transient buffers alias like targets (two scenes' cluster buffers share one GL buffer when their lifetimes do not
 overlap; `RenderBufferPool`). The grid is built on the CPU at recording (`LightClusterStats`: lights, the visible ones,
-references, the longest list, dropped references, milliseconds).
+references, the longest list, dropped references, milliseconds) or, on GL 4.3, by the `Light cluster build` compute pass
+([Compute passes](#compute-passes)).
 
 Limits: a cluster lists at most 256 lights (`LightClusterGrid::MaxLightsPerCluster`) and a frame at most 2^20
 references (fewer when the driver's `GL_MAX_TEXTURE_BUFFER_SIZE` is small): what goes past is counted in

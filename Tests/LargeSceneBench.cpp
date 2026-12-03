@@ -14,6 +14,8 @@
 //   city-256-oneloop     256 lights in a 1 x 1 x 1 grid: every lit pixel loops over all lights that touch the view (what a
 //                        plain forward loop costs; at most 256 a cluster)
 //   city-32              32 lights (the old fixed limit), clustered, occlusion culling on
+//   city-shadows         every light asks for a shadow (static lamps): the budget (8) shadows the closest, the rest
+//                        light without one; occlusion culling on
 // For each: CPU and whole-frame milliseconds (avg / median / p95 / max), draw calls, meshes, the light clusters (lights,
 // visible, references, the longest list, dropped) and occlusion culling (candidates, occluders, tested, culled, ms).
 // The run fails (exit 1) when a case dropped light references or occlusion culling never culled in the city cases.
@@ -52,6 +54,7 @@ namespace {
         bool Occlusion;
         glm::uvec3 Grid;
         bool Readback = false; // occlusion culling's readback path (the GPU test off)
+        bool Shadows = false;  // the lamps and neon spots cast shadows (NightCity::CityOptions::Shadows)
     };
 
     struct LargeSceneResult
@@ -59,7 +62,7 @@ namespace {
         std::string Name;
         int Entities = 0, Lights = 0;
         double CpuAverage = 0, CpuP95 = 0, FrameAverage = 0, FrameMedian = 0, FrameP95 = 0, FrameMax = 0;
-        double ClusterMs = 0, OcclusionMs = 0, CulledAverage = 0, TestedAverage = 0, MeshesAverage = 0;
+        double ClusterMs = 0, OcclusionMs = 0, CulledAverage = 0, TestedAverage = 0, MeshesAverage = 0, LocalShadowMs = 0, LocalShadowViews = 0;
         uint64_t Overflow = 0, Culled = 0;
         RenderStatistics Last;
     };
@@ -145,6 +148,7 @@ int RunLargeSceneBench(int argc, char** argv)
     cases.push_back({ "city-256", 256, true, clustered });
     cases.push_back({ "city-256-oneloop", 256, true, { 1, 1, 1 } });
     cases.push_back({ "city-32", 32, true, clustered });
+    cases.push_back({ "city-shadows", -1, true, clustered, false, true });
     std::vector<LargeSceneResult> results;
     int failures = 0;
     for (const LargeSceneCase& c : cases)
@@ -154,6 +158,7 @@ int RunLargeSceneBench(int argc, char** argv)
         NightCity::CityOptions options;
         options.Blocks = blocks;
         options.MaxLights = c.Lights < 0 ? lights : std::min(c.Lights, lights);
+        options.Shadows = c.Shadows;
         const auto buildStart = std::chrono::steady_clock::now();
         Ref<Scene> scene = CreateRef<Scene>();
         const NightCity::CityStats city = NightCity::BuildCity(*scene, options);
@@ -172,7 +177,7 @@ int RunLargeSceneBench(int argc, char** argv)
         r.Name = c.Name;
         r.Entities = int(scene->GetEntitiesInOrder().size());
         r.Lights = int(city.PointLights + city.SpotLights);
-        std::vector<double> cpu, total, clusterMs, occlusionMs, culled, tested, meshes;
+        std::vector<double> cpu, total, clusterMs, occlusionMs, culled, tested, meshes, shadowMs, shadowViews;
         const float dt = 1.0f / 60.0f;
         for (int frame = -10; frame < frames; frame++) // 10 frames to warm up (shaders, uploads, the first pyramid)
         {
@@ -216,6 +221,8 @@ int RunLargeSceneBench(int argc, char** argv)
             total.push_back(std::chrono::duration<double, std::milli>(finished - start).count());
             clusterMs.push_back(s.LightClusterMilliseconds);
             occlusionMs.push_back(s.OcclusionMilliseconds);
+            shadowMs.push_back(s.LocalShadowMilliseconds);
+            shadowViews.push_back(double(s.LocalShadowViews));
             culled.push_back(double(s.OcclusionCulled));
             tested.push_back(double(s.OcclusionTested));
             // (The GPU test's phase two issues every tested mesh: its hidden count - a few frames late - is not drawn.)
@@ -236,6 +243,8 @@ int RunLargeSceneBench(int argc, char** argv)
         r.CulledAverage = Average(culled);
         r.TestedAverage = Average(tested);
         r.MeshesAverage = Average(meshes);
+        r.LocalShadowMs = Average(shadowMs);
+        r.LocalShadowViews = Average(shadowViews);
         const RenderStatistics& s = r.Last;
         std::printf("%-17s CPU %7.2f ms (p95 %7.2f) | frame %7.2f / %7.2f / %7.2f / %7.2f ms | %u draw calls, %.0f meshes drawn on average\n", c.Name,
                     r.CpuAverage, r.CpuP95, r.FrameAverage, r.FrameMedian, r.FrameP95, r.FrameMax, s.DrawCalls, r.MeshesAverage);
@@ -245,6 +254,10 @@ int RunLargeSceneBench(int argc, char** argv)
                     s.OcclusionCandidates, s.OcclusionOccluders, r.TestedAverage, r.CulledAverage, r.OcclusionMs,
                     !c.Occlusion ? "off" : s.OcclusionGPUScenes ? "GPU test"
                                                                 : "readback");
+        if (c.Shadows)
+            std::printf("%-17s   local shadows: %u lights ask, %u shadowed, %u left out, %u kept; %.1f views drawn on average, %u caster draws, %.3f ms\n", "",
+                        s.LocalShadowCandidates, s.LocalShadowLights, s.LocalShadowSkipped, s.LocalShadowCached, r.LocalShadowViews, s.LocalShadowCasters,
+                        r.LocalShadowMs);
         // The checks: no light lost to a full cluster (the 1 x 1 x 1 grid's limit is the case's point), and occlusion culling
         // hides part of a dense city.
         if (r.Overflow > 0 && c.Grid.x > 1)
@@ -273,10 +286,10 @@ int RunLargeSceneBench(int argc, char** argv)
             out << std::format("    {{ \"Name\": \"{}\", \"Entities\": {}, \"Lights\": {}, \"CpuMs\": {{ \"Average\": {:.3f}, \"P95\": {:.3f} }}, "
                                "\"FrameMs\": {{ \"Average\": {:.3f}, \"Median\": {:.3f}, \"P95\": {:.3f}, \"Max\": {:.3f} }}, \"DrawCalls\": {}, "
                                "\"MeshesDrawn\": {:.1f}, \"ClusterMs\": {:.3f}, \"ClusterReferences\": {}, \"ClusterMax\": {}, \"Dropped\": {}, "
-                               "\"OcclusionMs\": {:.3f}, \"Tested\": {:.1f}, \"Culled\": {:.1f} }}{}\n",
+                               "\"OcclusionMs\": {:.3f}, \"Tested\": {:.1f}, \"Culled\": {:.1f}, \"LocalShadowMs\": {:.3f}, \"LocalShadowViews\": {:.1f} }}{}\n",
                                r.Name, r.Entities, r.Lights, r.CpuAverage, r.CpuP95, r.FrameAverage, r.FrameMedian, r.FrameP95, r.FrameMax, r.Last.DrawCalls,
                                r.MeshesAverage, r.ClusterMs, r.Last.LightClusterReferences, r.Last.LightClusterMax, r.Overflow, r.OcclusionMs, r.TestedAverage,
-                               r.CulledAverage, i + 1 < results.size() ? "," : "");
+                               r.CulledAverage, r.LocalShadowMs, r.LocalShadowViews, i + 1 < results.size() ? "," : "");
         }
         // The same numbers as Tests/bench_compare.py reads them (ms a frame; lower is better).
         out << "  ],\n  \"Results\": {\n";

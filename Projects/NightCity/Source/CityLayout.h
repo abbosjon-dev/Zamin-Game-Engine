@@ -25,6 +25,7 @@ namespace NightCity {
         int MaxLights = 2048;     // point + spot lights at most
         int PropsPerCourtyard = 6;
         uint32_t Seed = 7;
+        bool Shadows = false;     // the lamps and neon spots cast shadows (the renderer's budget picks the closest each frame)
     };
 
     struct CityStats
@@ -132,6 +133,8 @@ namespace NightCity {
                         l.Range = 11.0f;
                         l.InnerAngle = 18.0f;
                         l.OuterAngle = 35.0f;
+                        l.CastShadows = o.Shadows;
+                        l.StaticShadow = true; // (it never moves: its tile is drawn once)
                         stats.SpotLights++;
                         lights++;
                     }
@@ -169,6 +172,8 @@ namespace NightCity {
                     l.Color = warm ? glm::vec3(1.0f, 0.72f, 0.4f) : glm::vec3(0.6f, 0.75f, 1.0f);
                     l.Intensity = rng.Range(30.0f, 45.0f);
                     l.Radius = rng.Range(12.0f, 16.0f);
+                    l.CastShadows = o.Shadows;
+                    l.StaticShadow = true; // (only its brightness flickers: the shadow stays)
                     stats.PointLights++;
                     lights++;
                 }

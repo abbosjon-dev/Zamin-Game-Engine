@@ -295,8 +295,8 @@ number, distance and priority over every transparent surface in the viewport. Sa
 | Component | What | Limits |
 |---|---|---|
 | **Directional Light** (`DirectionalLightComponent`) | the sun: parallel rays in the object's -Z direction; `Color`, `Intensity`, `CastShadows` | up to 4 at once (`Renderer3D::MaxDirectionalLights`); only one casts shadows — the first in scene order with "Shadows" on (the main sun; the sun disc in the sky follows it too) |
-| **Point Light** (`PointLightComponent`) | from a point in every direction: `Color`, `Intensity`, `Radius` | up to 4 096 point and spot lights together (`Renderer3D::MaxLocalLights`), clustered; no shadows |
-| **Spot Light** (`SpotLightComponent`) | a cone along -Z: a soft falloff between `InnerAngle` .. `OuterAngle`, `Range` | within the same 4 096; no shadows |
+| **Point Light** (`PointLightComponent`) | from a point in every direction: `Color`, `Intensity`, `Radius`; `CastShadows`, `ShadowPriority`, `StaticShadow` | up to 4 096 point and spot lights together (`Renderer3D::MaxLocalLights`), clustered; shadows off by default, at most `ShadowSettings::LocalLights` (8) shadowed a frame ([local light shadows](#local-light-shadows)) |
+| **Spot Light** (`SpotLightComponent`) | a cone along -Z: a soft falloff between `InnerAngle` .. `OuterAngle`, `Range`; the same shadow fields | within the same 4 096 and the same shadow budget |
 
 Point and spot lights are **clustered** ([below](#clustered-lights-and-occlusion-culling)): a pixel adds only the lights
 of its cluster, so hundreds to a few thousand lights cost what reaches each pixel, not their number. With more than
@@ -327,6 +327,10 @@ The **Shadow distance** in the same section (shadows are drawn up to this distan
 default) is not a field of `ShadowSettings` but of the scene settings themselves: `SceneSettings::ShadowDistance`
 (`GetScene().GetSettings().ShadowDistance` in a script). The active quality level multiplies it by
 `ShadowDistanceScale`.
+
+Point and spot lights cast shadows when their **Casts shadows** is on, within a budget a frame - *Scene settings > Shadows*
+also has **Local shadows** (`LocalLights`, 0 ... 16, default 8) and **Local shadow atlas** (`LocalAtlasSize`, 1024 / 2048 /
+4096, default 2048); they use the same `Filter` and `NormalBias`. See [Local light shadows](#local-light-shadows).
 
 A mesh whose Mesh Renderer has `CastShadows` off casts no shadow; `Cutout` materials give shadows with holes,
 `Transparent` — no shadow. Shadows are culled separately by every cascade's volume and drawn with instancing. The active
@@ -627,6 +631,8 @@ More about the editor: [Editor.md](Editor.md#5-viewport).
   `OcclusionCity` (a fast fly-through of the stress city: every frame the same picture as without occlusion culling);
   `ZaminBench --large-scene` (`Tests/large_scene_bench.sh`, smoke `ctest -R BenchLargeSceneSmoke`); the editor test
   `Tests/large_scene_editor_test.py` - [below](#clustered-lights-and-occlusion-culling).
+- **Local light shadows**: `./build/bin/ZaminTests "LocalShadow*:LightShadow*"`, the render cases `SpotShadow`,
+  `PointShadow`, `ManyShadowedLights`, `Tests/local_shadows_editor_test.py` - [below](#local-light-shadows).
 
 ---
 
@@ -943,8 +949,9 @@ references, the longest list, dropped references, milliseconds).
 Limits: a cluster lists at most 256 lights (`LightClusterGrid::MaxLightsPerCluster`) and a frame at most 2^20
 references (fewer when the driver's `GL_MAX_TEXTURE_BUFFER_SIZE` is small): what goes past is counted in
 `LightClusterOverflow` (the Statistics window says so) and those lights are missing in that cluster. A spot light is
-clustered by its range sphere (its cone does not cut clusters). **Shadows are unchanged**: only the sun casts them
-(cascaded shadow maps); point and spot lights cast none - more shadowed lights are future work.
+clustered by its range sphere (its cone does not cut clusters). A light record is four texels (position + range,
+radiance + inner cosine, direction + outer cosine, and its shadow's first view + 1 - 0 for none): shadowed point and spot
+lights are looked up in the same loop ([Local light shadows](#local-light-shadows)).
 
 ### Occlusion culling
 
@@ -954,34 +961,53 @@ draws its opaque surfaces in **two phases**:
 1. `Opaque` draws the occluders: the meshes the view's last depth pyramid (`OcclusionHistory`, kept by `ViewFrame`) shows;
    where it knows nothing (a mesh off its picture: the first frame, a camera cut, a sharp turn) the meshes that are
    large on the screen or near the camera, and terrain;
-2. `Occlusion pyramid` reduces that depth to a quarter-size R32F target (the farthest depth of every 4 x 4 pixels), reads
-   it back (`HiZBuilder`: a wait for the GPU) and builds the rest of the pyramid on the CPU (`HiZBuffer`); then it tests
-   the other meshes - and the transparent ones, every HLOD proxy of a streamed world (`WorldHLODBatch`), every foliage
-   HLOD cell and each packed foliage batch as a whole - against it;
-3. `Opaque (occlusion tested)` draws the tested meshes a pixel can still show.
+2. `Occlusion pyramid` reduces that depth to a quarter-size R32F target (the farthest depth of every 4 x 4 pixels) and,
+   **on the GPU** (the default where compute shaders exist: GL 4.3 or the ARB extensions), builds every further level in
+   a compute pass into one buffer (`Occlusion pyramid levels`); `Occlusion test`, another compute pass, tests each tested
+   mesh's box (`Occlusion boxes`) against it in double precision with the CPU test's exact formulas, writes the visibility
+   (`Occlusion visibility`) and the draw commands of phase two (`Occlusion draw commands`: instance counts, and each
+   instanced batch's instances compacted in order) - nothing is read back in the middle of the frame;
+3. `Opaque (occlusion tested)` draws the tested meshes with `glDrawElementsIndirect` from those commands (the transparent
+   pass too): a hidden mesh is an indirect draw of zero instances.
+
+The test's results go back to the CPU **asynchronously** (a pixel buffer and a fence, read a frame or more later:
+`OcclusionHistory`) - only for the statistics, the overlay and how many frames phase one skips. Without compute shaders,
+or with `Renderer3D::SetGPUOcclusion(false)` (*Test on the GPU* in the Render Graph window), the **readback path** runs
+instead: the pyramid is read back (`HiZBuilder`: a wait for the GPU) and built and tested on the CPU (`HiZBuffer`) - the
+other meshes, the transparent ones, every HLOD proxy of a streamed world (`WorldHLODBatch`), every foliage HLOD cell and
+each packed foliage batch as a whole. On the GPU path, HLOD proxies, foliage HLOD cells and foliage batches are drawn in
+phase one (untested).
 
 The test is **conservative**: a box is hidden only when every pixel it can cover (its projected rectangle and one more
 pixel on every side) already holds a depth nearer than the box's nearest corner by more than the 24-bit depth step; a
 box crossing the near plane is never hidden. Because phase two tests against *this* frame's depth, a fast camera or a
 disocclusion never drops a visible object - a stale history only makes phase one bigger
 (`OcclusionPyramidNeverCullsAVisibleBox` checks the test against a per-pixel ray-cast oracle; `OcclusionCity` renders a
-fast fly-through with a sharp turn and compares every frame with occlusion culling off: identical). Frustum culling runs
+fast fly-through with a sharp turn and compares every frame with occlusion culling off: identical, on the GPU path and on
+the readback path). The GPU test has a CPU oracle of its own: `OcclusionDrawList::Resolve` gives the same pyramid and
+boxes the CPU test and must give the same visibility and commands (`OcclusionDrawListMatchesTheBoxTestAndPacksInOrder`);
+`Renderer3D::SetOcclusionValidation(true)` reads every GPU test back and compares it with that oracle
+(`OcclusionValidated` / `OcclusionMismatches`; `OcclusionCity` requires zero mismatches). Frustum culling runs
 first; shadow casters, the velocity pass and picking are not affected (a hidden mesh still casts its shadow).
 
 Turning it off: `Renderer3D::SetOcclusionCulling(false)`, `ZAMIN_EDITOR_OCCLUSION=0`, the Render Graph window's switch.
 Scenes drawn outside a frame graph (thumbnails, previews), the wireframe-only view and scenes with fewer than 48 meshes in
 the frustum keep one opaque pass.
 
-Limits: the readback is a GPU sync point in the middle of the frame (cheap on llvmpipe, a stall of the GPU queue on a real
-GPU - a GPU-side test with indirect draws is the next step); packed foliage instances are not tested one by one (their
-batch as a whole and their HLOD cells are); skinned meshes are tested with their conservative bounds.
+Limits: on llvmpipe (the only driver measured) the compute passes run on the CPU too, after phase one's rasterization,
+so the GPU path costs about what the readback did ([Benchmarks.md](Benchmarks.md#large-scenes-clustered-lights-and-occlusion-culling-zaminbench---large-scene));
+the gain - no wait in the middle of the frame - is for a real GPU and is not measured. The statistics' culled count is a
+frame or more late on the GPU path. Packed foliage instances are not tested one by one (on the GPU path not even their
+batch); skinned meshes are tested with their conservative bounds.
 
 ### The debug views
 
-*Window > Render graph* has a **Light clusters and occlusion** section (closed at first): the occlusion culling switch, **Light cluster
+*Window > Render graph* has a **Light clusters and occlusion** section (closed at first): the occlusion culling switch, **Test on
+the GPU** (off: the readback path), **Light cluster
 heatmap** (each pixel's cluster coloured by its light count - dark blue one, through cyan, green and yellow, to red at 32
 or more; dark: none) and **Occlusion boxes** (the tested meshes' boxes over the viewport: red culled, green drawn), and
-the last frame's numbers. The heatmap is a pass and a target of the graph (`Light cluster heatmap`, blended over the
+the last frame's numbers (clusters, occlusion - with the GPU test's indirect draws and how late its count is - and local
+shadows). The heatmap is a pass and a target of the graph (`Light cluster heatmap`, blended over the
 picture by `Light cluster overlay`) that the intermediate target viewer shows; so is `Occlusion pyramid` (the R32F
 pyramid's first level); the `Light clusters` buffer is listed with its size. The Statistics window has *Light clusters*
 and *Occlusion* rows. Automation: `ZAMIN_EDITOR_LIGHT_CLUSTERS=1`, `ZAMIN_EDITOR_OCCLUSION_OVERLAY=1`; C++:
@@ -996,6 +1022,54 @@ street shows is drawn (green).*
 
 `Projects/NightCity` (C++ gameplay): a 16 x 16 block city of towers and walls around closed courtyards with props in them,
 1 957 street lamps and neon spots (`Source/CityLayout.h`, built by the `CityDirector` script when the game starts; the
-lamps flicker) and a fast fly-through along the streets with sharp turns (`CityFlythrough`). Keys: Space stop / go on, O
-occlusion culling, L the heatmap, B the occlusion boxes. The render tests and `ZaminBench --large-scene` build the same
+lamps flicker) and a fast fly-through along the streets with sharp turns (`CityFlythrough`). The lamps and neon spots
+cast shadows (`CityDirector::Shadows`, static: each tile drawn once until its size changes); the budget shadows the 8
+closest. Keys: Space stop / go on, O occlusion culling, L the heatmap, B the occlusion boxes, H the lamps' shadows. The render tests and `ZaminBench --large-scene` build the same
 city; the numbers: [Benchmarks.md](Benchmarks.md#large-scenes-clustered-lights-and-occlusion-culling-zaminbench---large-scene).
+
+## Local light shadows
+
+![Point and spot light shadows](images/rendering-local-shadows.jpg)
+
+*A spot light's and a point light's shadows (the `SpotShadow` and `PointShadow` render cases).*
+
+A point or spot light casts shadows when its **Casts shadows** (`CastShadows`) is on - off by default, so existing scenes
+look as they did. Each frame, `LocalShadowPlanner` (`Zamin/Renderer/LocalShadows.h`, no GPU needed) decides:
+
+- **which lights** get one: those whose range touches the view, by score `ShadowPriority / (1 + d / range)` (d the camera's
+  distance to the light's range sphere, 0 inside it) - the closest and the most important first; the best
+  `ShadowSettings::LocalLights` (default 8, at most 16) of them. The others light without a shadow (counted as left out);
+- **where** in the **local shadow atlas** (`LocalAtlasSize` texels, DEPTH32F, made when a scene first needs it): a spot
+  light gets one perspective view (its cone plus 2 degrees on each side), a point light the six faces of a cube (+X -X +Y -Y
+  +Z -Z, 90 degrees each) as one 3 x 2 block. Tiles are an eighth of the atlas while the camera is within twice the light's
+  range and halve as it gets farther (a quarter of that at least); a light that does not fit is tried at half the size,
+  then left out (`NoRoom`);
+- **what to draw**: a light with **Static shadow** (`StaticShadow`) keeps its tiles while its position, direction, range,
+  cone and tile size do not change and nothing has been drawn over them - its views are not drawn again. Things that move
+  in a static light's range do not update its shadow.
+
+The `Local shadows` pass of the view's frame graph draws each view into its tile (cleared first; the casters inside the
+view - opaque and cutout meshes with `CastShadows`, instanced; packed foliage is not drawn into local shadows) and writes
+the imported `Local shadow atlas`; `Opaque` and `Transparent` read it. In the mesh shader, the clustered light loop reads a
+light's first view from its record (0: no shadow); a point light picks the cube face of the largest axis from the light.
+The fragment is offset along its normal (`NormalBias`) and towards the light by the tile's texel size at that distance
+(instead of a depth bias: the views are perspective), then filtered with the scene's `Filter` (hard, PCF 3x3, PCF 5x5,
+Poisson) inside the tile.
+
+In the editor: the Point / Spot Light inspector has *Casts shadows*, *Shadow priority*, *Static shadow* and the last
+frame's status (in the atlas at N px, kept, or left out); *Scene settings > Shadows* the budget and the atlas size; the
+Render Graph window the numbers, and the intermediate target viewer shows `Local shadow atlas` with each shadowed light's
+tiles outlined (yellow drawn this frame, cyan kept). `RenderStatistics`: `LocalShadowCandidates`, `LocalShadowLights`,
+`LocalShadowSkipped`, `LocalShadowCached`, `LocalShadowViews`, `LocalShadowCasters`, `LocalShadowMilliseconds`.
+
+Tests: `LocalShadows*` and `LightShadowSettingsSaveOnlyWhenSet` (selection, packing, cache and the views' matrices
+against oracles; saving), the render cases `SpotShadow`, `PointShadow` (each also checked against the same scene without
+the shadow: darker where a caster blocks the light, never brighter) and `ManyShadowedLights` (24 shadowed lights, the
+budget of 8, the static ones kept on the second frame), `Tests/local_shadows_editor_test.py`, the `city-shadows` case of
+`ZaminBench --large-scene`.
+
+Limits: the atlas sits on texture unit 16, past the OpenGL 4.1 minimum of 16 units (the terrain shader uses all 16):
+on a GPU with only 16 fragment units (`Renderer3D::AreLocalShadowsSupported()` false; every desktop GPU of the GL 4.x
+generation has 32) point and spot lights cast no shadows. A light's shadow ends at its range and at the near plane (1 %
+of the range); cube faces are filtered within their own tile (a texel-wide seam is possible on a face edge); spot cones
+wider than 83 degrees are cut at 170 degrees of view. No contact hardening or soft (PCSS) shadows; one budget for all views of a frame (each view plans its own).

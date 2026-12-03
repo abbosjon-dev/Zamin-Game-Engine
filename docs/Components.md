@@ -458,7 +458,9 @@ _In the inspector: **Directional Light**; add with: **+ Component → Light → 
 ### PointLightComponent
 
 Light that spreads from a point in every direction (a lamp, a fire, a crystal): `Color`, `Intensity`, `Radius` (the
-reach). Create: **Object → Light → Point**.
+reach). Create: **Object → Light → Point**. Shadows: `CastShadows` (off by default; six cube views in the local shadow
+atlas), `ShadowPriority` (its weight when the scene's budget picks the shadowed lights), `StaticShadow` (drawn once, kept
+while the light does not change) — [Rendering.md](Rendering.md#local-light-shadows).
 
 <!-- gen:PointLightComponent -->
 _In the inspector: **Point Light**; add with: **+ Component → Light → Point Light**; in the scene file: `"PointLight"`._
@@ -468,13 +470,16 @@ _In the inspector: **Point Light**; add with: **+ Component → Light → Point 
 | `Color` | `glm::vec3` | `{ 1.0f }` |
 | `Intensity` | `float` | `5.0f` |
 | `Radius` | `float` | `10.0f` |
+| `CastShadows` | `bool` | `false` |
+| `ShadowPriority` | `float` | `1.0f` |
+| `StaticShadow` | `bool` | `false` |
 <!-- /gen:PointLightComponent -->
 
 ### SpotLightComponent
 
 A cone of light looking forward (-Z) from the entity's position (a flashlight, a stage lamp): fully lit inside
 `InnerAngle`, fading smoothly out to `OuterAngle` (degrees, from the axis); `Range` — the distance. Create: **Object
-→ Light → Spot (cone)** (4 m up, looking down).
+→ Light → Spot (cone)** (4 m up, looking down). The same shadow fields as the point light (one perspective view).
 
 <!-- gen:SpotLightComponent -->
 _In the inspector: **Spot Light**; add with: **+ Component → Light → Spot Light**; in the scene file: `"SpotLight"`._
@@ -486,6 +491,9 @@ _In the inspector: **Spot Light**; add with: **+ Component → Light → Spot Li
 | `Range` | `float` | `15.0f` |
 | `InnerAngle` | `float` | `20.0f` |
 | `OuterAngle` | `float` | `30.0f` |
+| `CastShadows` | `bool` | `false` |
+| `ShadowPriority` | `float` | `1.0f` |
+| `StaticShadow` | `bool` | `false` |
 <!-- /gen:SpotLightComponent -->
 
 ### Light2DComponent

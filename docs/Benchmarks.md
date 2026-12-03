@@ -124,6 +124,8 @@ the player's way (a view's render graph, post-processing to the window) while th
 | `city-256` | 256 lights, clustered, occlusion culling on |
 | `city-256-oneloop` | 256 lights in a 1 x 1 x 1 grid: every lit pixel loops over all lights touching the view (a plain forward loop) |
 | `city-32` | 32 lights (the old fixed limit), clustered, occlusion culling on |
+| `city-readback` | `city` with the occlusion test on the CPU (the pyramid read back in the middle of the frame: the path before the GPU test, and the fallback without compute shaders) |
+| `city-shadows` | `city` with shadowed lamps and neon spots (static, the default budget of 8, PCF 3x3, a 2048 atlas) |
 
 ### Baseline (2026-12-02, Release)
 
@@ -150,6 +152,53 @@ How to read it:
   that reach a pixel, not their number. The cluster build is 1.5 ms of CPU for ~2 000 lights.
 - The old renderer took 32 lights at most (the most important to the camera); 1 957 now light the city.
 - llvmpipe only: no physical GPU was measured. On a GPU the readback stall matters more (a GPU-side test is the next step).
+
+### The GPU occlusion test and local light shadows (2026-12-03, Release)
+
+The same computer and settings; `Tests/Baselines/large-scene-release.json` and `render-release.json` are the new runs.
+Before: `8079d07` (the readback test, no local shadows), built in Release in a second worktree; after: `c2a8d3b`. The
+first pair: the before run made before this work started and the first run after it; the second pair alternated the
+two builds one after the other (llvmpipe's times move by several milliseconds between runs: compare within a pair).
+
+| Case (`--large-scene`) | Before, run 1: CPU / frame ms (occlusion ms) | After, run 1 | Before, run 2 | After, run 2 |
+|---|---|---|---|---|
+| city | 91.5 / 96.4 (63.8) | 99.1 / 104.7 (68.5) | 95.5 / 100.6 (68.1) | 96.8 / 102.1 (68.2) |
+| city-noocclusion | 121.2 / 126.0 | 127.3 / 132.8 | 134.1 / 139.6 | 131.1 / 136.4 |
+| city-readback (new) | - | 95.7 / 101.1 (67.3) | - | 93.7 / 98.8 (65.8) |
+| city-256 | 66.9 / 71.8 (38.8) | 66.3 / 71.4 (39.9) | 66.9 / 71.9 (39.6) | 76.4 / 82.0 (44.9) |
+| city-256-oneloop | 223.6 / 228.7 (194.7) | 238.0 / 243.6 (208.6) | 225.4 / 230.7 (195.9) | 242.2 / 247.7 (212.4) |
+| city-32 | 70.5 / 75.5 (40.1) | 72.4 / 77.7 (42.9) | 74.5 / 80.0 (44.1) | 71.2 / 76.2 (43.8) |
+| city-shadows (new) | - | 167.4 / 172.9 (137.5) | - | 174.4 / 179.7 (143.4) |
+
+`city-shadows`: 8 of 885 visible shadow-casting lights shadowed, all 8 static and kept - 0.6 views drawn a frame on average
+(a lamp whose tile size changes as the camera passes is drawn again), the planning 0.19 - 0.24 ms.
+
+| Case (`--render`) | Before: CPU ms (run 1 / run 2) | After: CPU ms (run 1 / run 2) | Before: frame ms (mean of both) | After: frame ms (mean) | Allocations / frame (both) |
+|---|---|---|---|---|---:|
+| sprites | 15.36 / 16.13 | 16.18 / 16.93 | 21.08 | 22.13 | 1 |
+| meshes | 63.11 / 58.16 | 56.29 / 62.19 | 66.23 | 64.80 | 5 |
+| meshes-noinst | 68.43 / 70.24 | 63.35 / 62.38 | 75.06 | 68.26 | 5 |
+| meshes-taa | 84.74 / 80.65 | 93.09 / 81.70 | 87.93 | 92.96 | 5 |
+| meshes-taa50 | 69.98 / 57.27 | 59.53 / 58.73 | 69.41 | 64.66 | 5 |
+| meshes-allshadow | 72.52 / 68.87 | 66.63 / 63.89 | 76.47 | 70.58 | 5 |
+| combined | 68.79 / 69.87 | 69.17 / 63.02 | 74.93 | 71.42 | 6 |
+| mixed2d | 8.95 / 7.39 | 8.46 / 7.48 | 13.51 | 13.18 | 1 |
+| mixed2d-sorted | 14.84 / 10.28 | 13.25 / 11.26 | 18.19 | 17.73 | 1 |
+
+How to read it:
+
+- **The GPU test is not faster on llvmpipe** (`city` against `city-readback`: within 1 - 3 ms, the noise): the compute
+  passes run on the CPU too, after phase one's rasterization, so the time moves from the readback's wait to the
+  dispatches' - "occlusion ms" is about the same. What the GPU path removes is the mid-frame sync point, which matters
+  on a physical GPU (CPU and GPU overlapping); no physical GPU was measured.
+- **No shadows asked, no change**: the `--render` scenes (no local lights) and the cities without shadows are within the
+  run-to-run noise of the old build, except **`city-256-oneloop`: +6 % (+15 ms)** in both pairs - each lit pixel reads a
+  fourth texel per light (the shadow's first view) and that case evaluates 84 lights a pixel; clustered, the extra read
+  is lost in the noise.
+- **Local shadows are expensive on llvmpipe**: `city-shadows` costs ~70 ms a frame more than `city` with only 0.6 views
+  drawn a frame - nearly all of it shading, the PCF 3x3 lookups (9 depth-compared taps per pixel per shadowed lamp
+  reaching it) rasterized on the CPU in phase one. Night City shows its lamps' shadows by default for the picture; the
+  cost of a filtered lookup on a GPU is a small fraction of this and is not measured.
 
 ## Dense packed foliage (`ZaminBench --foliage`)
 

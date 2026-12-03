@@ -113,7 +113,17 @@ milestone starts, add a section for it ([CONTRIBUTING.md](CONTRIBUTING.md#9-the-
   hides little pauses it. *Window > Render graph*: the light cluster heatmap and the occlusion boxes as graph passes and
   targets for the viewer, statistics. The `Projects/NightCity` stress sample (C++ gameplay), render cases `ManyLights` /
   `OcclusionCity`, `ZaminBench --large-scene` (occlusion culling: 159 -> 120 ms a frame on llvmpipe; 256 lights: 291 ms
-  as a plain loop, 86 ms clustered), `Tests/large_scene_editor_test.py`. Point and spot lights still cast no shadows.
+  as a plain loop, 86 ms clustered), `Tests/large_scene_editor_test.py`.
+- **Local light shadows and the GPU occlusion test** (2026-12-03, P4, [docs/Rendering.md](docs/Rendering.md#local-light-shadows)):
+  point and spot lights cast shadows (`CastShadows`, off by default; `ShadowPriority`, `StaticShadow`) into one local
+  shadow atlas - a spot light one perspective view, a point light a cube of six - with a per-scene budget (8, at most 16)
+  picked by priority and distance, smaller tiles for far lights, tiles of unchanged static lights kept from frame to frame,
+  the scene's PCF filter; the clustered light records carry the shadow's views, the atlas is a render graph pass and
+  resource. Inspector fields, scene settings, the atlas with its tiles outlined in *Window > Render graph*; render cases
+  `SpotShadow` / `PointShadow` / `ManyShadowedLights` (the 23 earlier references unchanged), 6 unit tests,
+  `Tests/local_shadows_editor_test.py`, Night City's lamps (H), the `city-shadows` bench case. Occlusion culling's test
+  moved to the GPU (a compute pass over the depth pyramid writes phase two's indirect draws; no mid-frame readback, the
+  readback path stays as the fallback; checked against the CPU oracle every frame of `OcclusionCity`).
 - **Key chords** read the modifiers held when their key went down (`Zamin/ImGui/KeyChordPress.h`): a Ctrl released in the
   same frame right after the S (xdotool, a quick chord) no longer loses Ctrl+S in the code editor or the other panels.
 

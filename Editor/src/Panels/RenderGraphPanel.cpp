@@ -392,7 +392,8 @@ namespace Zamin {
             return;
         }
         ViewFromEnvironment(s);
-        ImGui::SetNextWindowSize(ImVec2(760, 900), ImGuiCond_FirstUseEver);
+        // (No taller than the editor's window: the viewer at its bottom stays on screen.)
+        ImGui::SetNextWindowSize(ImVec2(760, std::min(900.0f, ImGui::GetMainViewport()->WorkSize.y - 100.0f)), ImGuiCond_FirstUseEver);
         if (!ImGui::Begin(Tr(ICON_FA_DIAGRAM_PROJECT "  Render grafi###RenderGraph"), &s.Open))
         {
             ImGui::End();

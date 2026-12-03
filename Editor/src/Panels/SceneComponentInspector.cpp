@@ -2228,7 +2228,9 @@ namespace Zamin {
             else
                 status = Tr("Soya yo'q: byudjetdan yoki atlasdan tashqarida");
             UI::PropertyLabel("");
+            ImGui::PushTextWrapPos(0.0f); // wraps inside the value column
             ImGui::TextDisabled("%s", status.c_str());
+            ImGui::PopTextWrapPos();
             GraphLayout::RecordKey("light/shadow-status");
             GraphLayout::RecordValue("light/shadow-status", info && info->Shadowed ? (info->Cached ? std::string("cached") : std::string("shadowed"))
                                                             : info                 ? std::string("none")

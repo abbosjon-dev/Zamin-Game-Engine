@@ -1,7 +1,8 @@
 // P7 release and product (docs/Release.md): SHA-256 and Ed25519 signatures, the package manifest and its verification
 // (tampered, unsigned, untrusted, extra and missing files, links, unsafe paths), the versioned installer (install,
 // update, explicit rollback, automatic rollback after a failed health check, a refused tampered update, an interrupted
-// update's leftovers, .tar.gz packages), the crash folder copy with build ids / registers / stack memory, and the
+// update's leftovers, .tar.gz packages), key rotation / revocation, update feeds (versions, signatures, downgrades,
+// replays, the minimum updater version), the crash folder copy with build ids / registers / stack memory, and the
 // opt-in crash upload hook with its local test sink.
 #include "TestAssertions.h"
 #include <Zamin/Core/CrashFolder.h>
@@ -10,8 +11,10 @@
 #include <Zamin/Core/UUID.h>
 #include <Zamin/Release/CrashStore.h>
 #include <Zamin/Release/ReleaseCrypto.h>
+#include <Zamin/Release/ReleaseFeed.h>
 #include <Zamin/Release/ReleaseInstaller.h>
 #include <Zamin/Release/ReleaseManifest.h>
+#include <Zamin/Release/ReleaseTrust.h>
 
 #include <fcntl.h>
 #include <signal.h>
@@ -410,5 +413,140 @@ TEST(CrashUploadIsOptInWithLocalSink)
     CHECK(ScrubReport("/home/ann/x and /home/ann", "/home/ann/", "ann") == "~/x and ~");
     CHECK(ScrubReport("user ann, annotation, ann-b, joann", "/nowhere", "ann") == "user <user>, annotation, ann-b, joann");
     ::unsetenv("ZAMIN_TELEMETRY_CONFIG");
+    fs::remove_all(dir);
+}
+
+// ------------------------------------------------------------------ P7 v2: key rotation / revocation, update feeds
+TEST(ReleaseKeyRotationAndRevocation)
+{
+    const fs::path dir = TempFolder("release-keys");
+    std::string error, message;
+    for (const char* name : { "a", "b", "x" })
+        CHECK(WriteKeyFiles(dir / name, GenerateKeyPair(), error));
+    TrustedKey a, b, x;
+    CHECK(LoadTrustedKey(dir / "a.pub", a, error) && LoadTrustedKey(dir / "b.pub", b, error) && LoadTrustedKey(dir / "x.pub", x, error));
+    const fs::path store = dir / "root/trusted-keys";
+    fs::create_directories(store);
+    fs::copy_file(dir / "a.pub", store / (a.KeyId + ".pub"));
+
+    // A -> B, signed by A: accepted and kept; signed by X claiming A: refused.
+    CHECK(MakeKeyRotation(dir / "a.key", dir / "b.pub", "rotation", dir / "a-b.json", error));
+    nlohmann::json statement;
+    CHECK(ReadJsonFile(dir / "a-b.json", statement, error));
+    TrustStore trust = LoadTrustStore(store);
+    CHECK(trust.Active().size() == 1);
+    nlohmann::json forged = statement;
+    forged["Statement"]["NewPublicKey"] = ToHex(x.PublicKey);
+    forged["Statement"]["NewKey"] = x.KeyId;
+    CHECK(!ApplyKeyRotation(trust, forged, true, message) && message.find("does not match") != std::string::npos);
+    CHECK(ApplyKeyRotation(trust, statement, true, message) && trust.IsActive(b.KeyId));
+    trust = LoadTrustStore(store);
+    CHECK(trust.Active().size() == 2 && trust.Rotations.size() == 1 && trust.Rotations[0].OldKeyId == a.KeyId);
+    CHECK(MakeKeyRotation(dir / "x.key", dir / "a.pub", "", dir / "x-a.json", error));
+    CHECK(ReadJsonFile(dir / "x-a.json", statement, error));
+    CHECK(!ApplyKeyRotation(trust, statement, true, message) && message.find("not trusted") != std::string::npos);
+    // A signature made for one kind of file is not valid for another (the context line).
+    CHECK(SigningMessage("feed", "{}") != SigningMessage("key-rotation", "{}"));
+
+    // B revokes A: a package signed by A is refused with the reason; a lower serial later is refused.
+    RevocationList list;
+    list.Serial = 3;
+    list.Keys.push_back({ a.KeyId, "compromised", {} });
+    CHECK(MakeRevocationList(dir / "b.key", list, dir / "revoke-3.json", error));
+    CHECK(ReadJsonFile(dir / "revoke-3.json", statement, error));
+    CHECK(ApplyRevocationList(trust, statement, true, message) && !trust.IsActive(a.KeyId) && trust.IsActive(b.KeyId));
+    trust = LoadTrustStore(store);
+    CHECK(trust.RevocationSerial == 3 && trust.Revoked.at(a.KeyId) == "compromised" && trust.Active().size() == 1);
+    const fs::path pkg = MakePackage(dir, "1.0.0", dir / "a.key");
+    VerifyResult verified = VerifyPackage(pkg, trust.Active(), trust.MakeVerifyOptions());
+    CHECK(!verified.Ok && HasProblem(verified, "signed by the revoked key " + a.KeyId + " (compromised)"));
+    list.Serial = 2;
+    list.Keys = { { x.KeyId, "", {} } };
+    CHECK(MakeRevocationList(dir / "b.key", list, dir / "revoke-2.json", error));
+    CHECK(ReadJsonFile(dir / "revoke-2.json", statement, error));
+    CHECK(!ApplyRevocationList(trust, statement, true, message) && message.find("older") != std::string::npos);
+    // A revoked key's rotation statements are refused too.
+    CHECK(MakeKeyRotation(dir / "a.key", dir / "x.pub", "", dir / "a-x.json", error));
+    CHECK(ReadJsonFile(dir / "a-x.json", statement, error));
+    CHECK(!ApplyKeyRotation(trust, statement, true, message) && message.find("revoked") != std::string::npos);
+    fs::remove_all(dir);
+}
+
+TEST(ReleaseUpdateFeedFromFile)
+{
+    CHECK(CompareVersions("0.10.0", "0.9.9") > 0 && CompareVersions("1.0", "1.0.0") == 0 && CompareVersions("1.0.0-rc1", "1.0.0") < 0);
+    CHECK(CompareVersions("0.1.2", "0.1.10") < 0 && CompareVersions("2.0.0", "10.0.0") < 0);
+    CHECK(ResolveUrl("http://h:8/a/feed.json", "p.tar.gz") == "http://h:8/a/p.tar.gz");
+    CHECK(ResolveUrl("http://h:8/a/feed.json", "/b/p.tar.gz") == "http://h:8/b/p.tar.gz");
+    CHECK(ResolveUrl("/srv/feed.json", "p.tar.gz") == "/srv/p.tar.gz" && ResolveUrl("/srv/feed.json", "https://x/p") == "https://x/p");
+
+    const fs::path dir = TempFolder("release-feed");
+    std::string error;
+    CHECK(WriteKeyFiles(dir / "release", GenerateKeyPair(), error));
+    CHECK(WriteKeyFiles(dir / "attacker", GenerateKeyPair(), error));
+    const fs::path root = dir / "root";
+    InstallOptions options;
+    options.Root = root;
+    options.TrustKey = dir / "release.pub";
+    CHECK(Install(MakePackage(dir, "1.0.0", dir / "release.key"), options).Ok);
+    options.TrustKey.clear();
+    // Packages as .tar.gz next to the feed.
+    auto archive = [&](const std::string& version) {
+        const fs::path folder = MakePackage(dir / "src", version, dir / "release.key");
+        const fs::path out = dir / "site" / ("Zamin-" + version + ".tar.gz");
+        fs::create_directories(out.parent_path());
+        CHECK(RunCommand({ "tar", "-czf", out.string(), "-C", folder.parent_path().string(), folder.filename().string() }, dir, dir / "tar.log", 60) == 0);
+        return out;
+    };
+    const fs::path feedFile = dir / "site/feed.json";
+    auto publish = [&](int serial, const std::vector<std::string>& versions, const fs::path& key, const std::string& minimum = {}) {
+        Feed feed;
+        feed.Serial = serial;
+        feed.MinimumUpdaterVersion = minimum;
+        for (const std::string& v : versions)
+        {
+            FeedRelease r;
+            CHECK(DescribePackage(archive(v), "", r, error));
+            CHECK(r.Version == v && r.Size > 0 && r.Sha256.size() == 64);
+            feed.Releases.push_back(r);
+        }
+        CHECK(WriteSignedFeed(feed, key, feedFile, error));
+    };
+    UpdateOptions update;
+    update.Feed = feedFile.string();
+
+    publish(2, { "1.0.0", "2.0.0" }, dir / "release.key");
+    UpdateCheck check = CheckForUpdate(root, update);
+    CHECK(check.Ok && check.Available && check.Newest.Version == "2.0.0" && check.Current == "1.0.0");
+    Feed parsed;
+    std::ifstream in(feedFile);
+    std::stringstream text;
+    text << in.rdbuf();
+    CHECK(Feed::FromJson(text.str(), parsed, error) && parsed.Serial == 2 && parsed.Releases.size() == 2 && parsed.Newest()->Version == "2.0.0");
+    InstallResult r = UpdateFromFeed(root, options, update);
+    CHECK(r.Ok && r.Current == "2.0.0" && GetStatus(root).Current == "2.0.0");
+
+    // A wrong key; a downgrade; a replayed (older) feed; a feed for a newer updater: refused, nothing changed.
+    publish(3, { "3.0.0" }, dir / "attacker.key");
+    r = UpdateFromFeed(root, options, update);
+    CHECK(r.Refused && r.Message.find("not trusted") != std::string::npos && GetStatus(root).Current == "2.0.0");
+    publish(3, { "1.0.0" }, dir / "release.key");
+    r = UpdateFromFeed(root, options, update);
+    CHECK(r.Refused && r.Message.find("downgrade") != std::string::npos);
+    update.AllowDowngrade = true;
+    r = UpdateFromFeed(root, options, update);
+    CHECK(r.Ok && GetStatus(root).Current == "1.0.0");
+    update.AllowDowngrade = false;
+    publish(1, { "2.0.0" }, dir / "release.key");
+    r = UpdateFromFeed(root, options, update);
+    CHECK(r.Refused && r.Message.find("older than the one used last") != std::string::npos);
+    publish(4, { "2.0.0" }, dir / "release.key", "999.0");
+    r = UpdateFromFeed(root, options, update);
+    CHECK(r.Refused && r.Message.find("older than the feed needs") != std::string::npos && GetStatus(root).Current == "1.0.0");
+    // A release whose file does not match the feed: refused before anything is installed.
+    publish(5, { "4.0.0" }, dir / "release.key");
+    WriteText(dir / "site/Zamin-4.0.0.tar.gz", "not the package");
+    r = UpdateFromFeed(root, options, update);
+    CHECK(r.Refused && !fs::exists(root / "versions/4.0.0"));
     fs::remove_all(dir);
 }

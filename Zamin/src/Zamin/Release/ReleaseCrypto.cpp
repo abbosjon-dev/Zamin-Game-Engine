@@ -189,6 +189,49 @@ namespace Zamin::Release {
         return true;
     }
 
+    bool WritePublicKeyFile(const fs::path& file, std::string_view publicKey, std::string& error)
+    {
+        if (publicKey.size() != crypto_sign_PUBLICKEYBYTES)
+        {
+            error = "not an Ed25519 public key";
+            return false;
+        }
+        std::error_code ec;
+        if (!file.parent_path().empty())
+            fs::create_directories(file.parent_path(), ec);
+        std::ofstream out(file, std::ios::trunc);
+        out << "zamin-release-public-key 1\nid " << MakeKeyId(publicKey) << "\ned25519 " << ToHex(publicKey) << "\n";
+        if (!out)
+        {
+            error = "cannot write " + file.string();
+            return false;
+        }
+        return true;
+    }
+
+    std::string MakeSignatureText(std::string_view message, const KeyPair& keys)
+    {
+        return "zamin-release-signature 1\nkey " + keys.KeyId + "\ned25519 " + ToHex(SignDetached(message, keys)) + "\n";
+    }
+
+    bool ParseSignatureText(std::string_view text, std::string& keyId, std::string& signature)
+    {
+        std::istringstream in{ std::string(text) };
+        std::string line, hex;
+        bool header = false;
+        keyId.clear();
+        while (std::getline(in, line))
+        {
+            if (line == "zamin-release-signature 1")
+                header = true;
+            else if (line.starts_with("key "))
+                keyId = line.substr(4);
+            else if (line.starts_with("ed25519 "))
+                hex = line.substr(8);
+        }
+        return header && FromHex(hex, signature) && signature.size() == crypto_sign_BYTES;
+    }
+
     std::string SignDetached(std::string_view message, const KeyPair& keys)
     {
         InitCrypto();

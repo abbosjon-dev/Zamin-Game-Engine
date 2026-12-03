@@ -19,6 +19,7 @@
 #include "Zamin/Release/ReleaseManifest.h"
 
 #include <filesystem>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -55,6 +56,10 @@ namespace Zamin::Release {
     // Switches `current` back to `previous` (verified first) - the two links swap, so a second rollback undoes it.
     InstallResult Rollback(const std::filesystem::path& root);
 
+    // Makes an installed version current (verified first: trusted keys, revocations, every file); the old current becomes
+    // `previous`. The launcher's "Make current" (docs/Release.md#the-editors-engine-versions).
+    InstallResult SwitchTo(const std::filesystem::path& root, const std::string& version);
+
     struct InstalledVersion
     {
         std::string Version;
@@ -65,7 +70,10 @@ namespace Zamin::Release {
         bool Valid = false;          // a `current` link into versions/
         std::string Current, Previous;
         std::vector<InstalledVersion> Versions;
-        std::vector<TrustedKey> Keys;
+        std::vector<TrustedKey> Keys;           // the keys that may sign (revoked ones left out)
+        std::map<std::string, std::string> Revoked; // revoked key id -> reason
+        int RevocationSerial = 0;
+        std::vector<std::string> Rotations;     // "old -> new" for every accepted rotation statement
         std::vector<std::string> StaleStaging; // leftovers of an interrupted update (removed by the next install)
     };
     RootStatus GetStatus(const std::filesystem::path& root);

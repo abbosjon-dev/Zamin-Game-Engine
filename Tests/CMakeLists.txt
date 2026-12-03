@@ -385,13 +385,19 @@ if(Python3_Interpreter_FOUND)
     endif()
 endif()
 
-# Release packaging (docs/Release.md): the third-party licence bundle; the signed CPack package with update, refusals
+# Release packaging (docs/Release.md): the third-party licence bundle; update feeds and key rotation / revocation; the signed CPack package with update, refusals
 # and rollback (throw-away keys made by the test); the clean-machine install (the repository hidden in a mount
 # namespace, a scrubbed environment, the installed editor's smoke test, an export, a crash, the system requirements);
 # the editor's Crash Reports window with real clicks.
 if(Python3_Interpreter_FOUND)
     add_test(NAME ThirdPartyLicenses COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/Tests/third_party_licenses_test.py --build ${CMAKE_BINARY_DIR})
     set_tests_properties(ThirdPartyLicenses PROPERTIES LABELS "release" TIMEOUT 60)
+    # Update feeds from a local HTTP server started by the test (127.0.0.1 only): refusals, resumed and corrupt
+    # downloads, the health-check rollback; key rotation, forged statements and revocation.
+    add_test(NAME ReleaseUpdate COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/Tests/release_update_test.py --build ${CMAKE_BINARY_DIR})
+    set_tests_properties(ReleaseUpdate PROPERTIES LABELS "release" TIMEOUT 300 RUN_SERIAL TRUE)
+    add_test(NAME ReleaseKeys COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/Tests/release_keys_test.py --build ${CMAKE_BINARY_DIR})
+    set_tests_properties(ReleaseKeys PROPERTIES LABELS "release" TIMEOUT 300)
     if(TARGET ZaminEditor AND TARGET ZaminPlayer)
         add_test(NAME ReleasePackage COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/Tests/release_package_test.py --build ${CMAKE_BINARY_DIR})
         set_tests_properties(ReleasePackage PROPERTIES LABELS "release" TIMEOUT 300 RUN_SERIAL TRUE)

@@ -35,10 +35,18 @@ namespace Zamin::Release {
     bool WriteKeyFiles(const std::filesystem::path& base, const KeyPair& keys, std::string& error);
     bool ReadPublicKey(const std::filesystem::path& file, std::string& publicKey, std::string& keyId, std::string& error);
     bool ReadSecretKey(const std::filesystem::path& file, KeyPair& keys, std::string& error);
+    // A "<id>.pub" file for a raw public key (a key a rotation statement introduces, docs/Release.md#key-rotation).
+    bool WritePublicKeyFile(const std::filesystem::path& file, std::string_view publicKey, std::string& error);
 
     // Ed25519 detached signatures (64 bytes).
     std::string SignDetached(std::string_view message, const KeyPair& keys);
     bool VerifyDetached(std::string_view message, std::string_view signature, std::string_view publicKey);
+
+    // The text of a detached signature file (release-manifest.sig, feed.json.sig): "zamin-release-signature 1",
+    // "key <id>", "ed25519 <hex>" - of `message` signed as it is (no context prefix is added here).
+    std::string MakeSignatureText(std::string_view message, const KeyPair& keys);
+    // Reads such a text; false when it is damaged.
+    bool ParseSignatureText(std::string_view text, std::string& keyId, std::string& signature);
 
     std::string ToHex(std::string_view bytes);
     bool FromHex(std::string_view hex, std::string& bytes);

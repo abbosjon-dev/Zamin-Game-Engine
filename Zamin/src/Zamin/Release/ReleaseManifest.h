@@ -11,6 +11,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -82,6 +83,9 @@ namespace Zamin::Release {
         // Unsigned packages are never accepted unless this is set (a developer's own `--allow-unsigned` check of a
         // build folder; the installer never sets it).
         bool AllowUnsigned = false;
+        // Revoked key ids and why (an install root's revocation lists, ReleaseTrust.h): a package signed by one is refused
+        // with that reason (the trusted list given to VerifyPackage no longer has the key either).
+        std::map<std::string, std::string> Revoked;
     };
 
     VerifyResult VerifyPackage(const std::filesystem::path& folder, const std::vector<TrustedKey>& trusted, const VerifyOptions& options = {});

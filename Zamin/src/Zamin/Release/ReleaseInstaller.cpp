@@ -1,5 +1,7 @@
 #include "Zamin/Release/ReleaseInstaller.h"
 
+#include "Zamin/Release/ReleaseTrust.h"
+
 #include <fcntl.h>
 #include <signal.h>
 #include <spawn.h>
@@ -330,9 +332,17 @@ namespace Zamin::Release {
                 result.Message = error;
                 return result;
             }
+            if (LoadTrustStore(root / "trusted-keys").Revoked.contains(key.KeyId))
+            {
+                result.Refused = true;
+                result.Message = "the key " + key.KeyId + " is revoked in " + (root / "trusted-keys").string() + ": not trusting it again";
+                return result;
+            }
             fs::copy_file(options.TrustKey, root / "trusted-keys" / (key.KeyId + ".pub"), fs::copy_options::overwrite_existing, ec);
         }
-        const std::vector<TrustedKey> trusted = LoadTrustedKeys(root / "trusted-keys");
+        const TrustStore store = LoadTrustStore(root / "trusted-keys");
+        const std::vector<TrustedKey> trusted = store.Active();
+        const VerifyOptions verifyOptions = store.MakeVerifyOptions();
         auto refuse = [&](std::string message, std::vector<std::string> problems = {}) {
             result.Refused = true;
             result.Message = std::move(message);
@@ -345,7 +355,8 @@ namespace Zamin::Release {
             return result;
         };
         if (trusted.empty())
-            return refuse("no trusted keys in " + (root / "trusted-keys").string() + " (give --trust <key.pub> on the first install)");
+            return refuse("no trusted keys in " + (root / "trusted-keys").string() +
+                          (store.Keys.empty() ? std::string(" (give --trust <key.pub> on the first install)") : std::string(" (every key there is revoked)")));
 
         // ---- unpack / copy into a staging folder, verify there
         const fs::path staging = root / "versions" / (".staging-" + std::to_string(::getpid()) + "-" + Now(true));
@@ -372,7 +383,7 @@ namespace Zamin::Release {
             }
         }
         const fs::path content = PackageFolder(unpacked);
-        VerifyResult verified = VerifyPackage(content, trusted);
+        VerifyResult verified = VerifyPackage(content, trusted, verifyOptions);
         if (!verified.Ok)
         {
             cleanup();
@@ -410,7 +421,7 @@ namespace Zamin::Release {
         cleanup();
         ::chmod(target.c_str(), 0755);
         // Verified again where it will run from (nothing changed it on the way).
-        verified = VerifyPackage(target, trusted);
+        verified = VerifyPackage(target, trusted, verifyOptions);
         if (!verified.Ok)
         {
             fs::remove_all(target, ec);
@@ -496,7 +507,8 @@ namespace Zamin::Release {
             result.Current = result.Previous;
             return result;
         }
-        const VerifyResult verified = VerifyPackage(root / "versions" / target, LoadTrustedKeys(root / "trusted-keys"));
+        const TrustStore store = LoadTrustStore(root / "trusted-keys");
+        const VerifyResult verified = VerifyPackage(root / "versions" / target, store.Active(), store.MakeVerifyOptions());
         if (!verified.Ok)
         {
             result.Refused = true;
@@ -518,6 +530,49 @@ namespace Zamin::Release {
         result.Current = target;
         result.Message = "rolled back " + result.Previous + " -> " + target;
         Log(root, "rollback " + result.Previous + " -> " + target);
+        return result;
+    }
+
+    InstallResult SwitchTo(const fs::path& root, const std::string& version)
+    {
+        InstallResult result;
+        RootLock lock(root);
+        result.Previous = LinkVersion(root / "current");
+        result.Current = result.Previous;
+        result.Version = version;
+        std::error_code ec;
+        if (!ValidVersionName(version) || !fs::is_directory(root / "versions" / version, ec))
+        {
+            result.Message = "version " + version + " is not installed in " + root.string();
+            return result;
+        }
+        if (version == result.Previous)
+        {
+            result.Ok = true;
+            result.Message = "version " + version + " is already current";
+            return result;
+        }
+        const TrustStore store = LoadTrustStore(root / "trusted-keys");
+        const VerifyResult verified = VerifyPackage(root / "versions" / version, store.Active(), store.MakeVerifyOptions());
+        if (!verified.Ok)
+        {
+            result.Refused = true;
+            result.Problems = verified.Problems;
+            result.Message = "version " + version + " does not verify - not switching to it";
+            Log(root, "REFUSED switch to " + version + ": " + verified.Summary());
+            return result;
+        }
+        std::string error;
+        if (!SwitchLink(root / "current", fs::path("versions") / version, error) ||
+            (!result.Previous.empty() && !SwitchLink(root / "previous", fs::path("versions") / result.Previous, error)))
+        {
+            result.Message = error;
+            return result;
+        }
+        result.Ok = true;
+        result.Current = version;
+        result.Message = "switched " + (result.Previous.empty() ? std::string("(none)") : result.Previous) + " -> " + version;
+        Log(root, "switch " + (result.Previous.empty() ? std::string("(none)") : result.Previous) + " -> " + version);
         return result;
     }
 
@@ -546,7 +601,12 @@ namespace Zamin::Release {
             status.Versions.push_back(std::move(v));
         }
         std::sort(status.Versions.begin(), status.Versions.end(), [](const InstalledVersion& a, const InstalledVersion& b) { return a.Version < b.Version; });
-        status.Keys = LoadTrustedKeys(root / "trusted-keys");
+        const TrustStore store = LoadTrustStore(root / "trusted-keys");
+        status.Keys = store.Active();
+        status.Revoked = store.Revoked;
+        status.RevocationSerial = store.RevocationSerial;
+        for (const KeyRotation& r : store.Rotations)
+            status.Rotations.push_back(r.OldKeyId + " -> " + r.NewKeyId);
         return status;
     }
 
@@ -559,9 +619,10 @@ namespace Zamin::Release {
             result.Problems.push_back("nothing is installed in " + root.string());
             return result;
         }
-        VerifyOptions strict = options;
+        const TrustStore store = LoadTrustStore(root / "trusted-keys");
+        VerifyOptions strict = store.MakeVerifyOptions(options);
         strict.AllowUnsigned = false;
-        return VerifyPackage(root / "versions" / current, LoadTrustedKeys(root / "trusted-keys"), strict);
+        return VerifyPackage(root / "versions" / current, store.Active(), strict);
     }
 
 }

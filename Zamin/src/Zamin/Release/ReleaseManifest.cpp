@@ -242,9 +242,8 @@ namespace Zamin::Release {
         Manifest manifest;
         if (!Manifest::FromJson(manifestText, manifest, error))
             return false;
-        const std::string signature = SignDetached(manifestText, keys);
         std::ofstream out(folder / SignatureFileName, std::ios::binary | std::ios::trunc);
-        out << "zamin-release-signature 1\nkey " << keys.KeyId << "\ned25519 " << ToHex(signature) << "\n";
+        out << MakeSignatureText(manifestText, keys);
         if (!out)
         {
             error = "cannot write " + (folder / SignatureFileName).string();
@@ -288,21 +287,12 @@ namespace Zamin::Release {
         {
             result.Signed = true;
             const std::string sigText = ReadFile(folder / SignatureFileName, ok);
-            std::istringstream in(sigText);
-            std::string line, hex;
-            bool header = false;
-            while (std::getline(in, line))
-            {
-                if (line == "zamin-release-signature 1")
-                    header = true;
-                else if (line.starts_with("key "))
-                    result.KeyId = line.substr(4);
-                else if (line.starts_with("ed25519 "))
-                    hex = line.substr(8);
-            }
             std::string signature;
-            if (!header || !FromHex(hex, signature))
+            const bool parsed = ParseSignatureText(sigText, result.KeyId, signature);
+            if (!parsed)
                 problem("the signature file is damaged");
+            else if (const auto revoked = options.Revoked.find(result.KeyId); revoked != options.Revoked.end())
+                problem("signed by the revoked key " + result.KeyId + (revoked->second.empty() ? std::string() : " (" + revoked->second + ")"));
             else
             {
                 const auto key = std::find_if(trusted.begin(), trusted.end(), [&](const TrustedKey& k) { return k.KeyId == result.KeyId; });

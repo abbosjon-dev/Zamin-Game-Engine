@@ -1,4 +1,5 @@
 #include "Zamin/Renderer/Font.h"
+#include "Zamin/Core/Profiler.h"
 #include "Zamin/Renderer/GraphicsContext.h"
 #include "Zamin/Utils/StringUtils.h"
 #include "Zamin/Asset/AssetImportLog.h"
@@ -773,6 +774,7 @@ namespace Zamin {
         // Small text: 2 x 2 oversampling (positions between pixels stay sharp); bigger: less.
         const int oversampleH = size <= 72.0f ? 2 : 1;
         const int oversampleV = size <= 36.0f ? 2 : 1;
+        ZM_PROFILE_SCOPE("Font atlas (new size)");
         FontAtlas atlas;
         if (!BakeAtlas(m_Data, size, oversampleH, oversampleV, 0, false, atlas))
         {

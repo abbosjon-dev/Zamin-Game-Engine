@@ -3,6 +3,7 @@
 #include "Zamin/Scene/Scene.h"
 #include "Zamin/Asset/AssetRegistry.h"
 #include "Zamin/Core/Input.h"
+#include "Zamin/Core/Profiler.h"
 #include "Zamin/Project/Project.h"
 #include "Zamin/Renderer/Font.h"
 #include "Zamin/Renderer/RenderCommand.h"
@@ -1654,7 +1655,10 @@ namespace Zamin {
     static void DrawUIImage(UIImageComponent& image, const UIRect& rect, const glm::vec4& color, int id, const AssetRegistry* registry)
     {
         if (!image.Texture && !image.TexturePath.empty())
+        {
+            ZM_PROFILE_SCOPE("UI image load");
             image.Texture = TextureLibrary::Load(Project::GetAssetFileSystemPath(image.TexturePath), image.PixelArt ? TextureFilter::Nearest : TextureFilter::Linear);
+        }
         if (rect.IsEmpty() || color.a <= 0.0f)
             return;
         const SpriteRegion region = ImageRegion(image, registry);
@@ -1898,10 +1902,14 @@ namespace Zamin {
             return;
         const glm::vec2 viewport = GetViewportSize();
         // What became active since the UI update shows up already in its show's first look.
-        if (m_IsRunning)
-            StartPendingUIShows();
-        LayoutUI();
-        std::vector<entt::entity> ui = GetUIDrawOrder(skip);
+        std::vector<entt::entity> ui;
+        {
+            ZM_PROFILE_SCOPE("UI layout");
+            if (m_IsRunning)
+                StartPendingUIShows();
+            LayoutUI();
+            ui = GetUIDrawOrder(skip);
+        }
         const AssetRegistry* registry = Project::GetActive() ? Project::GetAssetRegistry() : nullptr;
 
         RenderCommand::SetDepthTest(false);
@@ -2046,6 +2054,7 @@ namespace Zamin {
 
             if (auto* text = m_Registry.try_get<TextComponent>(e))
             {
+                ZM_PROFILE_SCOPE("UI text");
                 if (!text->FontAsset) text->FontAsset = Font::GetDefault();
                 Renderer2D::TextParams params{ text->Color * animated, text->Kerning, text->LineSpacing };
                 // A toggle's label goes right of its box.
@@ -2080,7 +2089,10 @@ namespace Zamin {
             }
         }
         useClip(false, {});
-        Renderer2D::EndScene();
+        {
+            ZM_PROFILE_SCOPE("UI batches");
+            Renderer2D::EndScene();
+        }
         RenderCommand::SetDepthTest(true);
     }
 

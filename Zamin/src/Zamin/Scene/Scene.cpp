@@ -8552,6 +8552,8 @@ namespace Zamin {
         };
 
         Renderer2D::BeginScene(projection * view);
+        // The frame-time gate's breakdown (docs/Performance.md#5a): the draw calls, then the batches' flush.
+        std::optional<ScopedTimer> drawsTimer(std::in_place, "2D draws");
         for (uint32_t itemIndex : order)
         {
             const Item2D& item = items[itemIndex];
@@ -8675,11 +8677,18 @@ namespace Zamin {
             }
         }
         Renderer2D::SetLit(false);
-        Renderer2D::EndScene();
+        drawsTimer.reset();
+        {
+            ZM_PROFILE_SCOPE("2D batches");
+            Renderer2D::EndScene();
+        }
         }
 
         if (!options.DeferUI)
+        {
+            ZM_PROFILE_SCOPE("UI");
             RenderUI(hidden.empty() ? nullptr : &hidden);
+        }
     }
 
     void Scene::RenderDeferredUI()

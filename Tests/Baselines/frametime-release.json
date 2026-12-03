@@ -1,0 +1,49 @@
+{
+ "Build": "Release",
+ "Resolution": "640x360",
+ "Frames": 300,
+ "Runs": 3,
+ "Renderer": "llvmpipe (LLVM 20.1.2, 256 bits)",
+ "Scenes": {
+  "LanternKeeper.Orchards": {
+   "p50": 19.332,
+   "p95": 22.633,
+   "p99": 28.97,
+   "max": 30.338,
+   "hitches_per_1000": 0.0,
+   "severe_per_1000": 0.0
+  },
+  "BeaconPass.Pass": {
+   "p50": 92.93,
+   "p95": 108.722,
+   "p99": 126.274,
+   "max": 1125.59,
+   "hitches_per_1000": 6.67,
+   "severe_per_1000": 6.67
+  },
+  "Brookside2D": {
+   "p50": 10.842,
+   "p95": 13.422,
+   "p99": 15.056,
+   "max": 26.381,
+   "hitches_per_1000": 3.33,
+   "severe_per_1000": 0.0
+  },
+  "Brookside3D": {
+   "p50": 57.502,
+   "p95": 68.21,
+   "p99": 73.549,
+   "max": 77.414,
+   "hitches_per_1000": 0.0,
+   "severe_per_1000": 0.0
+  },
+  "NightCity": {
+   "p50": 89.209,
+   "p95": 105.539,
+   "p99": 113.837,
+   "max": 119.812,
+   "hitches_per_1000": 0.0,
+   "severe_per_1000": 0.0
+  }
+ }
+}

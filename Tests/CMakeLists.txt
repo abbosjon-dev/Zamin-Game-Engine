@@ -305,6 +305,17 @@ if(TARGET ZaminPlayer AND ZAMIN_BUILD_EXAMPLES AND Python3_Interpreter_FOUND)
         --build ${CMAKE_BINARY_DIR} --out ${CMAKE_BINARY_DIR}/NetworkIntegration
         WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
     set_tests_properties(NetworkIntegration PROPERTIES LABELS "network;slow" TIMEOUT 300 RUN_SERIAL TRUE)
+    if(CMAKE_BUILD_TYPE STREQUAL "Release")
+        # The frame-time gate of the reference scenes (the slices' demo pilots, Brookside2D / 3D, Night City) in a Release
+        # player under its own Xvfb: p50 / p95 / p99, the slowest frame and hitches against
+        # Tests/Baselines/frametime-release.json with tolerances (docs/QualityGate.md#stable-frame-time). Three runs a scene,
+        # the median gated (~13 minutes on llvmpipe: one run alone is not stable enough - its first frames of new content are
+        # the driver's, and Beacon Pass has an intermittent ~1 s text draw on llvmpipe, see the document).
+        add_test(NAME FrameTimeGate COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/Tests/frame_time_gate.py --build ${CMAKE_BINARY_DIR}
+            --compare ${PROJECT_SOURCE_DIR}/Tests/Baselines/frametime-release.json --out ${CMAKE_BINARY_DIR}/FrameTimeGate
+            WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+        set_tests_properties(FrameTimeGate PROPERTIES LABELS "perf;gui;slow" TIMEOUT 2400 RUN_SERIAL TRUE)
+    endif()
     if(TARGET ZaminEditor)
         # The long-session soak, short profile (~10 minutes): the sample games' bots, the editor's scripted session with
         # real Play / Stop clicks, a server with two clients restarted again and again; RSS, heap, GL objects, file

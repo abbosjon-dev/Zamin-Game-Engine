@@ -1,11 +1,14 @@
 #include "EditorLayer.h"
 #include "UI.h"
+#include "Panels/VisualGraphLayout.h"
 
 #include "Zamin/ImGui/ImGuiLayer.h"
 #include "Zamin/ImGui/Icons.h"
 
 #include <imgui.h>
 #include <imgui_internal.h>
+
+#include <unistd.h>
 
 #include <algorithm>
 #include <cmath>
@@ -99,6 +102,7 @@ namespace Zamin {
             const ImVec2 p = ImGui::GetCursorScreenPos();
             if (ImGui::InvisibleButton("##sample", ImVec2(cardW, cardH)))
                 picked = &s.ProjectFile;
+            GraphLayout::RecordKey("launcher/sample/" + s.ProjectFile.stem().string());
             const bool hovered = ImGui::IsItemHovered();
             const ImVec2 end(p.x + cardW, p.y + cardH);
             const float rounding = 8.0f;
@@ -186,7 +190,37 @@ namespace Zamin {
             ImGui::PopID();
         }
         ImGui::Dummy(ImVec2(0, 10));
-        return picked && OpenProject(*picked);
+        return picked && OpenProject(WritableSample(*picked));
+    }
+
+    // A sample in a folder this user cannot write (the engine installed under /opt/zamin, an AppImage) is copied to
+    // ~/ZaminProjects/<name> first - once; a later click opens that copy - so it can be played with and saved.
+    fs::path EditorLayer::WritableSample(const fs::path& projectFile)
+    {
+        const fs::path folder = projectFile.parent_path();
+        if (::access(folder.c_str(), W_OK) == 0)
+            return projectFile;
+        const char* home = std::getenv("HOME");
+        if (!home || !*home)
+            return projectFile;
+        const fs::path copy = fs::path(home) / "ZaminProjects" / folder.filename();
+        std::error_code ec;
+        if (!fs::exists(copy / projectFile.filename(), ec))
+        {
+            fs::create_directories(copy.parent_path(), ec);
+            fs::copy(folder, copy, fs::copy_options::recursive | fs::copy_options::skip_existing, ec);
+            if (ec)
+            {
+                ZM_ERROR("Launcher: could not copy the sample {} to {}: {}", folder.string(), copy.string(), ec.message());
+                return projectFile;
+            }
+            // the copy's files are the user's (an installed folder's files may be read-only)
+            for (const auto& e : fs::recursive_directory_iterator(copy, ec))
+                fs::permissions(e.path(), fs::perms::owner_write, fs::perm_options::add, ec);
+            fs::permissions(copy, fs::perms::owner_write, fs::perm_options::add, ec);
+            ZM_INFO("Launcher: the sample {} is in a read-only folder ({}): opened a copy in {}", folder.filename().string(), folder.string(), copy.string());
+        }
+        return copy / projectFile.filename();
     }
 
 }

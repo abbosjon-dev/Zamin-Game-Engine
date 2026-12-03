@@ -8,6 +8,7 @@
 #include "Panels/WorldPartitionPanel.h"
 #include "Panels/TextureResidencyPanel.h"
 #include "Panels/CrashReportsPanel.h"
+#include "Panels/EngineVersionsPanel.h"
 #include "Panels/RenderGraphPanel.h"
 #include <Zamin/Renderer/TextureStreaming.h>
 #include <Zamin/Scene/WorldPartition.h>
@@ -6604,6 +6605,7 @@ namespace Zamin {
         if (DrawTextureResidencyPanel().ProjectChanged) SaveProjectSettingsNow();
         DrawRenderGraphPanel();
         DrawCrashReportsPanel();
+        DrawEngineVersionsPanel();
         DrawNetworkPanel();
         {
             // Plugins: the Plugins window and the loaded plugins' own panels.
@@ -6983,6 +6985,7 @@ namespace Zamin {
             if (ImGui::MenuItem(Tr(ICON_FA_KEYBOARD "  Klaviatura yorliqlari"), ShortcutLabel(EditorShortcut::ShortcutsWindow), m_ShowShortcuts))
                 m_ShowShortcuts = !m_ShowShortcuts;
             ImGui::MenuItem(ICON_FA_TRIANGLE_EXCLAMATION "  Crash reports", nullptr, CrashReportsPanelOpen());
+            ImGui::MenuItem(ICON_FA_LAYER_GROUP "  Engine versions", nullptr, EngineVersionsPanelOpen());
             ImGui::Separator();
             if (ImGui::MenuItem(Tr(ICON_FA_CIRCLE_INFO "  Zamin haqida"))) m_ShowAbout = true;
             ImGui::EndMenu();
@@ -12016,6 +12019,12 @@ namespace Zamin {
         ImGui::TextColored(ImVec4(0.75f, 0.8f, 0.82f, 1), "%s", Tr("2D va 3D o'yinlarni yarating. O'yin mantiqi C++ skriptlarda yoziladi, editor ularni avtomatik kompilyatsiya qilib qayta yuklaydi."));
         ImGui::PopTextWrapPos();
         ImGui::EndGroup();
+        // The installed engine versions, switch / roll back, "update available" (Panels/EngineVersionsPanel.h).
+        {
+            const float top = ImGui::GetCursorPosY() + 24.0f;
+            ImGui::SetCursorPos(ImVec2(28, top));
+            DrawEngineVersionsSection(sidebar - 48, std::max(60.0f, size.y - 70 - top));
+        }
 
         ImGui::SetCursorPos(ImVec2(28, size.y - 50));
         if (Project::GetActive() && ImGui::Button(Tr(ICON_FA_XMARK "  Yopish"), ImVec2(120, 0)))

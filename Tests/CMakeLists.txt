@@ -410,6 +410,10 @@ if(Python3_Interpreter_FOUND)
                 ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/Tests/crash_reports_editor_test.py --out ${CMAKE_BINARY_DIR}/CrashReportsEditor)
             set_tests_properties(CrashReportsEditor PROPERTIES LABELS "release;gui" TIMEOUT 600 RUN_SERIAL TRUE
                 ENVIRONMENT "ZAMIN_BUILD_DIR=${CMAKE_BINARY_DIR}")
+            add_test(NAME EngineVersionsEditor COMMAND ${ZAMIN_RELEASE_XVFB_RUN} -a -s "-screen 0 1600x1000x24 -nolisten tcp"
+                ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/Tests/engine_versions_editor_test.py --out ${CMAKE_BINARY_DIR}/EngineVersionsEditor)
+            set_tests_properties(EngineVersionsEditor PROPERTIES LABELS "release;gui" TIMEOUT 600 RUN_SERIAL TRUE
+                ENVIRONMENT "ZAMIN_BUILD_DIR=${CMAKE_BINARY_DIR}")
         endif()
     endif()
 endif()

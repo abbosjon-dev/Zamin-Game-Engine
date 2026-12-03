@@ -94,6 +94,9 @@ namespace Zamin {
         bool UI_LauncherSamples(bool oneRow);
         // The sample projects next to the editor (Projects/*/<Name>.zproject), read again every few seconds.
         const std::vector<ProjectSummary>& GetLauncherSamples();
+        // The sample's project file, or a copy of the sample in ~/ZaminProjects when its folder is read-only (an
+        // installed engine: /opt/zamin, an AppImage).
+        std::filesystem::path WritableSample(const std::filesystem::path& projectFile);
 
         // ---- scenes
         void NewScene();

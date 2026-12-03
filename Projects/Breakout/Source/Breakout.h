@@ -91,6 +91,7 @@ private:
     void StartSession(bool bot, bool demoRun, int level);
     void LoadLevel(int index);
     void ClearField();
+    void ReportField();
     void ServeBall();
     void ShowMenu();
     void StartGame();
@@ -122,6 +123,7 @@ private:
     State m_State = State::Menu;
     bool m_Bot = true;
     bool m_DemoRun = false;
+    int m_ReportFieldIn = -1; // frames until the demo logs the entities outside the level's bricks (Tests/soak.py)
     int m_Level = 0;           // 0-based index into the layouts
     int m_Lives = 3;
     int m_Score = 0;

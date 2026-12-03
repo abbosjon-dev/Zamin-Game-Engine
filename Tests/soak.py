@@ -39,7 +39,10 @@ the slope catches a slow leak in a long run, the growth floor keeps the noise of
   threads          any growth over 2 above the first steady sample
   frame time p95   the last third's median over 1.5 x the first third's + 5 ms (a session that gets slower)
   GL objects by kind (textures, buffers, vertex arrays, framebuffers, programs, queries, syncs): the GL limits, per kind
-  entities         per scene: growth over the steady window above 50 (or 20 % of the scene's median count)
+  entities         per scene: growth over the steady window above 50 (or 20 % of the scene's median count); a game
+                   that rebuilds its level inside one scene (PLAYER_PHASES: Breakout) is judged per level, and across
+                   levels by the floor the game logs as each level starts (its entities outside the level's own
+                   content, which leftovers would raise): it may rise by 10 over the run
 The steady window starts after the warm-up: 20 % of the run (at least 20 s - 60 s in a run under 10 minutes -, at most
 10 minutes) - first loads, shader compiles, caches filling. A run under 10 minutes (the short profile: ctest, CI) is a
 smoke run: its growth floors are three times the ones above; the leak evidence is the long profile. Plots
@@ -85,6 +88,16 @@ PLAYER_GAMES = {
     "Brookside3D": ("480x270", None, "content sample: the orbit camera over terrain, packed foliage and PBR props"),
     "NightCity": ("480x270", None, "large scene: the fly-through; scripted keys (O, L, B, H, Space - each pressed twice) every few seconds"),
 }
+# Games that rebuild their level inside one scene (no scene load): the log line that starts a level. Breakout's bot
+# clears the field and instantiates the next layout's bricks (62-91 of them, two entities each) in the same scene, so its
+# entity count is a sawtooth - one slope over the window measures where the window starts and ends in it, not a leak.
+# Such a run is judged per level, and across levels by the floor the game logs once each level is built: its
+# entities outside the level's own content (the paddle, walls, HUD ...), which a leftover ball, power-up or effect
+# would raise. (game: (the line that starts a level, the floor line with the count as its first group))
+PLAYER_PHASES = {
+    "Breakout": (r"Demo: level \d+ \(.*\) started", r"Demo: level \d+ field - (\d+) entities besides its bricks"),
+}
+FLOOR_GROWTH = 10  # entities the logged floor may rise over the run (a ball / effect caught mid-destruction: 1-2)
 # Scripted input for a player without a bot: (keys pressed in turn, seconds between two, the keys that write a log line,
 # the line they write) - L, B and Space change views / the fly-through silently.
 PLAYER_INPUT = {
@@ -182,19 +195,7 @@ def analyse(samples, duration):
                                         "slope_per_hour": round(slope, 3), "growth": round(growth, 2), "ok": not failed}
         if failed:
             out["failures"].append(f"GL {kind} grow {slope:.1f} /h ({growth:.1f} over the steady window)")
-    # Entities: within one scene the count may move (spawns, pickups) but must not climb - a slope per scene.
-    for scene in sorted({s["scene"] for s in steady}):
-        points = [(s["t"] / 3600.0, float(s["entities"])) for s in steady if s["scene"] == scene]
-        if len(points) < 6:
-            continue
-        slope, _ = fit(points)
-        growth = slope * max(points[-1][0] - points[0][0], 1e-9)
-        allowed = max(ENTITY_GROWTH, 0.2 * median([p[1] for p in points]))
-        failed = growth > allowed
-        out["metrics"][f"entities.{scene or '-'}"] = {"first": points[0][1], "last": points[-1][1], "slope_per_hour": round(slope, 1),
-                                                       "growth": round(growth, 1), "ok": not failed}
-        if failed:
-            out["failures"].append(f"entities in {scene} grow {growth:.0f} over the window (allowed {allowed:.0f})")
+    check_entities(steady, out)
     for key, step in STEP_LIMITS.items():
         first = steady[0][key]
         top = max(s[key] for s in steady)
@@ -213,6 +214,68 @@ def analyse(samples, duration):
             out["failures"].append(f"frame time p95 rose from {early:.1f} to {late:.1f} ms")
     out["metrics"]["entities"] = {"min": min(s["entities"] for s in steady), "max": max(s["entities"] for s in steady)}
     return out
+
+
+def mark_phases(samples, log_text, marker):
+    """Numbers each sample with the level it was taken in: the count of `marker` lines in the log before the sample's
+    "SOAK frame=<n>" line (both written by the same process, in order)."""
+    if not marker:
+        return samples
+    pattern = re.compile(marker[0])
+    phase, by_frame = 0, {}
+    for line in log_text.splitlines():
+        if pattern.search(line):
+            phase += 1
+        elif (m := re.search(r"SOAK frame=(\d+) ", line)):
+            by_frame[int(m.group(1))] = phase
+    for s in samples:
+        s["phase"] = by_frame.get(s.get("frame"), 0)
+    return samples
+
+
+def check_floor(log_text, marker, out):
+    """Across levels: the floor the game logs as each level starts must not climb. (An exact count, not a sample of a
+    moving one: no warm-up is left out.)"""
+    if not marker:
+        return
+    floors = [int(m.group(1)) for m in re.finditer(marker[1], log_text)]
+    if len(floors) < 3:
+        if len(re.findall(marker[0], log_text)) >= 3:  # levels started, but their floor lines are missing
+            out["failures"].append("levels started without the entity floor line the check reads (PLAYER_PHASES)")
+        return
+    points = [(float(n), float(v)) for n, v in enumerate(floors)]
+    slope, _ = fit(points)
+    growth = slope * (len(floors) - 1)
+    failed = growth > FLOOR_GROWTH
+    out["metrics"]["entities.floor"] = {"levels": len(floors), "first": floors[0], "last": floors[-1], "min": min(floors),
+                                        "max": max(floors), "growth": round(growth, 1), "ok": not failed}
+    if failed:
+        out["failures"].append(f"the entity floor rises {growth:.0f} over {len(floors)} levels "
+                               f"({floors[0]} -> {floors[-1]}, allowed {FLOOR_GROWTH})")
+
+
+def check_entities(steady, out):
+    """Entities: within one scene (and one level of it) the count may move - spawns, pickups - but must not climb."""
+    def allowed_for(values):
+        return max(ENTITY_GROWTH, 0.2 * median(values))
+
+    for scene in sorted({s["scene"] for s in steady}):
+        in_scene = [s for s in steady if s["scene"] == scene]
+        phases = sorted({s.get("phase", 0) for s in in_scene})
+        for phase in phases:
+            points = [(s["t"] / 3600.0, float(s["entities"])) for s in in_scene if s.get("phase", 0) == phase]
+            if len(points) < 6:
+                continue
+            slope, _ = fit(points)
+            growth = slope * max(points[-1][0] - points[0][0], 1e-9)
+            allowed = allowed_for([p[1] for p in points])
+            failed = growth > allowed
+            key = f"entities.{scene or '-'}" + (f".level{phase}" if len(phases) > 1 else "")
+            out["metrics"][key] = {"first": points[0][1], "last": points[-1][1], "slope_per_hour": round(slope, 1),
+                                   "growth": round(growth, 1), "ok": not failed}
+            if failed:
+                where = f"{scene} (level {phase})" if len(phases) > 1 else scene
+                out["failures"].append(f"entities in {where} grow {growth:.0f} over the window (allowed {allowed:.0f})")
 
 
 def read_samples(path):
@@ -352,9 +415,11 @@ def run_player(args, out, game, seconds, interval, display):
         proc.wait()
     text = (log.read_text(errors="replace") if log.exists() else "") + "\n" + "\n".join(
         line for line in console.read_text(errors="replace").splitlines() if re.search(r"Sanitizer|runtime error:", line))
-    samples = read_samples(samples_file)
+    samples = mark_phases(read_samples(samples_file), text, PLAYER_PHASES.get(game))
+    verdict = analyse(samples, seconds)
+    check_floor(text, PLAYER_PHASES.get(game), verdict)
     result = {"scenario": name, "kind": "player", "game": game, "what": what, "seconds": round(time.time() - started), "exit": proc.returncode,
-              "processes": {game: analyse(samples, seconds)}, "series": {game: samples}}
+              "processes": {game: verdict}, "series": {game: samples}}
     failures = list(result["processes"][game]["failures"])
     if proc.returncode != 0:
         failures.append(f"exit code {proc.returncode}")

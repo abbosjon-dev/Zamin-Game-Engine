@@ -221,7 +221,33 @@ void BreakoutGame::LoadLevel(int index)
     ShowBanner(Localize("hud.level_banner", m_Level + 1), Localize(layout.NameKey), 2.2f);
     m_ServeTimer = 0.8f; // the bricks appear first
     if (m_DemoRun)
+    {
         ZM_INFO("Demo: level {} ({}) started - {} bricks (score {})", m_Level + 1, Localize(layout.NameKey), count, m_Score);
+        m_ReportFieldIn = 1; // (not the frame the old field is destroyed at the end of)
+    }
+}
+
+// The long-session check's floor (Tests/soak.py, PLAYER_PHASES): every level rebuilds the field in the same scene, so the
+// scene's entity count rises and falls with the bricks. Two frames after a level is built (the previous field's
+// entities are destroyed at the end of a frame; the ball is served 0.8 s later) everything outside the Bricks parent is the game's fixed set: the
+// paddle, walls, HUD, camera. A ball, power-up or effect the last level left behind would add to it.
+void BreakoutGame::ReportField()
+{
+    m_ReportFieldIn = -1;
+    size_t inBricks = 0;
+    std::vector<Entity> open;
+    if (Entity parent = Resolve(Bricks))
+        open = GetScene().GetChildren(parent);
+    while (!open.empty())
+    {
+        Entity e = open.back();
+        open.pop_back();
+        inBricks++;
+        for (Entity child : GetScene().GetChildren(e))
+            open.push_back(child);
+    }
+    const size_t total = GetScene().GetRegistry().view<IDComponent>().size();
+    ZM_INFO("Demo: level {} field - {} entities besides its bricks ({} in all)", m_Level + 1, total - inBricks, total);
 }
 
 void BreakoutGame::ServeBall()
@@ -344,6 +370,8 @@ void BreakoutGame::OnUpdate(Timestep ts)
     }
     if (m_State == State::Paused)
         return;
+    if (m_ReportFieldIn >= 0 && m_ReportFieldIn-- == 0)
+        ReportField();
 
     if (m_RestartTimer >= 0.0f)
     {

@@ -41,7 +41,15 @@ least 20 s, at least 60 s in a run under 10 minutes). The thresholds are those o
 - GL objects: 30 /h and 8, **for the total and for each kind on its own**, so a leak of textures cannot hide behind
   buffers that are freed;
 - descriptors and threads: a step of more than 2;
-- entities: growth above 50, or above 20 % of the scene's median, while one scene stays open;
+- entities: growth above 50, or above 20 % of the scene's median, while one scene (and one level of it) stays open.
+  Breakout rebuilds its level inside one scene: it clears the field and instantiates the next layout's 62-91 bricks,
+  two entities each, so its count is a sawtooth. A single slope over that window measured only where the window began
+  and ended in it: the first gate run failed the ctest `Soak` with "entities in Breakout grow 110" (102 at the end of
+  level 2, 272 at the start of level 4, 91 bricks). It was not a leak: `ClearField` destroys every ball, brick, power-up
+  and effect. Such a game is now judged per level (`PLAYER_PHASES` in `Tests/soak.py`: the log line that starts a
+  level), and across levels by a floor the game logs two frames after each level is built: its entities outside the
+  Bricks parent (paddle, walls, HUD, camera), which anything a level left behind would raise. That floor may rise by at
+  most 10 over the run;
 - frame p95: the last third over 1.5x the first third + 5 ms.
 
 A run under 10 minutes is a smoke run: its growth floors are tripled. Any of these also fails the run:

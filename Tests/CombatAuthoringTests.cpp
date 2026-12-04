@@ -273,6 +273,16 @@ TEST(CombatHUDFeedRowsFadeAndRestoreAuthoredText)
     CHECK(rows[3].GetComponent<TextComponent>().Text == "-20  Bolt"); // the enemy's incoming feed
     const float fresh = rows[0].GetComponent<TextComponent>().Color.a;
     CHECK(fresh > .7f && fresh <= .8f && rows[0].GetComponent<TextComponent>().Color.r == 1);
+    // What the hero dealt keeps the row's colour; the damage the enemy took (from another) is the feed's Taken colour.
+    CHECK(rows[0].GetComponent<TextComponent>().Color.g == .5f && rows[0].GetComponent<TextComponent>().Color.b == 0);
+    const auto taken = rows[3].GetComponent<TextComponent>().Color;
+    CHECK(taken.r == 1 && taken.g == .36f && taken.b == .32f && taken.a > .7f && taken.a <= .8f);
+    CHECK(G::CombatRowColor({ 1, .5f, 0, .8f }, { .9f, .1f, .1f, .5f }, true, true) == glm::vec4(.9f, .1f, .1f, .4f));
+    CHECK(G::CombatRowColor({ 1, .5f, 0, .8f }, { .9f, .1f, .1f, .5f }, false, true) == glm::vec4(1, .5f, 0, .8f)); // a heal
+    CHECK(G::CombatRowColor({ 1, .5f, 0, .8f }, { .9f, .1f, .1f, .5f }, true, false) == glm::vec4(1, .5f, 0, .8f)); // dealt
+    G::CombatFeedSpec bad;
+    bad.Taken = { 2, 0, 0, 1 };
+    CHECK(!ui.BindCombatFeed(f.Hero, f.Hero, "Bad", { rows[5] }, bad, error));
     f.Run(30); // the first Burn tick (3) is newest
     CHECK(rows[0].GetComponent<TextComponent>().Text == "-3  Burn" && rows[1].GetComponent<TextComponent>().Text == "-20  Bolt");
     CHECK(rows[1].GetComponent<TextComponent>().Color.a < fresh);
@@ -309,11 +319,13 @@ TEST(CombatHUDFeedRowsFadeAndRestoreAuthoredText)
     Gameplay::Runtime r;
     CHECK(Throws([&] { CCall(r, f.Hero, "Gameplay.UICombatFeed", { { "Rows", Visual::Value::array() } }); }));
     CHECK(Throws([&] { CCall(r, f.Hero, "Gameplay.UICombatFeed", { { "Rows", Visual::Value::array({ uint64_t(rows[5].GetUUID()) }) }, { "Lifetime", 0 } }); }));
-    auto bound = CCall(r, f.Hero, "Gameplay.UICombatFeed", { { "Name", "Blueprint" }, { "Actor", uint64_t(f.Hero.GetUUID()) }, { "Rows", Visual::Value::array({ uint64_t(rows[5].GetUUID()) }) } });
+    CHECK(Throws([&] { CCall(r, f.Hero, "Gameplay.UICombatFeed", { { "Rows", Visual::Value::array({ uint64_t(rows[5].GetUUID()) }) }, { "Taken", Visual::Value::array({ 1, 0, 0 }) } }); }));
+    CHECK(Throws([&] { CCall(r, f.Hero, "Gameplay.UICombatFeed", { { "Rows", Visual::Value::array({ uint64_t(rows[5].GetUUID()) }) }, { "Taken", Visual::Value::array({ 1, 0, 0, 1.5 }) } }); }));
+    auto bound = CCall(r, f.Hero, "Gameplay.UICombatFeed", { { "Name", "Blueprint" }, { "Actor", uint64_t(f.Hero.GetUUID()) }, { "Rows", Visual::Value::array({ uint64_t(rows[5].GetUUID()) }) }, { "Taken", Visual::Value::array({ 1, 0, 0, 1 }) } });
     CHECK(bound.at("Success") == true);
     CHECK(CCall(r, f.Hero, "Gameplay.UICombatFeedRemove", { { "Name", "Blueprint" } }).at("Success") == true);
     CHECK(CCall(r, f.Hero, "Gameplay.UIBindHUD", { { "Kind", 6 }, { "Actor", uint64_t(f.Hero.GetUUID()) }, { "Prefix", "X" } }).at("Success") == false); // the host is not a widget
-    CHECK(Throws([&] { CCall(r, f.Hero, "Gameplay.UIBindHUD", { { "Kind", 10 } }); }));
+    CHECK(Throws([&] { CCall(r, f.Hero, "Gameplay.UIBindHUD", { { "Kind", 11 } }); }));
 }
 TEST(GameUIModelCombatRowsRoundAndFade)
 {

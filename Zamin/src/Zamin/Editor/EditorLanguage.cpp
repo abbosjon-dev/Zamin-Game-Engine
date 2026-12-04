@@ -2083,6 +2083,7 @@ namespace Zamin {
             { "Energiya", "Energy" },
             { "Qobiliyat", "Ability" },
             { "Tajriba darajasi", "Experience level" },
+            { "Qobiliyat qulfi", "Ability lock" },
             { "Qurol", "Weapon" },
             { "Qo'shimcha qo'l", "Offhand" },
             { "Badan", "Body" },

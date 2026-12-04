@@ -178,6 +178,31 @@ TEST(GameUIHUDKinds789FollowEnergyCooldownsUnlocksAndLevels)
     auto bar = [&](int i) { return widgets[i].GetComponent<UIProgressBarComponent>().Value; };
     ui.Refresh();
     CHECK(text(0) == "EN 60 / 60" && bar(0) == 1 && text(1) == "Mend " && bar(1) == 1 && text(2) == "Nova --" && bar(2) == 0 && text(3) == "Daraja 1" && bar(3) == 0);
+    // The slots' icons (images): a locked ability's is greyed out, its padlock (kind 10) shows; an unlocked one's
+    // keeps its colour and its padlock is transparent.
+    auto image = [&](uint64_t id, glm::vec4 color) {
+        auto e = scene.CreateEntityWithUUID(UUID(id), "Icon");
+        e.AddComponent<UITransformComponent>();
+        e.AddComponent<UIImageComponent>().Color = color;
+        return e;
+    };
+    const glm::vec4 gold{ 1, .8f, .3f, 1 };
+    auto mendIcon = image(40, gold), novaIcon = image(41, gold), novaLock = image(42, { 1, 1, 1, .9f }), mendLock = image(43, { 1, 1, 1, .9f });
+    auto lockText = scene.CreateEntityWithUUID(UUID(44), "Lock text");
+    lockText.AddComponent<UITransformComponent>();
+    lockText.AddComponent<TextComponent>();
+    CHECK(ui.BindHUD(hero, hero, mendIcon, { G::HUDKind::Ability, "Mend", "", false }, error));
+    CHECK(ui.BindHUD(hero, hero, novaIcon, { G::HUDKind::Ability, "Nova", "", false }, error));
+    CHECK(ui.BindHUD(hero, hero, novaLock, { G::HUDKind::AbilityLock, "Nova", "", false }, error));
+    CHECK(ui.BindHUD(hero, hero, mendLock, { G::HUDKind::AbilityLock, "Mend", "", false }, error));
+    CHECK(ui.BindHUD(hero, hero, lockText, { G::HUDKind::AbilityLock, "Nova", "Locked", false }, error));
+    CHECK(!ui.BindHUD(hero, hero, image(45, gold), { G::HUDKind::Health, "", "", false }, error)); // an image shows abilities only
+    auto color = [&](Entity e) { return e.GetComponent<UIImageComponent>().Color; };
+    ui.Refresh();
+    CHECK(color(mendIcon) == gold && color(mendLock).a == 0 && text(2) == "Nova --");
+    const auto grey = color(novaIcon);
+    CHECK(grey.r == grey.g && grey.g == grey.b && grey.r < .5f && grey.a < .6f && grey == G::PresentAbilityIcon(gold, false));
+    CHECK(color(novaLock) == glm::vec4(1, 1, 1, .9f) && lockText.GetComponent<TextComponent>().Text == "Locked");
     // Equipping raises the effective maximum; a cast starts the cooldown fill; an unlock shows the slot ready.
     CHECK(rules.ChangeItem(hero, "Charm", 1, false, error) && loadout.Equip(hero, "Charm", error));
     rules.Damage(hero, {}, 30, true, false, true);
@@ -185,6 +210,10 @@ TEST(GameUIHUDKinds789FollowEnergyCooldownsUnlocksAndLevels)
     CHECK(loadout.Unlock(hero, "Nova", true, error));
     ui.Refresh();
     CHECK(text(0) == "EN 40 / 80" && bar(0) == .5f && text(1) == "Mend 10" && bar(1) == 0 && text(2) == "Nova ");
+    CHECK(color(novaIcon) == gold && color(novaLock) == glm::vec4(1, 1, 1, 0) && lockText.GetComponent<TextComponent>().Text.empty());
+    CHECK(color(mendIcon) == gold); // cooling down is not locked
+    // Unbinding gives the icons their authored colours back.
+    CHECK(ui.UnbindHUD(novaLock) && color(novaLock) == glm::vec4(1, 1, 1, .9f));
     loadout.Tick(2.5);
     ui.Refresh();
     CHECK(text(1) == "Mend 8" && std::abs(bar(1) - .25f) < 1e-5f);

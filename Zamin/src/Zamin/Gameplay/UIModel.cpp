@@ -73,6 +73,16 @@ namespace Zamin::Gameplay {
         if (remaining <= 0 || cooldown <= 0) return { prefix, 1 };
         return { prefix + std::to_string(int64_t(std::ceil(remaining))), float(std::clamp(1 - remaining / cooldown, 0.0, 1.0)) };
     }
+    glm::vec4 PresentAbilityIcon(const glm::vec4& color, bool unlocked)
+    {
+        if (unlocked) return color;
+        const float grey = glm::dot(glm::vec3(color), glm::vec3(.299f, .587f, .114f)) * .45f;
+        return { grey, grey, grey, color.a * .55f };
+    }
+    glm::vec4 CombatRowColor(const glm::vec4& own, const glm::vec4& taken, bool damage, bool fromOther)
+    {
+        return damage && fromOther ? glm::vec4(glm::vec3(taken), own.a * taken.a) : own;
+    }
     HUDPresentation PresentLevel(uint32_t level, uint32_t current, uint32_t needed, const std::string& prefix)
     {
         if (prefix.size() > 64) throw std::runtime_error("Invalid level HUD presentation");

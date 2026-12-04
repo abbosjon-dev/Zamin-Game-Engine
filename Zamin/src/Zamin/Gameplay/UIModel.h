@@ -1,5 +1,6 @@
 #pragma once
 #include "RulesModel.h"
+#include <glm/glm.hpp>
 #include <optional>
 #include <vector>
 namespace Zamin::Gameplay {
@@ -44,6 +45,12 @@ namespace Zamin::Gameplay {
     // An ability slot: Prefix when ready, Prefix + ceil(remaining) while cooling down; bar = 1 - remaining/cooldown.
     // A locked ability shows Prefix + "--" with an empty bar.
     HUDPresentation PresentAbility(double remaining, double cooldown, bool unlocked, const std::string& prefix);
+    // An ability icon (an image bound with HUDKind::Ability): its own colour while the ability is usable, greyed out
+    // (no colour, darker, half transparent) while it is locked - a slot that opens later never looks ready.
+    glm::vec4 PresentAbilityIcon(const glm::vec4& color, bool unlocked);
+    // A combat feed row's colour: the row's own for what the actor dealt (and heals), `taken` for damage it took from
+    // another (Source != the actor).
+    glm::vec4 CombatRowColor(const glm::vec4& own, const glm::vec4& taken, bool damage, bool fromOther);
     // A progression badge: Prefix + level; bar = current / needed (0 when nothing is needed).
     HUDPresentation PresentLevel(uint32_t level, uint32_t current, uint32_t needed, const std::string& prefix);
     // A combat feed row: "-18  Bolt" (damage) or "+5  Mend" (heal/shield); the amount is rounded to a whole number.

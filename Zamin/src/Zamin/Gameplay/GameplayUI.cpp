@@ -11,6 +11,9 @@
 #include <stdexcept>
 namespace Zamin::Gameplay {
     namespace {
+        // A widget an ability binding tints: an image without a text or a bar of its own.
+        bool ImageWidget(Entity e) { return e.HasComponent<UIImageComponent>() && !e.HasComponent<TextComponent>() && !e.HasComponent<UIProgressBarComponent>(); }
+        bool HUDWidget(Entity e, HUDKind kind) { return e.HasComponent<TextComponent>() || e.HasComponent<UIProgressBarComponent>() || ((kind == HUDKind::Ability || kind == HUDKind::AbilityLock) && ImageWidget(e)); }
         bool SelectableWidget(Entity e) { return e && e.HasComponent<UITransformComponent>() && (e.HasComponent<UIButtonComponent>() || e.HasComponent<UISliderComponent>() || e.HasComponent<UIToggleComponent>() || e.HasComponent<UIInputFieldComponent>()); }
         struct Guard
         {
@@ -129,6 +132,11 @@ namespace Zamin::Gameplay {
             out.Display = b->DisplayValue;
         }
         if (auto* b = e.TryGetComponent<UIButtonComponent>()) out.Interactable = b->Interactable;
+        if (ImageWidget(e))
+        {
+            out.Image = true;
+            out.ImageColor = e.GetComponent<UIImageComponent>().Color;
+        }
         return out;
     }
     void UIWorld::RestoreWidget(const Widget& v)
@@ -146,6 +154,7 @@ namespace Zamin::Gameplay {
             b->DisplayValue = v.Display;
         }
         if (auto* b = e.TryGetComponent<UIButtonComponent>()) b->Interactable = v.Interactable;
+        if (auto* i = e.TryGetComponent<UIImageComponent>(); i && v.Image) i->Color = v.ImageColor;
     }
     void UIWorld::Emit(UIEvent e)
     {
@@ -307,7 +316,7 @@ namespace Zamin::Gameplay {
     bool UIWorld::BindHUD(Entity owner, Entity actor, Entity widget, const HUDBindingSpec& spec, std::string& error)
     {
         error.clear();
-        if (m_Busy || !m_Scene->IsRunning() || !owner || !actor || !widget || owner.GetScene() != m_Scene || actor.GetScene() != m_Scene || widget.GetScene() != m_Scene || !widget.HasComponent<UITransformComponent>() || (widget.HasComponent<TextComponent>() && !widget.GetComponent<TextComponent>().LocalizationKey.empty()) || (!widget.HasComponent<TextComponent>() && !widget.HasComponent<UIProgressBarComponent>()) || int(spec.Kind) < 0 || int(spec.Kind) > 9 || spec.Prefix.size() > 64 || ((spec.Kind == HUDKind::Item || spec.Kind == HUDKind::Effect || spec.Kind == HUDKind::Ability) && !ValidItem(spec.Item)) || WidgetUsed(widget) || m_Bindings.size() >= 128)
+        if (m_Busy || !m_Scene->IsRunning() || !owner || !actor || !widget || owner.GetScene() != m_Scene || actor.GetScene() != m_Scene || widget.GetScene() != m_Scene || !widget.HasComponent<UITransformComponent>() || (widget.HasComponent<TextComponent>() && !widget.GetComponent<TextComponent>().LocalizationKey.empty()) || int(spec.Kind) < 0 || int(spec.Kind) > 10 || !HUDWidget(widget, spec.Kind) || spec.Prefix.size() > 64 || ((spec.Kind == HUDKind::Item || spec.Kind == HUDKind::Effect || spec.Kind == HUDKind::Ability || spec.Kind == HUDKind::AbilityLock) && !ValidItem(spec.Item)) || WidgetUsed(widget) || m_Bindings.size() >= 128)
         {
             error = "Invalid HUD binding or capacity (128)";
             return false;
@@ -360,7 +369,7 @@ namespace Zamin::Gameplay {
     bool UIWorld::BindCombatFeed(Entity owner, Entity actor, const std::string& name, const std::vector<Entity>& rows, const CombatFeedSpec& spec, std::string& error)
     {
         error.clear();
-        if (m_Busy || !m_Scene->IsRunning() || !owner || !actor || owner.GetScene() != m_Scene || actor.GetScene() != m_Scene || !ValidUIName(name) || rows.empty() || rows.size() > MaxFeedRows || m_Feeds.contains(name) || m_Feeds.size() >= MaxFeeds || !std::isfinite(spec.Lifetime) || spec.Lifetime < .1 || spec.Lifetime > 10 || (!spec.Outgoing && !spec.Incoming))
+        if (m_Busy || !m_Scene->IsRunning() || !owner || !actor || owner.GetScene() != m_Scene || actor.GetScene() != m_Scene || !ValidUIName(name) || rows.empty() || rows.size() > MaxFeedRows || m_Feeds.contains(name) || m_Feeds.size() >= MaxFeeds || !std::isfinite(spec.Lifetime) || spec.Lifetime < .1 || spec.Lifetime > 10 || (!spec.Outgoing && !spec.Incoming) || !glm::all(glm::greaterThanEqual(spec.Taken, glm::vec4(0))) || !glm::all(glm::lessThanEqual(spec.Taken, glm::vec4(1))))
         {
             error = "Invalid combat feed or capacity (8 feeds, 6 rows)";
             return false;
@@ -419,7 +428,10 @@ namespace Zamin::Gameplay {
                     continue;
                 }
                 const auto& hit = records[row];
-                t.Text = PresentCombatRow(hit.Kind == PayloadKind::Damage, std::clamp(hit.Amount, 0.0, 1e6), LocalizedGameplayName("combat.", hit.Key, hit.Key));
+                const bool damage = hit.Kind == PayloadKind::Damage;
+                t.Text = PresentCombatRow(damage, std::clamp(hit.Amount, 0.0, 1e6), LocalizedGameplayName("combat.", hit.Key, hit.Key));
+                // Damage the actor took from another reads apart from what it dealt.
+                t.Color = CombatRowColor(t.Color, r.Spec.Taken, damage, hit.Victim == uint64_t(actor.GetUUID()) && hit.Source != hit.Victim);
                 t.Color.a *= CombatRowAlpha(combat->Now() - hit.Time, r.Spec.Lifetime);
             }
         }
@@ -497,7 +509,7 @@ namespace Zamin::Gameplay {
         {
             auto& r = i->second;
             auto widget = Resolve(r.View.Target);
-            if (!widget || !widget.HasComponent<UITransformComponent>() || (!widget.HasComponent<TextComponent>() && !widget.HasComponent<UIProgressBarComponent>()) || !Live(r.Host))
+            if (!widget || !widget.HasComponent<UITransformComponent>() || !HUDWidget(widget, r.Spec.Kind) || (r.View.Image && !ImageWidget(widget)) || !Live(r.Host))
             {
                 RestoreWidget(r.View);
                 i = m_Bindings.erase(i);
@@ -557,6 +569,7 @@ namespace Zamin::Gameplay {
                     case HUDKind::Effect:
                     case HUDKind::HitMarker:
                     case HUDKind::Ability:
+                    case HUDKind::AbilityLock:
                     case HUDKind::Level: break; // special presentations below
                 }
             }
@@ -576,14 +589,24 @@ namespace Zamin::Gameplay {
                     special = shown;
                 }
             }
-            else if (r.Spec.Kind == HUDKind::Ability)
+            else if (r.Spec.Kind == HUDKind::Ability || r.Spec.Kind == HUDKind::AbilityLock)
             {
                 auto& loadouts = LoadoutWorld::For(*m_Scene);
                 const auto state = actor ? loadouts.State(actor) : std::nullopt;
                 const auto ability = actor ? loadouts.Ability(actor, r.Spec.Item) : std::nullopt;
                 const auto progress = state ? state->State.Abilities.find(r.Spec.Item) : decltype(state->State.Abilities.end()){};
-                if (state && ability && progress != state->State.Abilities.end()) special = PresentAbility(progress->second.Remaining, ability->Cooldown, progress->second.Unlocked, r.Spec.Prefix);
+                const bool known = state && ability && progress != state->State.Abilities.end();
+                const bool unlocked = known && progress->second.Unlocked;
+                if (r.Spec.Kind == HUDKind::AbilityLock) special = HUDPresentation{ unlocked ? "" : r.Spec.Prefix, unlocked ? 0.0f : 1.0f };
+                else if (known) special = PresentAbility(progress->second.Remaining, ability->Cooldown, progress->second.Unlocked, r.Spec.Prefix);
                 else available = false;
+                if (r.View.Image)
+                {
+                    // The slot's icon greyed out while locked; a padlock seen only then.
+                    auto& image = widget.GetComponent<UIImageComponent>();
+                    if (r.Spec.Kind == HUDKind::Ability) image.Color = PresentAbilityIcon(r.View.ImageColor, unlocked);
+                    else image.Color = unlocked ? glm::vec4(glm::vec3(r.View.ImageColor), 0.0f) : r.View.ImageColor;
+                }
             }
             else if (r.Spec.Kind == HUDKind::Level)
             {

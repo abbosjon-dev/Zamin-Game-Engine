@@ -302,7 +302,9 @@ damage/heal-over-time ticks never mark, and the whole ring is searched, so a bur
 fresh hit). `UIWorld::BindCombatFeed` shows up to six rows of the actor's
 hit records (`Recent`), newest first, as `-18  Bolt` / `+5  Mend`, outgoing and/or incoming, fading their
 colour alpha over Lifetime (0.1–10 s); at most eight feeds, authored text and colour restored on removal or
-when the owner disappears. See [Gameplay UI](GameplayUI.md#hud-and-inventory-views).
+when the owner disappears. Damage the actor took from another is drawn in the feed's `Taken` colour (default
+red `1, 0.36, 0.32, 1`, its alpha times the row's), so it reads apart from the damage dealt and the heals, which
+keep the row's own colour. See [Gameplay UI](GameplayUI.md#hud-and-inventory-views).
 
 ## Editor authoring
 
@@ -336,7 +338,7 @@ effects (key, stacks, time left; at most 16).
 | `Gameplay.AbilityDefine` (+pins) | + Projectile, Area, Effect; Kind 0–3 → Success, Reason |
 | `Gameplay.AbilityCast` (+pins) | + Direction, Origin → + Projectile (handle) |
 | `Gameplay.UIBindHUD` (Kind 5, 6) | Kind 5 Effect (Item = effect key), 6 Hit marker → Success, Reason |
-| `Gameplay.UICombatFeed` | Target (owner), Actor, Name, Rows (1–6), Outgoing, Incoming, Lifetime → Success, Reason |
+| `Gameplay.UICombatFeed` | Target (owner), Actor, Name, Rows (1–6), Outgoing, Incoming, Lifetime, Taken (the colour of damage taken, 0–1) → Success, Reason |
 | `Gameplay.UICombatFeedRemove` | Name → Success, Reason |
 
 Integer pins (Kind, Pierce, Pool, BlockMask, Falloff, MaxTargets, Mask, Tick, Stacking, MaxStacks, the

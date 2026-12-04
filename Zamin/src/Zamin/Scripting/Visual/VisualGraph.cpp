@@ -81,7 +81,7 @@ namespace Zamin::Visual {
         static const std::vector<const char*> tick{ "Tik yo'q", "Zarar", "Davolash", "Qalqon" };
         static const std::vector<const char*> stacking{ "Yangilash", "Uzaytirish", "Mustaqil", "Eng kuchlisi" };
         static const std::vector<const char*> falloff{ "Kamaymaydi", "Chiziqli kamayish" };
-        static const std::vector<const char*> hud{ "Sog'liq", "Qalqon", "Buyum", "Sumka", "O'limlar", "Effekt", "Zarba belgisi", "Energiya", "Qobiliyat", "Tajriba darajasi" };
+        static const std::vector<const char*> hud{ "Sog'liq", "Qalqon", "Buyum", "Sumka", "O'limlar", "Effekt", "Zarba belgisi", "Energiya", "Qobiliyat", "Tajriba darajasi", "Qobiliyat qulfi" };
         static const std::vector<const char*> slot{ "Qurol", "Qo'shimcha qo'l", "Badan", "Tumor" };
         static const std::vector<const char*> curveMode{ "Konstant", "Chiziqli", "Kubik" };
         static const std::map<std::pair<std::string, std::string>, const std::vector<const char*>*> choices{
@@ -411,7 +411,7 @@ add("Gameplay.UIInventoryConfigure", "Gameplay UI", { E("In"), EntityPin(), Enti
 add("Gameplay.UIInventoryState", "Gameplay UI", { EntityPin(), S("Name", "Bag") }, { B("Configured"), B("Available"), N("Page"), N("Pages", 1), S("Item"), N("Count"), N("UsedSlots"), N("Slots") }, true);
 add("Gameplay.UIInventoryPage", "Gameplay UI", { E("In"), EntityPin(), S("Name", "Bag"), N("Delta", 1) }, { E("Then"), B("Success"), S("Reason") });
 add("Gameplay.UIInventoryRemove", "Gameplay UI", { E("In"), EntityPin(), S("Name", "Bag") }, { E("Then"), B("Success"), S("Reason") });
-add("Gameplay.UICombatFeed", "Gameplay UI", { E("In"), EntityPin(), EntityPin("Actor"), S("Name", "Feed"), { "Rows", Type::ArrayEntity, Value::array() }, B("Outgoing", true), B("Incoming"), N("Lifetime", 1.2) }, { E("Then"), B("Success"), S("Reason") });
+add("Gameplay.UICombatFeed", "Gameplay UI", { E("In"), EntityPin(), EntityPin("Actor"), S("Name", "Feed"), { "Rows", Type::ArrayEntity, Value::array() }, B("Outgoing", true), B("Incoming"), N("Lifetime", 1.2), { "Taken", Type::Vec4, Value::array({ 1., .36, .32, 1. }) } }, { E("Then"), B("Success"), S("Reason") });
 add("Gameplay.UICombatFeedRemove", "Gameplay UI", { E("In"), EntityPin(), S("Name", "Feed") }, { E("Then"), B("Success"), S("Reason") });
 for (auto op : { "Bind", "Unbind" }) add("Gameplay.Save" + std::string(op), "Gameplay save", { E("In"), EntityPin(), S("Key", "Player") }, { E("Then"), B("Success"), S("Reason") });
 add("Gameplay.SaveFind", "Gameplay save", { EntityPin(), S("Key", "Player") }, { B("Found"), B("Active"), EntityPin("Entity") }, true);

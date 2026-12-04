@@ -26,8 +26,11 @@ namespace Zamin::Gameplay {
         HitMarker, // Prefix while the actor's newest direct outgoing hit is younger than 0.25 s; bar fades
         Energy,    // loadout energy: Prefix + current (" / " + effective maximum with Ratio); bar = fraction
         Ability,   // Item = an ability key: Prefix when ready, else Prefix + whole seconds left; bar = readiness;
-                   // a locked ability shows Prefix + "--" and an empty bar
-        Level      // quest progression: Prefix + level; bar = progress through the current level
+                   // a locked ability shows Prefix + "--" and an empty bar; an image (the slot's icon) is greyed out
+                   // while the ability is locked
+        Level,     // quest progression: Prefix + level; bar = progress through the current level
+        AbilityLock // Item = an ability key: only while it is locked (or unknown) - text Prefix, bar full, an image
+                    // (a padlock) in its own colour; otherwise empty text, an empty bar, a transparent image
     };
     struct HUDBindingSpec
     {
@@ -36,11 +39,13 @@ namespace Zamin::Gameplay {
         bool Ratio = true;
     };
     // A combat feed: up to 6 Text rows show the actor's recent hit records (CombatWorld::Recent), newest first,
-    // "-18  Bolt" / "+5  Mend", their colour alpha fading over Lifetime seconds (0.1..10).
+    // "-18  Bolt" / "+5  Mend", their colour alpha fading over Lifetime seconds (0.1..10). A row of damage the actor
+    // took from another is drawn in Taken (its alpha times the row's); dealt damage and heals keep the row's colour.
     struct CombatFeedSpec
     {
         bool Outgoing = true, Incoming = false;
         double Lifetime = 1.2;
+        glm::vec4 Taken{ 1.0f, .36f, .32f, 1.0f };
     };
     struct UIEvent
     {
@@ -116,8 +121,9 @@ namespace Zamin::Gameplay {
         {
             Ref Target;
             std::string Text;
-            glm::vec4 Color{ 1 };
+            glm::vec4 Color{ 1 }, ImageColor{ 1 };
             float Value = 0, Display = 0;
+            bool Image = false; // an image widget (no text or bar): an ability binding tints it
             bool Interactable = true, RestoreColor = false; // colour: only feed rows (which fade) change it
         };
         struct Binding

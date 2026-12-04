@@ -59,7 +59,7 @@ namespace Zamin::Gameplay {
         else if (kind == "Gameplay.UIBindHUD")
         {
             auto k = a.at("Kind").get<double>();
-            if (!std::isfinite(k) || k < 0 || k > 9 || std::floor(k) != k) throw std::runtime_error("Invalid HUD kind 0..9");
+            if (!std::isfinite(k) || k < 0 || k > 10 || std::floor(k) != k) throw std::runtime_error("Invalid HUD kind 0..10");
             auto actor = ref(a.at("Actor"));
             HUDBindingSpec spec{ HUDKind(int(k)), text("Item"), text("Prefix"), flag("Ratio") };
             ok = world.BindHUD(host, actor, target, spec, error);
@@ -93,7 +93,20 @@ namespace Zamin::Gameplay {
             if (!std::isfinite(lifetime) || lifetime < .1 || lifetime > 10) throw std::runtime_error("Combat feed lifetime 0.1..10 s");
             std::vector<Entity> rows;
             for (auto& v : array) rows.push_back(ref(v));
-            ok = world.BindCombatFeed(host, ref(a.at("Actor")), text("Name"), rows, { flag("Outgoing"), flag("Incoming"), lifetime }, error);
+            CombatFeedSpec spec{ flag("Outgoing"), flag("Incoming"), lifetime };
+            // (Graphs saved before the Taken colour keep its default.)
+            if (auto taken = a.find("Taken"); taken != a.end())
+            {
+                auto& v = taken->second;
+                if (!v.is_array() || v.size() != 4) throw std::runtime_error("Combat feed Taken colour needs 4 numbers");
+                for (int i = 0; i < 4; ++i)
+                {
+                    const double c = v[i].get<double>();
+                    if (!std::isfinite(c) || c < 0 || c > 1) throw std::runtime_error("Combat feed Taken colour 0..1");
+                    spec.Taken[i] = float(c);
+                }
+            }
+            ok = world.BindCombatFeed(host, ref(a.at("Actor")), text("Name"), rows, spec, error);
         }
         else if (kind == "Gameplay.UICombatFeedRemove") ok = world.RemoveCombatFeed(text("Name"));
         else throw std::runtime_error("Unknown gameplay UI operation");

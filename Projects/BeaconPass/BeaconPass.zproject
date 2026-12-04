@@ -116,13 +116,11 @@
                 "Name": "Horizontal",
                 "Negative": [
                     "Key:A",
-                    "Key:Left",
-                    "Gamepad:DPadLeft"
+                    "Key:Left"
                 ],
                 "Positive": [
                     "Key:D",
-                    "Key:Right",
-                    "Gamepad:DPadRight"
+                    "Key:Right"
                 ]
             },
             {
@@ -136,8 +134,7 @@
                 ],
                 "Positive": [
                     "Key:W",
-                    "Key:Up",
-                    "Gamepad:DPadUp"
+                    "Key:Up"
                 ]
             },
             {

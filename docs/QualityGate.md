@@ -319,6 +319,47 @@ The gate against it (`--only BeaconPass.Pass --compare`, 3 runs): p50 / p95 / p9
 On a physical GPU the same gate works with a new baseline. The tolerances could then be tighter: the rasterizer no
 longer competes with the engine for the CPU.
 
+## Review of the two sample games
+
+Lantern Keeper (2D) and Beacon Pass (3D) were played on 2026-12-04 through their whole automated workflow
+(`python3 Tests/slice_workflow_test.py --game <Game> --build build`, Debug, llvmpipe under Xvfb). That covers the
+keyboard tape, the demo pilot's full run, damaged saves, resume to victory, no replay after victory, the lose plan, the
+gamepad tape, Editor Play and determinism. Each phase's last frame was looked at by hand.
+
+| Game | Phases | Result | Time |
+|---|---|---|---|
+| Lantern Keeper (960x540) | P0, P1, C, P2, P3, P4, P6, E0, E1, E2, D | 11 of 11 passed; D: 23 / 23 trace events equal | ~22 minutes |
+| Beacon Pass (640x360, Low) | P0, P1, C, P2, P3, P4, P6, E0, E2, D | 10 of 10 passed; D: the player's 12 events are the first 12 of the headless trace's 26 (P1 stops at the courtyard, by design) | ~18 minutes |
+
+The demo pilot finishes both games (victory with 0 deaths: Lantern Keeper 02:43, 850 XP, level 4; Beacon Pass
+01:13, 800 XP, level 4). The saves resume in a fresh process, and a damaged save falls back to its backup with a visible
+banner. The game logs had no warning or error lines; the only noise was the container's lack of an audio device and
+`XDG_RUNTIME_DIR`.
+
+**Fixed:**
+- **The D-pad half moved the hero (both games).** The movement axes bound D-pad up, left and right, but D-pad down is
+  the potion. So the D-pad moved the hero in three directions and drank a potion in the fourth. The gamepad hint read
+  `left stick / D-pad / D-pad up move`. The games' READMEs give the left stick for movement and D-pad down for the
+  potion, so the D-pad is now off the movement axes (`Tools/samples/gen_lantern_keeper.py`, `gen_beacon_pass.py`, the
+  projects regenerated). The hint reads `left stick move`, and P0 / P6 of both games pass again.
+- **Beacon Pass's text draw stall:** [above](#the-beacon-pass-text-draw-stall).
+- `ZaminBench --render` printed its counters in Uzbek (`chaqiriq, kvad ... uchburchak`); they are English now.
+
+**Found, not fixed** (none blocks a run):
+- **Beacon Pass, frame 287:** a 0.4-0.5 s first draw of a material on llvmpipe ([above](#the-beacon-pass-text-draw-stall)).
+- **Locked abilities look ready.** In Lantern Keeper's ability bar, Light wave (L) and Mend (H) show an empty bar at
+  level 1, but their icons are as bright as the unlocked ones. The level-up banner is the only sign they open later.
+- **The combat feed** lists the damage the hero deals and the damage it takes in one list and one colour (Beacon Pass
+  P4: `-34 Fire bolt`, then `-6 Arrow` taken from an archer).
+- **Lantern Keeper's victory:** the last quest's `Quest complete!` toast is drawn over the top edge of the victory panel.
+- **At 640x360** (Beacon Pass's test size) the focused button's frame loses its top and bottom edges: the border is
+  thinner than a pixel at that UI scale. At 960x540 it is whole. Quest text is also hard to read at that size.
+- **Editor Play:** the viewport's overlay toolbars cover the top-left of the game's HUD (the health panel), in both games.
+- Each game is short: one sitting of 2-3 minutes for the pilot. Neither has been played by a person
+  ([What is left](#what-is-left)).
+
+The workflow writes each phase's screenshot and log to its `--out` folder; they are not kept in the repository.
+
 ## What is left
 
 - **Usability tests with people.** No one has used the editor or the games for these gates; every session here is
@@ -326,7 +367,7 @@ longer competes with the engine for the CPU.
 - **Frame times on a physical GPU.** Every number here is llvmpipe. That covers the gate's baseline, Beacon Pass's
   frame-287 first-use stall ([above](#the-beacon-pass-text-draw-stall): no material warm-up at load) and the long
   sessions' GPU memory: the GL objects are counted, but VRAM is not measured.
-- **A review of the two finished sample games.** Lantern Keeper and Beacon Pass are played by their demo pilots in
-  every gate here, but have not been reviewed as finished games.
+- **The sample games' remaining findings** ([the review](#review-of-the-two-sample-games)): locked abilities that look
+  ready, the combat feed, the victory toast, the focus frame at 640x360, the first-use draw stall.
 - **Longer soaks.** Each scenario here ran for 12 minutes. The earlier 60-minute runs ([Quality.md](Quality.md)) cover
   the older samples only.

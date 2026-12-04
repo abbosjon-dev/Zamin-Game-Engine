@@ -512,7 +512,7 @@ int RunRenderBench(int argc, char** argv)
         result.FrameMax = *std::max_element(total.begin(), total.end());
         result.AllocationsPerFrame = (double)allocations / (double)std::max(1, frames);
         const RenderStatistics& s = result.Stats;
-        std::printf("%-14s %8d | %7.2f / %7.2f / %7.2f | %7.2f / %7.2f / %7.2f / %7.2f | %u chaqiriq, %u kvad, %u mesh (%u instans), %s uchburchak, "
+        std::printf("%-14s %8d | %7.2f / %7.2f / %7.2f | %7.2f / %7.2f / %7.2f / %7.2f | %u draw calls, %u quads, %u meshes (%u instanced), %s triangles, "
                     "%.1f allocations / frame\n",
                     c.Name, result.Entities, result.CpuAverage, result.CpuMedian, result.CpuP95, result.FrameAverage, result.FrameMedian,
                     result.FrameP95, result.FrameMax, s.DrawCalls, s.QuadCount, s.MeshCount, s.InstancedMeshCount,

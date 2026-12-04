@@ -15,6 +15,12 @@ milestone starts, add a section for it ([CONTRIBUTING.md](CONTRIBUTING.md#9-the-
 
 2026-11-08 · tasks 481–500 · from `670faf9` on (the newest milestone)
 
+- **Final quality gate v2 - P8** (2026-12-04, [docs/QualityGate.md](docs/QualityGate.md), [docs/Migration.md](docs/Migration.md)):
+  Beacon Pass's ~1 s text draw stall fixed (the 2D batch binds the white texture to its unused units: llvmpipe compiled
+  a program variant per set of bound textures) and its frame-time baseline measured again; the migration path document
+  (versioned formats, the project / scene / prefab chains, newer files, backups, module and plugin ABI, engine versions
+  side by side) and a fix for a C++ build folder configured by another installed engine version; a review of Lantern
+  Keeper and Beacon Pass (every workflow phase played under Xvfb) with the half-bound D-pad movement fixed.
 - **Final quality gate v1 - P8** (2026-12-03, [docs/QualityGate.md](docs/QualityGate.md), measured on llvmpipe): long
   sessions - `Tests/soak.py --gate` runs the slices, Brookside2D / 3D and Night City in the player and in the editor
   (every window, undo / redo, Play / Stop with real clicks, save and reopen, scene switches), RSS / heap / GL objects by

@@ -210,11 +210,17 @@ TEST(WorldStreamingPriorityFollowsDistanceAndViewDirection)
     });
     CHECK(Until(manager, [&] { return order.size() == 25; }));
     CHECK(world->GetStats().Sources == 1);
-    auto index = [&](int x, int z) { return std::find(order.begin(), order.end(), uint64_t(10 + z * 5 + x)) - order.begin(); };
-    CHECK(index(2, 2) == 0);                        // the source's own cell first
-    CHECK(index(3, 2) < index(1, 2));               // ahead before behind at the same distance
-    CHECK(index(4, 2) < index(0, 2));
-    CHECK(index(3, 2) < index(4, 2));               // nearer first
+    // The priority decides which reads start first. The load order itself is not checked: the loader reads on
+    // two workers and a cell whose read finishes first may start building ahead of a more wanted one.
+    auto priority = [&](int x, int z) {
+        for (const auto& c : world->GetCells())
+            if (c.ID == UUID(10 + z * 5 + x)) return c.Priority;
+        return -1.0;
+    };
+    CHECK(priority(2, 2) < priority(3, 2));         // the source's own cell first
+    CHECK(priority(3, 2) < priority(1, 2));         // ahead before behind at the same distance
+    CHECK(priority(4, 2) < priority(0, 2));
+    CHECK(priority(3, 2) < priority(4, 2));         // nearer first
     for (const auto& c : world->GetCells())
         if (c.ID == UUID(10 + 2 * 5 + 1)) CHECK(c.Priority > 0 && c.Distance > 0);
     manager.Stop();

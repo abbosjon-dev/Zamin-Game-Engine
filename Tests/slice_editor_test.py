@@ -159,13 +159,13 @@ def authoring(out):
         time.sleep(2)
 
     def hud_kind_ability():
-        # UIBindHUD's Kind combo: its popup opens below it and shows 8 of the 10 kinds; scrolled to the end, Kind 8 is the
-        # second last row (163 px below the combo's centre at the default font).
+        # UIBindHUD's Kind combo: its popup opens below it and shows 8 of the 11 kinds; scrolled to the end, Kind 8 is the
+        # third last row (141 px below the combo's centre at the default font; rows are 22 px apart).
         cx, cy = find("Kind")
         click(cx, cy)
         time.sleep(1)
         wheel(cx - 53, cy + 125, 2)
-        click(cx - 53, cy + 163)
+        click(cx - 53, cy + 141)
 
     def ai_strike_off():
         # AIConfigure's Strike checkbox, scrolled into view.

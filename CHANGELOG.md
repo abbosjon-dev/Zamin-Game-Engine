@@ -20,7 +20,11 @@ milestone starts, add a section for it ([CONTRIBUTING.md](CONTRIBUTING.md#9-the-
   a program variant per set of bound textures) and its frame-time baseline measured again; the migration path document
   (versioned formats, the project / scene / prefab chains, newer files, backups, module and plugin ABI, engine versions
   side by side) and a fix for a C++ build folder configured by another installed engine version; a review of Lantern
-  Keeper and Beacon Pass (every workflow phase played under Xvfb) with the half-bound D-pad movement fixed.
+  Keeper and Beacon Pass (every workflow phase played under Xvfb) with the half-bound D-pad movement fixed, and then
+  its other findings: locked ability slots greyed out with a padlock (HUD kind 8 takes an image, new kind 10 *Ability
+  lock*), the damage taken drawn red in combat feeds (`Gameplay.UICombatFeed` `Taken`), no toast over the victory
+  panel, a focus frame at least 2 screen pixels wide at any UI scale, and the game drawn below the viewport toolbar in
+  editor Play.
 - **Final quality gate v1 - P8** (2026-12-03, [docs/QualityGate.md](docs/QualityGate.md), measured on llvmpipe): long
   sessions - `Tests/soak.py --gate` runs the slices, Brookside2D / 3D and Night City in the player and in the editor
   (every window, undo / redo, Play / Stop with real clicks, save and reopen, scene switches), RSS / heap / GL objects by

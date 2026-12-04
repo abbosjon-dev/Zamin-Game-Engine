@@ -342,19 +342,26 @@ banner. The game logs had no warning or error lines; the only noise was the cont
   `left stick / D-pad / D-pad up move`. The games' READMEs give the left stick for movement and D-pad down for the
   potion, so the D-pad is now off the movement axes (`Tools/samples/gen_lantern_keeper.py`, `gen_beacon_pass.py`, the
   projects regenerated). The hint reads `left stick move`, and P0 / P6 of both games pass again.
+- **Locked abilities looked ready** (Lantern Keeper's Light wave and Mend at level 1, Beacon Pass's Ground slam). A
+  HUD binding of kind 8 now also takes an image and greys the slot's icon out while the ability is locked, and the new
+  kind 10 (*Ability lock*) shows a padlock over it until the ability opens (both games; `GameUIHUDKinds789FollowEnergyCooldownsUnlocksAndLevels`).
+- **The combat feed's colours.** A feed draws the damage its actor took from another in its `Taken` colour (a new pin
+  of `Gameplay.UICombatFeed`, red by default); the games draw the damage dealt in gold and the damage taken in red
+  (`CombatHUDFeedRowsFadeAndRestoreAuthoredText`).
+- **Lantern Keeper's victory toast.** Opening the victory panel hides the banner, so the last quest's
+  `Quest complete!` no longer sits on the panel's top edge (both games; `LanternKeeperOracleHeadless` checks that no
+  banner shows while the victory panel is open).
+- **The focus frame at 640x360.** The selection's outline is never thinner, nor closer to the widget, than 2 screen
+  pixels (it was 3 layout px, about one pixel at a third of a 1920x1080 canvas); all four edges show
+  (`UISliderValueMapping`).
+- **Editor Play:** the docked viewport keeps a band at its top for its toolbar while playing and draws the game below
+  it, so the toolbar no longer covers the HUD; Stop and Pause stay in the band (the editor smoke test checks it).
 - **Beacon Pass's text draw stall:** [above](#the-beacon-pass-text-draw-stall).
 - `ZaminBench --render` printed its counters in Uzbek (`chaqiriq, kvad ... uchburchak`); they are English now.
 
 **Found, not fixed** (none blocks a run):
 - **Beacon Pass, frame 287:** a 0.4-0.5 s first draw of a material on llvmpipe ([above](#the-beacon-pass-text-draw-stall)).
-- **Locked abilities look ready.** In Lantern Keeper's ability bar, Light wave (L) and Mend (H) show an empty bar at
-  level 1, but their icons are as bright as the unlocked ones. The level-up banner is the only sign they open later.
-- **The combat feed** lists the damage the hero deals and the damage it takes in one list and one colour (Beacon Pass
-  P4: `-34 Fire bolt`, then `-6 Arrow` taken from an archer).
-- **Lantern Keeper's victory:** the last quest's `Quest complete!` toast is drawn over the top edge of the victory panel.
-- **At 640x360** (Beacon Pass's test size) the focused button's frame loses its top and bottom edges: the border is
-  thinner than a pixel at that UI scale. At 960x540 it is whole. Quest text is also hard to read at that size.
-- **Editor Play:** the viewport's overlay toolbars cover the top-left of the game's HUD (the health panel), in both games.
+- **At 640x360** quest text is hard to read (Beacon Pass's test size).
 - Each game is short: one sitting of 2-3 minutes for the pilot. Neither has been played by a person
   ([What is left](#what-is-left)).
 
@@ -367,7 +374,7 @@ The workflow writes each phase's screenshot and log to its `--out` folder; they 
 - **Frame times on a physical GPU.** Every number here is llvmpipe. That covers the gate's baseline, Beacon Pass's
   frame-287 first-use stall ([above](#the-beacon-pass-text-draw-stall): no material warm-up at load) and the long
   sessions' GPU memory: the GL objects are counted, but VRAM is not measured.
-- **The sample games' remaining findings** ([the review](#review-of-the-two-sample-games)): locked abilities that look
-  ready, the combat feed, the victory toast, the focus frame at 640x360, the first-use draw stall.
+- **The sample games' remaining findings** ([the review](#review-of-the-two-sample-games)): the first-use draw stall
+  and small quest text at 640x360.
 - **Longer soaks.** Each scenario here ran for 12 minutes. The earlier 60-minute runs ([Quality.md](Quality.md)) cover
   the older samples only.

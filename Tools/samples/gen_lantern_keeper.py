@@ -302,7 +302,7 @@ def make_art():
     # UI atlas: frames + icons
     ui = k.Atlas(1024, 512)
     sk.ui_frames(ui)
-    for kind in ("coin", "lamp", "herb", "key", "potion", "bolt", "nova", "mend", "sword", "charm", "armor", "melee"):
+    for kind in ("coin", "lamp", "herb", "key", "potion", "bolt", "nova", "mend", "sword", "charm", "armor", "melee", "lock"):
         ui.add(f"icon_{kind}", sk.paint_icon(kind), border=(0, 0, 0, 0))
     ui.add("vignette", _vignette(128), border=(40, 40, 40, 40))
     ui.save(ASSETS, "Textures/ui.png", PROJECT)

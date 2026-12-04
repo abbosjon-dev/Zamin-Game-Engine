@@ -5234,7 +5234,7 @@
         "Sprite": "slot",
         "BorderScale": 1.0
       },
-      "ChildOrder": [6046, 6047]
+      "ChildOrder": [6046, 6047, 6061]
     },
     {
       "Entity": 6046,
@@ -5352,7 +5352,7 @@
         "Sprite": "slot",
         "BorderScale": 1.0
       },
-      "ChildOrder": [6050, 6051]
+      "ChildOrder": [6050, 6051, 6062]
     },
     {
       "Entity": 6050,
@@ -5470,7 +5470,7 @@
         "Sprite": "slot",
         "BorderScale": 1.0
       },
-      "ChildOrder": [6054, 6055]
+      "ChildOrder": [6054, 6055, 6063]
     },
     {
       "Entity": 6054,
@@ -5588,7 +5588,7 @@
         "Sprite": "slot",
         "BorderScale": 1.0
       },
-      "ChildOrder": [6058, 6059]
+      "ChildOrder": [6058, 6059, 6064]
     },
     {
       "Entity": 6058,
@@ -5679,6 +5679,118 @@
       }
     },
     {
+      "Entity": 6061,
+      "Tag": "Lock Bolt",
+      "Transform": {
+        "Translation": [0.0, 0.0, 0.0],
+        "Rotation": [0.0, 0.0, 0.0],
+        "Scale": [1.0, 1.0, 1.0]
+      },
+      "Parent": 6045,
+      "UITransform": {
+        "AnchorMin": [0.5, 0.5],
+        "AnchorMax": [0.5, 0.5],
+        "Pivot": [0.5, 0.5],
+        "Position": [0.0, 8.0],
+        "Size": [54.0, 54.0],
+        "FontSize": 0.0,
+        "Order": 0
+      },
+      "UIImage": {
+        "Color": [1.0, 1.0, 1.0, 1.0],
+        "Type": "Simple",
+        "PreserveAspect": false,
+        "PixelArt": false,
+        "RaycastTarget": false,
+        "Texture": "Textures/ui.png",
+        "Sprite": "icon_lock"
+      }
+    },
+    {
+      "Entity": 6062,
+      "Tag": "Lock Nova",
+      "Transform": {
+        "Translation": [0.0, 0.0, 0.0],
+        "Rotation": [0.0, 0.0, 0.0],
+        "Scale": [1.0, 1.0, 1.0]
+      },
+      "Parent": 6049,
+      "UITransform": {
+        "AnchorMin": [0.5, 0.5],
+        "AnchorMax": [0.5, 0.5],
+        "Pivot": [0.5, 0.5],
+        "Position": [0.0, 8.0],
+        "Size": [54.0, 54.0],
+        "FontSize": 0.0,
+        "Order": 0
+      },
+      "UIImage": {
+        "Color": [1.0, 1.0, 1.0, 1.0],
+        "Type": "Simple",
+        "PreserveAspect": false,
+        "PixelArt": false,
+        "RaycastTarget": false,
+        "Texture": "Textures/ui.png",
+        "Sprite": "icon_lock"
+      }
+    },
+    {
+      "Entity": 6063,
+      "Tag": "Lock Mend",
+      "Transform": {
+        "Translation": [0.0, 0.0, 0.0],
+        "Rotation": [0.0, 0.0, 0.0],
+        "Scale": [1.0, 1.0, 1.0]
+      },
+      "Parent": 6053,
+      "UITransform": {
+        "AnchorMin": [0.5, 0.5],
+        "AnchorMax": [0.5, 0.5],
+        "Pivot": [0.5, 0.5],
+        "Position": [0.0, 8.0],
+        "Size": [54.0, 54.0],
+        "FontSize": 0.0,
+        "Order": 0
+      },
+      "UIImage": {
+        "Color": [1.0, 1.0, 1.0, 1.0],
+        "Type": "Simple",
+        "PreserveAspect": false,
+        "PixelArt": false,
+        "RaycastTarget": false,
+        "Texture": "Textures/ui.png",
+        "Sprite": "icon_lock"
+      }
+    },
+    {
+      "Entity": 6064,
+      "Tag": "Lock Potion",
+      "Transform": {
+        "Translation": [0.0, 0.0, 0.0],
+        "Rotation": [0.0, 0.0, 0.0],
+        "Scale": [1.0, 1.0, 1.0]
+      },
+      "Parent": 6057,
+      "UITransform": {
+        "AnchorMin": [0.5, 0.5],
+        "AnchorMax": [0.5, 0.5],
+        "Pivot": [0.5, 0.5],
+        "Position": [0.0, 8.0],
+        "Size": [54.0, 54.0],
+        "FontSize": 0.0,
+        "Order": 0
+      },
+      "UIImage": {
+        "Color": [1.0, 1.0, 1.0, 1.0],
+        "Type": "Simple",
+        "PreserveAspect": false,
+        "PixelArt": false,
+        "RaycastTarget": false,
+        "Texture": "Textures/ui.png",
+        "Sprite": "icon_lock"
+      }
+    },
+    {
       "Entity": 6070,
       "Tag": "Combat 1",
       "Transform": {
@@ -5698,7 +5810,7 @@
       },
       "Text": {
         "Text": "",
-        "Color": [1.0, 0.6, 0.5, 1.0],
+        "Color": [1.0, 0.84, 0.42, 1.0],
         "Kerning": 0.0,
         "LineSpacing": 0.0,
         "AlignH": "Left",
@@ -5726,7 +5838,7 @@
       },
       "Text": {
         "Text": "",
-        "Color": [1.0, 0.6, 0.5, 1.0],
+        "Color": [1.0, 0.84, 0.42, 1.0],
         "Kerning": 0.0,
         "LineSpacing": 0.0,
         "AlignH": "Left",
@@ -5754,7 +5866,7 @@
       },
       "Text": {
         "Text": "",
-        "Color": [1.0, 0.6, 0.5, 1.0],
+        "Color": [1.0, 0.84, 0.42, 1.0],
         "Kerning": 0.0,
         "LineSpacing": 0.0,
         "AlignH": "Left",
@@ -5782,7 +5894,7 @@
       },
       "Text": {
         "Text": "",
-        "Color": [1.0, 0.6, 0.5, 1.0],
+        "Color": [1.0, 0.84, 0.42, 1.0],
         "Kerning": 0.0,
         "LineSpacing": 0.0,
         "AlignH": "Left",

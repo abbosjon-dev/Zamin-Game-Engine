@@ -348,7 +348,7 @@ def make_textures():
 def make_ui():
     ui = k.Atlas(1024, 512)
     sk.ui_frames(ui, accent=(0.98, 0.72, 0.32), deep=(0.05, 0.07, 0.12))
-    for kind in ("potion", "bolt", "nova", "sword", "armor", "melee"):
+    for kind in ("potion", "bolt", "nova", "sword", "armor", "melee", "lock"):
         ui.add(f"icon_{kind}", sk.paint_icon(kind), border=(0, 0, 0, 0))
     ui.add("icon_stone", _stone_icon(), border=(0, 0, 0, 0))
     ui.add("vignette", _vignette(128), border=(40, 40, 40, 40))

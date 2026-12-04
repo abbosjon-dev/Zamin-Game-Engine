@@ -41,6 +41,7 @@ namespace {
         size_t Projectiles = 99;
         std::vector<std::string> Trace; // SLICE_TRACE lines (determinism)
         std::string Banner;             // the last banner text shown (entity 6091)
+        bool BannerOverVictory = false; // a banner (toast) seen while the victory panel is open
         glm::vec3 HeroAt{ 0 };          // the hero at the stop
         glm::vec3 StartAt{ 0 };         // the hero at the level start line (Continue)
         double PilotStep = -1;          // the demo pilot's route step at the stop
@@ -127,6 +128,9 @@ namespace {
         if (auto boss = scene.GetEntityByUUID(UUID(5060)))
             if (auto h = rules.Health(boss)) o.BossDead = h->Dead;
         if (auto* combat = scene.GetRegistry().ctx().find<G::CombatWorld>()) o.Projectiles = combat->LiveCount();
+        auto victory = scene.GetEntityByUUID(UUID(6400)), banner = scene.GetEntityByUUID(UUID(6091));
+        if (victory && banner && victory.IsActiveInHierarchy() && banner.IsActiveInHierarchy() && !banner.GetComponent<TextComponent>().Text.empty())
+            o.BannerOverVictory = true;
     }
     // Plays from `start` (a scene path inside Assets) following LoadScene requests, at a fixed 1/30 s, until `stop`
     // returns true for a new log line, `frame` returns true after a frame (after its log lines) or `limit` frames pass.
@@ -274,6 +278,8 @@ SLOW_TEST(LanternKeeperOracleHeadless)
                 o.Coins, o.Lamps, o.Herbs, o.Claimed, o.Deaths, o.Sword, o.Charm, o.Armor, o.Nova, o.Mend, o.BossDead, o.Projectiles);
     if (!o.Victory || !Clean(o.Log)) std::printf("%s\n", o.Log.c_str());
     CHECK(o.Victory && Clean(o.Log));
+    // the last quest's "Quest complete!" toast is not drawn over the victory panel
+    CHECK(!o.BannerOverVictory);
     // every prompt and banner of the whole run showed keys, never "[Interact]" / "[Nova]" as written
     if (!o.RawHint.empty()) std::printf("  raw control hint: %s\n", o.RawHint.c_str());
     CHECK(o.RawHint.empty());

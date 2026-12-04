@@ -555,6 +555,8 @@ def hud(s, number, level, C):
         ui.image(6042 + i * 4, f"Icon {label}", 6041 + i * 4, f"icon_{icon}", (0.5, 0.5), (0, 8), (68, 68))
         ui.bar(6043 + i * 4, f"Cooldown {label}", 6041 + i * 4, (0.5, 0), (0, 4), (84, 12), (0.98, 0.76, 0.32, 1), 0, back=(0.05, 0.04, 0.08, 0.6))
         ui.text(6044 + i * 4, f"Key {label}", bar, hint, (0.5, 0.5), (x, -58), (140, 32), 25, MUTED, hints=True)
+        if i:  # an ability's padlock over its greyed icon: seen only while it is locked (HUD kind 10)
+            ui.image(6060 + i, f"Lock {label}", 6041 + i * 4, "icon_lock", (0.5, 0.5), (0, 8), (54, 54))
     # the prompt and the banners name controls ("[Interact] ...", "[Nova]"): shown as the keys bound to them
     ui.text(6090, "Prompt", root, "", (0.5, 0), (0, 178), (900, 40), 26, INK, hints=True)
     ui.text(6091, "Banner", root, "", (0.5, 1), (0, -170), (1100, 60), 40, ACCENT, hints=True)
@@ -564,7 +566,8 @@ def hud(s, number, level, C):
     ui.rect(6094, "Boss health", root, (0.5, 0), None, (0, 186), (760, 22), 0, active=False,
             UIProgressBar=k.ui_progress(1.0, (0.05, 0.04, 0.08, 0.85), (0.62, 0.30, 0.95, 1), 2.0, 6.0))
     for i in range(4):
-        ui.text(6070 + i, f"Combat {i + 1}", root, "", (0, 0.5), (32, 60 - i * 36), (380, 32), 25, (1.0, 0.6, 0.5, 1), "Left", pivot=(0, 0.5))
+        # dealt damage (and heals) in gold; the feed draws the damage taken in red
+        ui.text(6070 + i, f"Combat {i + 1}", root, "", (0, 0.5), (32, 60 - i * 36), (380, 32), 25, (1.0, 0.84, 0.42, 1), "Left", pivot=(0, 0.5))
     ui.stretch(6080, "Hurt", root, order=-1, active=False, UIImage=k.ui_image((1, 1, 1, 0.8), "Textures/ui.png", "vignette", "Sliced", 1.0, raycast=False))
     ui.text(6081, "Controls", root, "[Inventory] bag   [Pause] pause", (1, 0), (-24, 18), (640, 32), 25, MUTED, "Right", hints=True, pivot=(1, 0),
             key=T_("hud.controls", "[Inventory] inventar   [Pause] pauza", "[Inventory] bag   [Pause] pause"))
@@ -1043,9 +1046,13 @@ def game_graph(assets, project, C):
         ops.append(("Gameplay.UIBindHUD", dict(Target=widget, Actor=HERO, Kind=2, Item=item, Prefix="", Ratio=False)))
     for i, ability in enumerate(("Bolt", "Nova", "Mend", "Potion")):
         ops.append(("Gameplay.UIBindHUD", dict(Target=6047 + i * 4, Actor=HERO, Kind=8, Item=ability, Prefix="", Ratio=False)))
+        # the slot's icon greyed out and its padlock shown while the ability is locked
+        ops.append(("Gameplay.UIBindHUD", dict(Target=6046 + i * 4, Actor=HERO, Kind=8, Item=ability, Prefix="", Ratio=False)))
+        ops.append(("Gameplay.UIBindHUD", dict(Target=6061 + i, Actor=HERO, Kind=10, Item=ability, Prefix="", Ratio=False)))
     for i, (quest, objective) in enumerate(QUEST_ROWS):
         ops.append(("Gameplay.QuestBindHUD", dict(Target=6032 + i, Actor=HERO, Quest=quest, Objective=objective)))
-    ops += [("Gameplay.UICombatFeed", dict(Actor=HERO, Name="Feed", Rows=[6070, 6071, 6072, 6073], Outgoing=True, Incoming=True, Lifetime=2.5)),
+    ops += [("Gameplay.UICombatFeed", dict(Actor=HERO, Name="Feed", Rows=[6070, 6071, 6072, 6073], Outgoing=True, Incoming=True, Lifetime=2.5,
+                                            Taken=[1.0, 0.34, 0.30, 1.0])),
             ("Gameplay.UIInventoryConfigure", dict(Actor=HERO, Name="Bag", Rows=[6211 + i for i in range(6)])),
             ("Gameplay.UIRunWhenPaused", dict(Enabled=True))]
     tail = g.steps(start, ops, "SLICE_CONFIG_FAILED ui")
@@ -1245,6 +1252,8 @@ def game_graph(assets, project, C):
     g.l(g.get("Time"), "Value", wb, "Value")
     t = (g.ex(g.join((wb, "Then"), (record, "False")), "SaveGameState"), "Then")
     t = (g.ex(t, "Gameplay.UIOpen", Name="Victory"), "Then")
+    # the toasts (the last quest's "Quest complete!") stay off the victory panel
+    t = (g.ex(t, "SetActive", Target=6091, Active=False), "Then")
     stats = g.ex(t, "SetUIText", Target=6410)
     best2 = g.n("ReadState.Number", Key=f"{GS}.Best.Time", Default=0)
     g.l(*g.text([stat_time, "  ", (g.get("Time"), "Value", "time"), "\n", L(g, "stat.deaths", "O'limlar", "Deaths"), "  ", (hp, "Deaths", "number"), "\n",

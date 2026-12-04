@@ -704,6 +704,13 @@ def paint_icon(kind, size=64):
         shell = k.sd_round_box(x, y, size * 0.24, size * 0.28, size * 0.12)
         _shade(img, shell, (0.75, 0.78, 0.85), (0.38, 0.42, 0.5), y, -size * 0.28, size * 0.28)
         k.fill(img, k.sd_round_box(x, y, size * 0.05, size * 0.24, 2), (0.9, 0.75, 0.35, 1))
+    elif kind == "lock":
+        # a padlock: the shackle's arc over a gold body with a keyhole (a locked ability's badge)
+        k.stroke(img, k.sd_circle(x, y + size * 0.06, size * 0.17), (0.86, 0.88, 0.94, 1), max(3.0, size * 0.07))
+        body = k.sd_round_box(x, y - size * 0.14, size * 0.27, size * 0.2, size * 0.05)
+        _shade(img, body, (0.98, 0.84, 0.46), (0.70, 0.48, 0.16), y, -size * 0.06, size * 0.34)
+        k.fill(img, k.sd_circle(x, y - size * 0.1, size * 0.05), (0.12, 0.08, 0.06, 1))
+        k.fill(img, k.sd_round_box(x, y - size * 0.18, size * 0.022, size * 0.07, 1), (0.12, 0.08, 0.06, 1))
     elif kind == "melee":
         k.fill(img, _capsule(x, y, -size * 0.22, size * 0.22, size * 0.22, -size * 0.22, 4), (0.95, 0.85, 0.65, 1))
         k.stroke(img, np.abs(k.sd_circle(x - size * 0.05, y + size * 0.05, size * 0.3)) - 1, (1, 1, 1, 0.5), 2)

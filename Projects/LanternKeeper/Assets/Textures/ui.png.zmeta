@@ -353,9 +353,28 @@
                 ]
             },
             {
-                "Name": "vignette",
+                "Name": "icon_lock",
                 "Rect": [
                     396,
+                    130,
+                    64,
+                    64
+                ],
+                "Pivot": [
+                    0.5,
+                    0.5
+                ],
+                "Border": [
+                    0,
+                    0,
+                    0,
+                    0
+                ]
+            },
+            {
+                "Name": "vignette",
+                "Rect": [
+                    462,
                     130,
                     128,
                     128

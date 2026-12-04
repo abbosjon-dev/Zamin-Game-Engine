@@ -239,7 +239,7 @@
                 ]
             },
             {
-                "Name": "icon_stone",
+                "Name": "icon_lock",
                 "Rect": [
                     0,
                     130,
@@ -258,9 +258,28 @@
                 ]
             },
             {
-                "Name": "vignette",
+                "Name": "icon_stone",
                 "Rect": [
                     66,
+                    130,
+                    64,
+                    64
+                ],
+                "Pivot": [
+                    0.5,
+                    0.5
+                ],
+                "Border": [
+                    0,
+                    0,
+                    0,
+                    0
+                ]
+            },
+            {
+                "Name": "vignette",
+                "Rect": [
+                    132,
                     130,
                     128,
                     128

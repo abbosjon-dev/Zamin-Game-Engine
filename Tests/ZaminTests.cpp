@@ -35554,6 +35554,32 @@ static std::vector<std::string> ParseDesktopExec(const std::string& entry, const
     return args;
 }
 
+// A project's C++ build folder remembers the engine it was configured with (Zamin_DIR). Opened by another installed
+// engine version (docs/Migration.md#engine-versions-side-by-side), the hot reload build configures it again: built
+// against the other version's SDK, the module would be refused by this editor's ABI check.
+TEST(ModuleBuildFolderReconfiguresForAnotherEngine)
+{
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("zamin-module-engine-" + std::to_string((uint64_t)UUID()));
+    const fs::path build = dir / "Build", v1 = dir / "versions" / "0.1.0", v2 = dir / "versions" / "0.1.1";
+    fs::create_directories(build);
+    fs::create_directories(v1);
+    fs::create_directories(v2);
+    CHECK(ExportModuleBuild::ConfiguredEngineDirectory(build).empty());
+    CHECK(ExportModuleBuild::NeedsConfigure(build, v1)); // no cache yet
+    FileSystem::WriteTextFile(build / "CMakeCache.txt", "# This is the CMakeCache file.\nCMAKE_BUILD_TYPE:STRING=Release\nZamin_DIR:PATH=" +
+                                                         v1.string() + "\nZamin_FOUND:BOOL=TRUE\n");
+    CHECK(ExportModuleBuild::ConfiguredEngineDirectory(build) == v1);
+    CHECK(!ExportModuleBuild::NeedsConfigure(build, v1));
+    CHECK(!ExportModuleBuild::NeedsConfigure(build, v1 / "." / ".." / "0.1.0")); // the same folder, spelled otherwise
+    CHECK(ExportModuleBuild::NeedsConfigure(build, v2));
+    // A cache without Zamin_DIR (made by hand) is left as it is.
+    FileSystem::WriteTextFile(build / "CMakeCache.txt", "CMAKE_BUILD_TYPE:STRING=Debug\n");
+    CHECK(ExportModuleBuild::ConfiguredEngineDirectory(build).empty() && !ExportModuleBuild::NeedsConfigure(build, v2));
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}
+
 TEST(ExportDesktopEntryRelocatableAndIcons)
 {
     namespace fs = std::filesystem;

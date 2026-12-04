@@ -54,10 +54,15 @@ namespace Zamin {
         fs::path buildDir = projectDir / "Build";
         fs::path engineCMakeDir = FileSystem::GetExecutableDirectory().parent_path();
         const bool ninja = RunProcess({ "ninja", "--version" }).Succeeded();
-        const bool needsConfigure = !fs::exists(buildDir / "CMakeCache.txt");
+        // Configured again when the build folder was made with another engine folder: another installed engine
+        // version (versions/<v>) built the module last, and building against its SDK gives a module this editor refuses.
+        const bool needsConfigure = ExportModuleBuild::NeedsConfigure(buildDir, engineCMakeDir);
+        if (needsConfigure && fs::exists(buildDir / "CMakeCache.txt"))
+            ZM_INFO("The C++ build folder was configured with another engine ({}): configuring it again for this one",
+                    ExportModuleBuild::ConfiguredEngineDirectory(buildDir).string());
         std::vector<std::string> configure{ "cmake", "-S", projectDir.string(), "-B", buildDir.string(),
             "-DCMAKE_BUILD_TYPE=Release", "-DZamin_DIR=" + engineCMakeDir.string(), "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON" };
-        if (ninja) { configure.push_back("-G"); configure.push_back("Ninja"); }
+        if (ninja && !fs::exists(buildDir / "CMakeCache.txt")) { configure.push_back("-G"); configure.push_back("Ninja"); } // a generator only for a new folder
         const fs::path compilerCache = engineCMakeDir / "ZaminModuleCompiler.cmake";
         if (fs::is_regular_file(compilerCache))
         {

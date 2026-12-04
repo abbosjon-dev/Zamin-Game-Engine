@@ -32,6 +32,13 @@ namespace Zamin {
         // CMakeCache.txt yet - one made with another stays as it is) and build.
         std::string MakeConfigureCommand() const;
         std::string MakeBuildCommand() const;
+        // The engine folder (Zamin_DIR) a build folder's CMakeCache.txt was configured with; empty when it has no
+        // cache or the cache names none. The editor's hot reload build reconfigures when it is not this engine's
+        // (another installed engine version opened the project last: docs/Migration.md).
+        static std::filesystem::path ConfiguredEngineDirectory(const std::filesystem::path& buildDirectory);
+        // Whether a build folder must be configured (again) before it builds with the engine in `engineDirectory`:
+        // it has no CMakeCache.txt, or the cache names another engine folder.
+        static bool NeedsConfigure(const std::filesystem::path& buildDirectory, const std::filesystem::path& engineDirectory);
     };
 
     // A shell word in single quotes (a ' inside as '\'').

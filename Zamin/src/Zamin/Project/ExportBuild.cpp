@@ -88,6 +88,38 @@ namespace Zamin {
         return "cmake --build " + ShellQuote(BuildDirectory.string()) + " --config Release --parallel";
     }
 
+    fs::path ExportModuleBuild::ConfiguredEngineDirectory(const fs::path& buildDirectory)
+    {
+        std::ifstream cache(buildDirectory / "CMakeCache.txt");
+        std::string line;
+        while (std::getline(cache, line))
+        {
+            // "Zamin_DIR:PATH=/opt/zamin/versions/0.1.0" (the type is PATH, or another one when set by hand)
+            if (!line.starts_with("Zamin_DIR:"))
+                continue;
+            const size_t equals = line.find('=');
+            if (equals == std::string::npos)
+                return {};
+            std::string value = line.substr(equals + 1);
+            while (!value.empty() && (value.back() == '\r' || value.back() == ' '))
+                value.pop_back();
+            return value;
+        }
+        return {};
+    }
+
+    bool ExportModuleBuild::NeedsConfigure(const fs::path& buildDirectory, const fs::path& engineDirectory)
+    {
+        std::error_code ec;
+        if (!fs::exists(buildDirectory / "CMakeCache.txt", ec))
+            return true;
+        const fs::path configured = ConfiguredEngineDirectory(buildDirectory);
+        if (configured.empty())
+            return false; // a cache made without Zamin_DIR (by hand): left as it is
+        const fs::path a = fs::weakly_canonical(configured, ec), b = fs::weakly_canonical(engineDirectory, ec);
+        return a.lexically_normal() != b.lexically_normal();
+    }
+
     // ------------------------------------------------------------------ strip
     bool BinaryStrip::IsAvailable()
     {

@@ -612,12 +612,22 @@ void main()
             shader = s_Data->TextShader.get();
         }
         else
+        {
             for (uint32_t i = 0; i < s_Data->TextureSlotIndex; i++)
             {
                 s_Data->TextureSlots[i]->Bind(i);
                 if (!s_Data->TextureSlots[i]->GetSpecification().SRGB)
                     linearTextures |= 1 << i;
             }
+            // The slots this batch does not use get the white texture too. A software rasterizer (Mesa llvmpipe)
+            // compiles a variant of the 16-sampler program for each combination of the textures bound on all 16
+            // units, used or not: left to the 3D pass's leftovers (material maps, a post-effect target, nothing),
+            // the same two-texture batch met a new combination now and then and stalled 0.6-0.9 s in that compile
+            // (Beacon Pass, docs/QualityGate.md#the-beacon-pass-text-draw-stall). With the free slots always white,
+            // a batch's variant depends only on the textures it draws, and those are met in the first frames.
+            for (uint32_t i = s_Data->TextureSlotIndex; i < Renderer2DData::MaxTextureSlots; i++)
+                s_Data->WhiteTexture->Bind(i);
+        }
         shader->Bind();
         shader->SetMat4(Uniform::ViewProjection, s_Data->ViewProjection);
         shader->SetInt(Uniform::LinearTextures, linearTextures);

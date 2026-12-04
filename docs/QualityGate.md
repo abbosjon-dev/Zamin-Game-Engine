@@ -241,19 +241,60 @@ were in; `python3 Tests/frame_time_gate.py --build build-release --compare Tests
 The p50s stayed within 5 % of the baseline, and the p95s and p99s within 15 % (Brookside2D's tail, 2 ms). The hitch counts moved by one frame
 in 300, which is the noise the tolerances allow for.
 
-**A hitch found: Beacon Pass's text draw.** In about two of three runs, one Beacon Pass frame takes 0.5-1.4 s right
-after the demo pilot picks something up (frames 118-155 of the measured 300). The slowest frame's profile now has finer
-scopes in the 2D / UI pass (`2D draws`, `2D batches`, `UI layout`, `UI text`, `UI batches`, `Font atlas (new size)`,
-`UI image load`), and they place it in one `glDrawElements` of a UI text batch inside the driver:
-- the time is not in the text layout;
-- it is not a font atlas bake (the `Font atlas (new size)` scope stays empty);
-- it is not an image load or the vertex upload.
+**A hitch found: Beacon Pass's text draw.** In about two of three runs, one Beacon Pass frame took 0.5-1.4 s right
+after the demo pilot picked something up. It was a driver shader compile caused by the 2D batch's leftover texture
+bindings, and it is fixed: see [The Beacon Pass text draw stall](#the-beacon-pass-text-draw-stall). The baseline above
+is the one measured before the fix; the Beacon Pass row of `Tests/Baselines/frametime-release.json` has been measured
+again since.
 
-That points to llvmpipe compiling a shader variant on the first draw with a new texture / sampler state. The same
-pattern shows once in the main pass (a 350-450 ms frame at frame 288). It is not on every run and not at the same frame,
-and the cause inside the driver is not proven. On a physical GPU it may not happen at all, so it is not fixed here; it
-is listed in [What is left](#what-is-left). The gate holds it: the baseline records it (6.7 severe / 1 000), and only
-more than that fails.
+### The Beacon Pass text draw stall
+
+**What it was.** The 2D batch's shader has 16 samplers, one per texture unit (`Renderer2D.cpp`). Mesa llvmpipe
+compiles a *variant* of a program for each combination of the textures bound on its units: their formats, targets and
+sizes. That includes the units the batch does not use. A flush bound only the textures it drew (a text batch: the font
+atlas and one more) and left the other units as the 3D pass and the post effects had left them: material maps, a
+post-effect target, or nothing, depending on what was drawn before. So the same two-texture batch met a new
+combination now and then, and llvmpipe stopped for 0.5-1.4 s to compile one more variant inside `glDrawElements`.
+
+**The fix** (`Renderer2D.cpp`, the flush): the units a batch does not use get the white texture. A batch's variant now
+depends only on the textures it draws, and those are met in the first frames.
+
+**How it was confirmed.**
+- **The frame-time gate before and after**, Release, llvmpipe, Beacon Pass only, 6 runs each
+  (`frame_time_gate.py --only BeaconPass.Pass --runs 6`). The text stall fell on measured frames 139-154.
+
+  | | runs with a frame over 4x the median | frames 139-154: slowest, per run (ms) | slowest frame (median of 6) | severe / 1 000 | p50 / p95 / p99 ms |
+  |---|---|---|---|---|---|
+  | before | 5 of 6 | 1 110, 124, 1 355, 1 032, 128, 148 | 773 | 3.3 (7 frames in 1 800) | 89.2 / 107.8 / 131.3 |
+  | after | 3 of 6 (all at frame 287, below) | 196, 137, 164, 149, 176, 151 | 305 | 1.7 (3 frames in 1 800) | 92.0 / 110.1 / 122.7 |
+
+- **A probe, removed afterwards:** each main pass draw over 40 ms was logged with the program and the textures bound
+  on all 16 units. The slow draws of the first frames came in pairs: the same program and the same material, slow
+  again after only units 6-14 had changed (from no texture to a texture). The program did not use those units.
+
+**What it costs.** Nothing measurable. The flush binds up to 15 more units, and a rebind of the same texture is cheap
+in the driver. `ZaminBench --render --case 2d` (Release, 200 frames, 3 runs each,
+`Tests/render_bench.sh`): `mixed2d-sorted` (670 draw calls a frame, the worst case for flushes) took 16.6-17.2 ms a
+frame before and 14.5-15.2 ms after. `mixed2d` (65 calls) took 8.9-9.7 ms before and 8.7-9.2 ms after. It is, if
+anything, faster: the driver finds the same variant every time. The render reference tests (`Tests/render_tests.sh`,
+26 cases) pass unchanged.
+
+**What is left: frame 287.** In 3 of 6 runs, before and after the fix alike, one frame takes 430-510 ms at measured
+frame 287 (the `Main pass (opaque)` scope). The probe placed it in the first draw of a mesh whose albedo texture had not
+been drawn with this program before (the camera turns towards new scenery there). It is the same llvmpipe mechanism,
+but for a real first use: no binding was left over. Only a warm-up draw of every material at load would hide it.
+A GPU driver compiles per program, not per set of bound textures. It is not fixed here.
+
+**The new baseline.** Only the Beacon Pass row of `Tests/Baselines/frametime-release.json` changed (the other scenes
+do not draw text over 3D):
+- p50 / p95 / p99: 92.0 / 110.1 / 122.7 ms, the medians of the six runs after the fix. They are within the noise of the
+  old row (92.9 / 108.7 / 126.3);
+- the slowest frame: 482.1 ms, from 1 125.6 ms. This is the worst frame-287 stall seen after the fix: a run that meets
+  it must still pass. The gate allows max(3 x p99, 1.5 x 482) = 723 ms, so the old 1.1 s text stall fails it again;
+- hitches and severe hitches: 3.33 / 1 000 (the one frame-287 stall in a run), from 6.67.
+
+The gate against it (`--only BeaconPass.Pass --compare`, 3 runs): p50 / p95 / p99 90.9 / 108.8 / 124.5 ms, slowest
+493.4 ms (the frame-287 stall in two of the three runs), 3.3 severe / 1 000: passed.
 
 ### Why the thresholds on llvmpipe
 
@@ -270,7 +311,7 @@ more than that fails.
 - **Severe (4x) at most the baseline's + 2 per 1 000.** A new long stall (a load on the main thread, a synchronous
   compile) fails the gate unless it is already in the baseline.
 - **Slowest frame at most max(3x the baseline's p99, the baseline's slowest + 50 %).** It catches a stall that the
-  counts miss. It is loose on purpose for Beacon Pass, whose baseline already has the 1.1 s draw.
+  counts miss. It is loose on purpose for Beacon Pass, whose baseline has the frame-287 first-use stall (0.5 s).
 - **Not gated:** the cold run's slowest frame (driver shader compiles), the absolute numbers on another machine (the
   baseline is per machine: write a new one with `--write-baseline` on new hardware), and GPU time (on llvmpipe there is
   none apart from the CPU).
@@ -282,10 +323,9 @@ longer competes with the engine for the CPU.
 
 - **Usability tests with people.** No one has used the editor or the games for these gates; every session here is
   scripted.
-- **Frame times on a physical GPU.** Every number here is llvmpipe. That covers the gate's baseline, the Beacon Pass
-  text draw stall (a driver shader variant is suspected, not proven) and the long sessions' GPU memory: the GL objects
-  are counted, but VRAM is not measured.
-- **The migration path document:** how a project moves from one engine version to the next, and from other engines.
+- **Frame times on a physical GPU.** Every number here is llvmpipe. That covers the gate's baseline, Beacon Pass's
+  frame-287 first-use stall ([above](#the-beacon-pass-text-draw-stall): no material warm-up at load) and the long
+  sessions' GPU memory: the GL objects are counted, but VRAM is not measured.
 - **A review of the two finished sample games.** Lantern Keeper and Beacon Pass are played by their demo pilots in
   every gate here, but have not been reviewed as finished games.
 - **Longer soaks.** Each scenario here ran for 12 minutes. The earlier 60-minute runs ([Quality.md](Quality.md)) cover

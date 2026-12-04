@@ -153,7 +153,8 @@ views (from the top, front, side ...), the camera settings (fly speed, accelerat
 the **2D / 3D** mode, the grid, the view mode (normal, lighting only, normals, albedo ...) and wireframe, physics
 colliders, debug drawing, the statistics overlay, icons and component gizmos, entity names, **Local / Global
 coordinates**, **Maximize on Play**. In play mode, on the left, the **Game view size**
-(Free, or an exact size / aspect ratio).
+(Free, or an exact size / aspect ratio). While playing, the toolbar has a band of its own at the top of the viewport and
+the game is drawn below it, so the toolbar never covers the game's HUD; Stop and Pause stay in the band.
 
 **Camera controls** (3D):
 

@@ -7200,7 +7200,8 @@ namespace Zamin {
         // scaled in it (the bounds are then where it is, the size what the game draws at).
         uint64_t textureID = m_FinalFramebuffer->GetColorAttachmentRendererID(0);
         ImGui::SetNextItemAllowOverlap();
-        PlaceViewportImage(imageMin, imageSize, (ImTextureID)textureID);
+        // While playing the toolbar has a band of its own above the game (it would cover the game's HUD).
+        PlaceViewportImage(imageMin, imageSize, (ImTextureID)textureID, GetPlayToolbarBand());
         m_ViewportHovered = ImGui::IsItemHovered();
         Application::Get().GetImGuiLayer()->BlockEvents(!m_ViewportHovered);
 

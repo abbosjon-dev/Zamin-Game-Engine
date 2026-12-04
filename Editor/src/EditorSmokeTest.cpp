@@ -506,7 +506,14 @@ namespace Zamin {
             OnScenePlay();
         }, {}, 40, true);
         add("Game: pause", [this]() { OnScenePause(); }, {}, 4);
-        add("Game: resume", [this]() { OnScenePause(); }, [this]() { OnSceneStop(); }, 6);
+        add("Game: resume", [this]() {
+            // (The viewport has been drawn for a few frames since the extra windows were put back.) The viewport
+            // toolbar has a band of its own while playing: the game's picture (its HUD) starts below it.
+            if (m_SceneState == SceneState::Play && !m_MaximizeOnPlay && m_ViewportBounds[0].y < m_ViewportPanelBounds[0].y + m_ToolbarBottom)
+                RecordSmokeFailure(std::format("Play: the game's picture starts {:.0f} px under the viewport's top, inside the toolbar ({:.0f} px)",
+                                               m_ViewportBounds[0].y - m_ViewportPanelBounds[0].y, m_ToolbarBottom));
+            OnScenePause();
+        }, [this]() { OnSceneStop(); }, 6);
         add("Simulated", [this]() { OnSceneSimulate(); }, [this]() { OnSceneStop(); }, 20);
         add("Edit mode (end)", {}, {}, 4);
         return steps;

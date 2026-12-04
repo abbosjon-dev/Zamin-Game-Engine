@@ -367,7 +367,11 @@ namespace Zamin {
         // The viewport picture in the area [areaMin, areaMin + areaSize] (screen): the whole area,
         // or the game view's layout with bars around it. Sets the viewport's bounds (where the
         // picture is on screen) and size (the size it is drawn at).
-        void PlaceViewportImage(ImVec2 areaMin, ImVec2 areaSize, ImTextureID texture);
+        // `toolbarBand`: px at the area's top kept for the viewport toolbar (Play: the game's picture starts below it,
+        // so the toolbar never covers the game's HUD).
+        void PlaceViewportImage(ImVec2 areaMin, ImVec2 areaSize, ImTextureID texture, float toolbarBand = 0.0f);
+        // The band the docked viewport keeps for its toolbar while playing (0 otherwise).
+        float GetPlayToolbarBand() const;
         // A screen point in the viewport's picture (pixels from its top-left corner, at the size it
         // is drawn at - the game's resolution while it is scaled).
         glm::vec2 ScreenToViewportPixel(ImVec2 screen) const;

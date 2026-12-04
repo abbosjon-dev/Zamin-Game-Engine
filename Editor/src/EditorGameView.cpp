@@ -4,6 +4,7 @@
 #include "UI.h"
 
 #include <algorithm>
+#include <cmath>
 #include <format>
 
 namespace Zamin {
@@ -29,19 +30,38 @@ namespace Zamin {
         return m_SceneState == SceneState::Play && EffectiveGameView(m_ViewSettings.GameView).Preset != GameViewPreset::Free;
     }
 
-    void EditorLayer::PlaceViewportImage(ImVec2 areaMin, ImVec2 areaSize, ImTextureID texture)
+    float EditorLayer::GetPlayToolbarBand() const
     {
-        const glm::vec2 area = { std::max(1.0f, areaSize.x), std::max(1.0f, areaSize.y) };
+        if (m_SceneState != SceneState::Play)
+            return 0.0f;
+        // The toolbar's rows (one or two, by the viewport's width) and a small gap; before the toolbar was ever laid
+        // out, one row.
+        const float row = ImGui::GetFrameHeight() + 4.0f;
+        return std::floor(std::max(m_ToolbarBottom, 10.0f + row + 4.0f) + 4.0f);
+    }
+
+    void EditorLayer::PlaceViewportImage(ImVec2 areaMin, ImVec2 areaSize, ImTextureID texture, float toolbarBand)
+    {
+        // The panel (the toolbar's frame of reference) is the whole area; while playing the picture is below the
+        // toolbar's band, which is drawn as a bar of its own.
         m_ViewportPanelBounds[0] = { areaMin.x, areaMin.y };
         m_ViewportPanelBounds[1] = { areaMin.x + areaSize.x, areaMin.y + areaSize.y };
+        toolbarBand = std::clamp(toolbarBand, 0.0f, std::max(0.0f, areaSize.y - 1.0f));
+        if (toolbarBand > 0.0f)
+        {
+            ImGui::GetWindowDrawList()->AddRectFilled(areaMin, ImVec2(areaMin.x + areaSize.x, areaMin.y + toolbarBand), IM_COL32(13, 14, 17, 255));
+            areaMin.y += toolbarBand;
+            areaSize.y -= toolbarBand;
+        }
+        const glm::vec2 area = { std::max(1.0f, areaSize.x), std::max(1.0f, areaSize.y) };
         if (!IsGameViewSized())
         {
             // The whole area, pixel for pixel.
             m_GameViewLayout = {};
             m_GameViewLayout.DisplaySize = area;
             m_GameViewLayout.RenderSize = glm::uvec2(area);
-            m_ViewportBounds[0] = m_ViewportPanelBounds[0];
-            m_ViewportBounds[1] = m_ViewportPanelBounds[1];
+            m_ViewportBounds[0] = { areaMin.x, areaMin.y };
+            m_ViewportBounds[1] = { areaMin.x + area.x, areaMin.y + area.y };
             m_ViewportSize = area;
             ImGui::SetCursorScreenPos(areaMin);
             ImGui::Image(texture, ImVec2(area.x, area.y), ImVec2(0, 1), ImVec2(1, 0));

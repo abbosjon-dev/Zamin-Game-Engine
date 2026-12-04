@@ -25573,6 +25573,19 @@ TEST(UISliderValueMapping)
     CHECK_NEAR(box.GetCenter().y, 20.0f, 1e-4f);
     CHECK_NEAR(UIMath::GetToggleLabel(row, 0.0f, UIToggleStyle::Checkbox, 10.0f).Min.x, 150.0f, 1e-4f);
 
+    // The selection's outline: 3 px wide and 4 px out at full scale; in a small view (640x360 of a 1920x1080 canvas
+    // at the 80 % UI scale) each edge is still 2 screen pixels, so none of the four can fall between pixel centres.
+    CHECK_NEAR(UIMath::GetHighlightWidth(1.0f), 3.0f, 1e-6f);
+    CHECK_NEAR(UIMath::GetHighlightRect(row, 1.0f).Min.x, 96.0f, 1e-4f);
+    CHECK_NEAR(UIMath::GetHighlightRect(row, 1.0f).Max.y, 44.0f, 1e-4f);
+    for (float scale : { 1.0f / 3.0f, 0.8f / 3.0f, 0.5f / 3.0f })
+    {
+        CHECK(UIMath::GetHighlightWidth(scale) * scale >= 2.0f - 1e-4f);
+        const UIRect outer = UIMath::GetHighlightRect(row, scale);
+        CHECK((row.Min.x - outer.Min.x) * scale >= 2.0f - 1e-4f && (outer.Max.y - row.Max.y) * scale >= 2.0f - 1e-4f);
+    }
+    CHECK(UIMath::GetHighlightWidth(0.0f) > 0.0f && std::isfinite(UIMath::GetHighlightWidth(0.0f)));
+
     UISliderComponent slider;
     slider.MinValue = 0.0f;
     slider.MaxValue = 100.0f;

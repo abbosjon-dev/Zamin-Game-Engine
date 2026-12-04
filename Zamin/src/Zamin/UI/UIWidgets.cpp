@@ -255,6 +255,18 @@ namespace Zamin {
             return label;
         }
 
+        float GetHighlightWidth(float scale)
+        {
+            const float pixel = 1.0f / std::max(scale, 1e-4f); // one screen pixel in layout px
+            return std::max(3.0f, 2.0f * pixel);
+        }
+
+        UIRect GetHighlightRect(const UIRect& widget, float scale)
+        {
+            const float pixel = 1.0f / std::max(scale, 1e-4f);
+            return widget.Inset(-std::max(4.0f, 2.0f * pixel));
+        }
+
     }
 
 }

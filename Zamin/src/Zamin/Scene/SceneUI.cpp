@@ -2085,7 +2085,10 @@ namespace Zamin {
                 const glm::vec4 color = nav ? nav->HighlightColor : UINavigationComponent{}.HighlightColor;
                 // Pulses softly so it is noticed.
                 const float pulse = 0.75f + 0.25f * std::cos(m_UITime * 5.0f);
-                DrawRectOutline(node.Rect.Inset(-4.0f), 3.0f, glm::vec4(glm::vec3(color), color.a * pulse * node.Alpha), (int)(uint32_t)m_SelectedUI);
+                // At least 2 screen pixels wide at any UI scale: all four edges show in a small view.
+                const float scale = node.Scale * std::min(node.VisScale.x, node.VisScale.y);
+                DrawRectOutline(UIMath::GetHighlightRect(node.Rect, scale), UIMath::GetHighlightWidth(scale),
+                                glm::vec4(glm::vec3(color), color.a * pulse * node.Alpha), (int)(uint32_t)m_SelectedUI);
             }
         }
         useClip(false, {});

@@ -99,6 +99,13 @@ namespace Zamin {
         // ---- toggle: the box (boxSize px, 0 = the rect's height) at the left, the label right of it.
         UIRect GetToggleBox(const UIRect& rect, float boxSize, UIToggleStyle style);
         UIRect GetToggleLabel(const UIRect& rect, float boxSize, UIToggleStyle style, float spacing);
+
+        // ---- the keyboard / gamepad selection's outline around a widget (layout px; `scale` = screen px per layout
+        // px). 3 px wide, 4 px outside the widget - but never thinner than 2 screen pixels nor closer than 2: a UI
+        // scaled down (a 640x360 view: about a third) would otherwise draw edges thinner than a pixel, which the
+        // rasterizer can drop.
+        float GetHighlightWidth(float scale);
+        UIRect GetHighlightRect(const UIRect& widget, float scale);
     }
 
 }

@@ -261,7 +261,8 @@ def outer(args):
         cache = configparser.ConfigParser(interpolation=None)
         cache.read(os.path.join(share, "applications", "mimeinfo.cache"))
         default = cache.get("MIME Cache", "application/x-zamin-project", fallback="")
-        check("zamin-editor.desktop" in default, f"mimeinfo.cache: {default}", "update-desktop-database: application/x-zamin-project -> zamin-editor.desktop")
+        check("zamin-editor.desktop" in default, f"mimeinfo.cache: {default}" if shutil.which("update-desktop-database")
+              else "update-desktop-database is not installed (Debian package desktop-file-utils)", "update-desktop-database: application/x-zamin-project -> zamin-editor.desktop")
         if shutil.which("gio"):
             gio_env = dict(env, XDG_DATA_DIRS=share, XDG_DATA_HOME=os.path.join(work, "xdg-data"), XDG_CONFIG_HOME=os.path.join(work, "xdg-config"))
             sample = os.path.join(work, "Sample.zproject")

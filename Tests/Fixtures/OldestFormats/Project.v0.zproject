@@ -1,0 +1,6 @@
+{
+  "Name": "Oldest",
+  "StartScene": "Scenes/Start.zscene",
+  "BuildScenes": [ "Scenes/Start.zscene", "Scenes/End.zscene" ],
+  "Tags": [ "Hero" ]
+}

@@ -1,0 +1,16 @@
+{
+  "Version": 1,
+  "Duration": 3.0,
+  "FrameRate": 30,
+  "Wrap": "PingPong",
+  "Tracks": [
+    {
+      "Path": "Hinge",
+      "Property": "Transform.Rotation",
+      "Keys": [
+        { "Time": 0, "Value": [ 0, 0, 0 ], "Interpolation": "Bezier" },
+        { "Time": 3.0, "Value": [ 0, -105, 0 ], "Interpolation": "Bezier" }
+      ]
+    }
+  ]
+}

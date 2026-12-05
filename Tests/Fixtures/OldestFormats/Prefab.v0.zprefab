@@ -1,0 +1,17 @@
+{
+  "ZaminEntities": 1,
+  "Entities": [
+    {
+      "Entity": 1,
+      "Tag": "Oldest prefab",
+      "Transform": {
+        "Translation": [ 1, 2, 0 ],
+        "Rotation": [ 0, 0, 0 ],
+        "Scale": [ 0.7, 0.1, 1 ]
+      },
+      "SpriteRenderer": {
+        "Color": [ 0.4, 0.92, 1, 1 ]
+      }
+    }
+  ]
+}

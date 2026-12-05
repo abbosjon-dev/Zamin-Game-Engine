@@ -1,0 +1,11 @@
+{
+  "Version": 1,
+  "Settings": { "Compress": true, "MaxTextureSize": 0, "QualitySkips": false, "Always": false },
+  "Textures": [
+    { "Path": "Textures/Oldest.png", "Action": "cooked", "SourceBytes": 100, "CookedBytes": 50, "Size": [ 4, 4 ], "SourceSize": [ 4, 4 ],
+      "CacheHit": false, "Note": "" },
+    { "Path": "Textures/Kept.png", "Action": "kept", "SourceBytes": 80, "CookedBytes": 0, "Size": [ 0, 0 ], "SourceSize": [ 0, 0 ],
+      "CacheHit": false, "Note": "already small" }
+  ],
+  "Atlases": []
+}

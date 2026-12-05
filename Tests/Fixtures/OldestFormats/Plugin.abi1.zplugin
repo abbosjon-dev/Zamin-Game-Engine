@@ -1,0 +1,10 @@
+{
+  "Name": "Oldest",
+  "Version": "1.0.0",
+  "EngineABI": 1,
+  "Module": "Binaries/libOldest.so",
+  "Description": "A plugin manifest of the first plugin engine ABI.",
+  "Author": "Zamin tests",
+  "Editor": true,
+  "Runtime": true
+}

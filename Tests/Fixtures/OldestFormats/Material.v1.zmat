@@ -1,0 +1,11 @@
+{
+  "Version": 1,
+  "Shader": "Lit",
+  "BlendMode": "Opaque",
+  "Albedo": [ 0.8, 0.4, 0.2, 1 ],
+  "AlbedoMap": "Textures/Oldest.png",
+  "Metallic": 0.1,
+  "Roughness": 0.55,
+  "Offset": [ 0, 0 ],
+  "Tiling": [ 2, 2 ]
+}

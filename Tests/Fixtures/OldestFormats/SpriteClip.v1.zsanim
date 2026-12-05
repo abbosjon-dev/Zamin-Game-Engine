@@ -1,0 +1,7 @@
+{
+  "Version": 1,
+  "Texture": "Textures/Oldest.png",
+  "FPS": 2.5,
+  "Loop": true,
+  "Frames": [ "oldest_0", "oldest_1" ]
+}

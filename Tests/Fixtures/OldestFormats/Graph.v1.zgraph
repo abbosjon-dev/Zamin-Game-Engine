@@ -1,0 +1,17 @@
+{
+  "Format": "Zamin.VisualGraph",
+  "Version": 1,
+  "Variables": {
+    "Score": { "Type": "Number", "Default": 0 },
+    "Ready": { "Type": "Bool", "Default": false }
+  },
+  "Nodes": [
+    { "ID": 1, "Kind": "Event.Start", "X": 0, "Y": 0, "Inputs": {} },
+    { "ID": 2, "Kind": "Set.Number", "X": 250, "Y": 0, "Inputs": { "Name": "Score", "Value": 7 } },
+    { "ID": 3, "Kind": "Set.Bool", "X": 500, "Y": 0, "Inputs": { "Name": "Ready", "Value": true } }
+  ],
+  "Links": [
+    { "From": 1, "Output": "Then", "To": 2, "Input": "In" },
+    { "From": 2, "Output": "Then", "To": 3, "Input": "In" }
+  ]
+}

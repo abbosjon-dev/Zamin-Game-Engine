@@ -270,5 +270,13 @@ The chains and the newer-file rules are covered by unit tests (`ZaminTests`, [Te
 | module / plugin ABI | `ModuleABI*`, `PluginLoad*`, ctest `ModuleRebuild` | a stale object file, another ABI |
 | build folder of another engine | `ModuleBuildFolderReconfiguresForAnotherEngine` | a `CMakeCache.txt` of another version |
 
+All of them in one place: `OldestFormatsOpenInOnePlace` (`Tests/OldestFormatTests.cpp`) opens a frozen file of every
+format in [the table above](#the-versioned-formats) at the oldest version it lists (`Tests/Fixtures/OldestFormats/`, the
+scene v0 and save v1 fixtures), checks a value each carries and, where the format has a writer, writes it back and reads it
+again in the current version. The test fails when a row of that table has no oldest file (a new versioned format adds one),
+when a fixture is not opened, and when a reader refuses its oldest file - which means the migration path broke, never that
+the fixture should be regenerated. The cooked visual graph may instead be refused with "export the game again" once the
+node catalogue changes; any other refusal fails.
+
 The fuzz tests ([QualityGate.md](QualityGate.md#fuzzing-the-file-formats)) feed every one of these readers damaged and
 mixed-version input.

@@ -1,0 +1,7 @@
+{
+  "Version": 1,
+  "Assets": [
+    { "UUID": "4f1c2a9b0d3e5f67", "Type": "Texture", "Path": "Textures/Oldest.png", "Size": 1234, "Time": 1700000000, "Meta": 1 },
+    { "UUID": "1a2b3c4d5e6f7081", "Type": "Scene", "Path": "Scenes/Start.zscene", "Size": 812, "Time": 1700000100, "Meta": 1 }
+  ]
+}

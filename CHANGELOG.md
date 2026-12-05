@@ -26,7 +26,8 @@ milestone starts, add a section for it ([CONTRIBUTING.md](CONTRIBUTING.md#9-the-
   panel, a focus frame at least 2 screen pixels wide at any UI scale, the game drawn below the viewport toolbar in
   editor Play, Beacon Pass's quest tracker readable at 640x360 (32 px rows instead of 25), and a material warm-up when a game
   starts (`Renderer3D::RequestMaterialWarmUp`: two unculled frames, instanced and not) that removed Beacon Pass's
-  frame-287 first-use stall on llvmpipe.
+  frame-287 first-use stall on llvmpipe; the oldest file of every versioned format opened in one test
+  (`OldestFormatsOpenInOnePlace`, frozen fixtures in `Tests/Fixtures/OldestFormats/`, checked against Migration.md's table).
 - **Final quality gate v1 - P8** (2026-12-03, [docs/QualityGate.md](docs/QualityGate.md), measured on llvmpipe): long
   sessions - `Tests/soak.py --gate` runs the slices, Brookside2D / 3D and Night City in the player and in the editor
   (every window, undo / redo, Play / Stop with real clicks, save and reopen, scene switches), RSS / heap / GL objects by

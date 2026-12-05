@@ -1231,6 +1231,32 @@ FUZZ_TEST(HLODProxy)
     for (const std::string& s : ProjectFiles(".zhlod", 4, 128 * 1024))
         seeds.push_back(s);
     auto file = std::make_shared<InputFile>("cell.zhlod");
+    {
+        // No proxy is committed (the world tests bake theirs), so one written here is always a seed: two triangles,
+        // a two-colour palette.
+        HLODProxy proxy;
+        proxy.Cell = UUID(7);
+        proxy.Coordinate = { 1, 0, -2 };
+        proxy.SourceHash = 0x1234;
+        proxy.SceneHash = 0x5678;
+        proxy.BoundsMax = { 4, 2, 4 };
+        for (int i = 0; i < 4; i++)
+        {
+            MeshVertex v{};
+            v.Position = { float(i & 1) * 4.0f, float(i >> 1) * 2.0f, 0.0f };
+            v.Normal = { 0, 0, 1 };
+            proxy.Vertices.push_back(v);
+        }
+        proxy.Indices = { 0, 1, 2, 2, 1, 3 };
+        proxy.Palette = { 0xff2040c0u, 0xff80c040u };
+        proxy.SourceTriangles = 2;
+        proxy.SourceObjects = 1;
+        std::string error;
+        CHECK(WorldHLOD::Write(file->Path, proxy, error));
+        const std::string written = FileSystem::ReadTextFile(file->Path);
+        CHECK(!written.empty());
+        seeds.push_back(written);
+    }
     FuzzTarget t{ "HLODProxy", true, seeds, {} };
     t.Run = [file](const std::string& input) {
         const fs::path& path = file->Write(input);

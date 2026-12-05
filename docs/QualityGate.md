@@ -357,11 +357,14 @@ banner. The game logs had no warning or error lines; the only noise was the cont
 - **Editor Play:** the docked viewport keeps a band at its top for its toolbar while playing and draws the game below
   it, so the toolbar no longer covers the HUD; Stop and Pause stay in the band (the editor smoke test checks it).
 - **Beacon Pass's text draw stall:** [above](#the-beacon-pass-text-draw-stall).
+- **Beacon Pass's quest text at 640x360** (its test size, a third of the 1920x1080 reference canvas) was about 8
+  screen pixels high. The quest tracker's rows are 32 layout px (about 11 screen pixels) and its title 34, in a wider
+  panel (640x350) that fits the longest English and Uzbek objective (`Tools/samples/beacon_graphs.py`, the project
+  regenerated; `slice_ui_test.py` U1 audits it).
 - `ZaminBench --render` printed its counters in Uzbek (`chaqiriq, kvad ... uchburchak`); they are English now.
 
 **Found, not fixed** (none blocks a run):
 - **Beacon Pass, frame 287:** a 0.4-0.5 s first draw of a material on llvmpipe ([above](#the-beacon-pass-text-draw-stall)).
-- **At 640x360** quest text is hard to read (Beacon Pass's test size).
 - Each game is short: one sitting of 2-3 minutes for the pilot. Neither has been played by a person
   ([What is left](#what-is-left)).
 
@@ -374,7 +377,6 @@ The workflow writes each phase's screenshot and log to its `--out` folder; they 
 - **Frame times on a physical GPU.** Every number here is llvmpipe. That covers the gate's baseline, Beacon Pass's
   frame-287 first-use stall ([above](#the-beacon-pass-text-draw-stall): no material warm-up at load) and the long
   sessions' GPU memory: the GL objects are counted, but VRAM is not measured.
-- **The sample games' remaining findings** ([the review](#review-of-the-two-sample-games)): the first-use draw stall
-  and small quest text at 640x360.
+- **The sample games' remaining findings** ([the review](#review-of-the-two-sample-games)): the first-use draw stall.
 - **Longer soaks.** Each scenario here ran for 12 minutes. The earlier 60-minute runs ([Quality.md](Quality.md)) cover
   the older samples only.

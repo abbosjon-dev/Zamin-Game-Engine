@@ -23,8 +23,8 @@ milestone starts, add a section for it ([CONTRIBUTING.md](CONTRIBUTING.md#9-the-
   Keeper and Beacon Pass (every workflow phase played under Xvfb) with the half-bound D-pad movement fixed, and then
   its other findings: locked ability slots greyed out with a padlock (HUD kind 8 takes an image, new kind 10 *Ability
   lock*), the damage taken drawn red in combat feeds (`Gameplay.UICombatFeed` `Taken`), no toast over the victory
-  panel, a focus frame at least 2 screen pixels wide at any UI scale, and the game drawn below the viewport toolbar in
-  editor Play.
+  panel, a focus frame at least 2 screen pixels wide at any UI scale, the game drawn below the viewport toolbar in
+  editor Play, and Beacon Pass's quest tracker readable at 640x360 (32 px rows instead of 25).
 - **Final quality gate v1 - P8** (2026-12-03, [docs/QualityGate.md](docs/QualityGate.md), measured on llvmpipe): long
   sessions - `Tests/soak.py --gate` runs the slices, Brookside2D / 3D and Night City in the player and in the editor
   (every window, undo / redo, Play / Stop with real clicks, save and reopen, scene switches), RSS / heap / GL objects by

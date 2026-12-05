@@ -563,11 +563,12 @@ def hud(s, C):
     for i, (icon, eid) in enumerate((("stone", 6021), ("potion", 6023))):
         ui.image(eid, icon, 6020, f"icon_{icon}", (0, 0.5), (22 + i * 120, 0), (48, 48), pivot=(0, 0.5))
         ui.text(eid + 1, f"{icon} count", 6020, "0", (0, 0.5), (74 + i * 120, 0), (60, 40), 30, INK, "Left", pivot=(0, 0.5))
-    # quest tracker
-    ui.panel(6030, "Quests", root, (-24, -136), (520, 300), anchor=(1, 1), pivot=(1, 1))
-    ui.text(6031, "Title", 6030, "Quests", (0.5, 1), (0, -40), (460, 40), 28, ACCENT, key="hud.quests")
+    # quest tracker: the game's test size is 640x360 (a third of the reference canvas), so its text is larger than the
+    # other HUD labels - about 11 screen pixels there instead of 8
+    ui.panel(6030, "Quests", root, (-24, -136), (640, 350), anchor=(1, 1), pivot=(1, 1))
+    ui.text(6031, "Title", 6030, "Quests", (0.5, 1), (0, -42), (580, 44), 34, ACCENT, key="hud.quests")
     for i in range(5):
-        ui.text(6032 + i, f"Quest {i + 1}", 6030, "", (0, 1), (32, -84 - i * 40), (460, 34), 25, INK, "Left", pivot=(0, 1))
+        ui.text(6032 + i, f"Quest {i + 1}", 6030, "", (0, 1), (30, -92 - i * 48), (580, 42), 32, INK, "Left", pivot=(0, 1))
     # ability bar: strike, Bolt, Slam, potion
     bar = ui.panel(6040, "Abilities", root, (0, 22), (580, 132), anchor=(0.5, 0), pivot=(0.5, 0))
     for i, (icon, hint, label) in enumerate((("melee", "[Attack]", "Strike"), ("bolt", "[Bolt]", "Bolt"), ("nova", "[Slam]", "Slam"), ("potion", "[Potion]", "Potion"))):

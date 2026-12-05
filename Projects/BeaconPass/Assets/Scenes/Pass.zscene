@@ -12939,7 +12939,7 @@
         "AnchorMax": [1.0, 1.0],
         "Pivot": [1.0, 1.0],
         "Position": [-24.0, -136.0],
-        "Size": [520.0, 300.0],
+        "Size": [640.0, 350.0],
         "FontSize": 0.0,
         "Order": 0
       },
@@ -12968,9 +12968,9 @@
         "AnchorMin": [0.5, 1.0],
         "AnchorMax": [0.5, 1.0],
         "Pivot": [0.5, 1.0],
-        "Position": [0.0, -40.0],
-        "Size": [460.0, 40.0],
-        "FontSize": 28.0,
+        "Position": [0.0, -42.0],
+        "Size": [580.0, 44.0],
+        "FontSize": 34.0,
         "Order": 0
       },
       "Text": {
@@ -12997,9 +12997,9 @@
         "AnchorMin": [0.0, 1.0],
         "AnchorMax": [0.0, 1.0],
         "Pivot": [0.0, 1.0],
-        "Position": [32.0, -84.0],
-        "Size": [460.0, 34.0],
-        "FontSize": 25.0,
+        "Position": [30.0, -92.0],
+        "Size": [580.0, 42.0],
+        "FontSize": 32.0,
         "Order": 0
       },
       "Text": {
@@ -13025,9 +13025,9 @@
         "AnchorMin": [0.0, 1.0],
         "AnchorMax": [0.0, 1.0],
         "Pivot": [0.0, 1.0],
-        "Position": [32.0, -124.0],
-        "Size": [460.0, 34.0],
-        "FontSize": 25.0,
+        "Position": [30.0, -140.0],
+        "Size": [580.0, 42.0],
+        "FontSize": 32.0,
         "Order": 0
       },
       "Text": {
@@ -13053,9 +13053,9 @@
         "AnchorMin": [0.0, 1.0],
         "AnchorMax": [0.0, 1.0],
         "Pivot": [0.0, 1.0],
-        "Position": [32.0, -164.0],
-        "Size": [460.0, 34.0],
-        "FontSize": 25.0,
+        "Position": [30.0, -188.0],
+        "Size": [580.0, 42.0],
+        "FontSize": 32.0,
         "Order": 0
       },
       "Text": {
@@ -13081,9 +13081,9 @@
         "AnchorMin": [0.0, 1.0],
         "AnchorMax": [0.0, 1.0],
         "Pivot": [0.0, 1.0],
-        "Position": [32.0, -204.0],
-        "Size": [460.0, 34.0],
-        "FontSize": 25.0,
+        "Position": [30.0, -236.0],
+        "Size": [580.0, 42.0],
+        "FontSize": 32.0,
         "Order": 0
       },
       "Text": {
@@ -13109,9 +13109,9 @@
         "AnchorMin": [0.0, 1.0],
         "AnchorMax": [0.0, 1.0],
         "Pivot": [0.0, 1.0],
-        "Position": [32.0, -244.0],
-        "Size": [460.0, 34.0],
-        "FontSize": 25.0,
+        "Position": [30.0, -284.0],
+        "Size": [580.0, 42.0],
+        "FontSize": 32.0,
         "Order": 0
       },
       "Text": {

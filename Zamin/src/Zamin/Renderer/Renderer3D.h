@@ -327,6 +327,19 @@ namespace Zamin {
         /// compare).
         static void SetFrustumCulling(bool enabled);
         static bool IsFrustumCullingEnabled();  ///< see SetFrustumCulling
+        /// Material warm-up (on by default): after RequestMaterialWarmUp, the first EndScene that runs with no asynchronous
+        /// load or GPU upload pending (or the MaxMaterialWarmUpWait-th one, whichever comes first) and the one after it draw
+        /// every queued mesh with no frustum, occlusion or shadow receiver culling - the first with instancing, the second
+        /// without (a mesh seen alone later is drawn by the non-instanced program). A driver that compiles a shader variant when a program
+        /// first meets a set of bound textures (Mesa llvmpipe) compiles them in that frame, at the start of a game, and
+        /// not in the frame the camera first turns towards a material. Scene::OnRuntimeStart requests it. The environment
+        /// variable ZAMIN_MATERIAL_WARMUP=0 starts with it off.
+        static void SetMaterialWarmUp(bool enabled);
+        static bool IsMaterialWarmUpEnabled();  ///< see SetMaterialWarmUp
+        static void RequestMaterialWarmUp();
+        static bool IsMaterialWarmUpPending();  ///< requested and not drawn yet
+        static uint64_t GetMaterialWarmUpCount(); ///< warm-ups finished (both frames) since Init
+        static constexpr uint32_t MaxMaterialWarmUpWait = 600;
         /// The world-space bounds a mesh is culled by: its bounds moved by the transform - for a
         /// skinned mesh conservative bounds of every pose the joints can give it (see SkinnedBounds).
         static AABB GetWorldBounds(const Mesh& mesh, const glm::mat4& transform, const std::vector<glm::mat4>* joints = nullptr);

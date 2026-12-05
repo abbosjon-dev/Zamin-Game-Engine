@@ -279,11 +279,23 @@ frame before and 14.5-15.2 ms after. `mixed2d` (65 calls) took 8.9-9.7 ms before
 anything, faster: the driver finds the same variant every time. The render reference tests (`Tests/render_tests.sh`,
 26 cases) pass unchanged.
 
-**What is left: frame 287.** In 3 of 6 runs, before and after the fix alike, one frame takes 430-510 ms at measured
-frame 287 (the `Main pass (opaque)` scope). The probe placed it in the first draw of a mesh whose albedo texture had not
-been drawn with this program before (the camera turns towards new scenery there). It is the same llvmpipe mechanism,
-but for a real first use: no binding was left over. Only a warm-up draw of every material at load would hide it.
-A GPU driver compiles per program, not per set of bound textures. It is not fixed here.
+**Frame 287, fixed later (2026-12-05).** In 3 of 6 runs, before and after the fix above alike, one frame took 430-510 ms
+at measured frame 287 (the `Main pass (opaque)` scope): the first draw of a mesh whose albedo texture had not been
+drawn with that program before, as the camera turns towards new scenery. It is the same llvmpipe mechanism, but for a
+real first use. The fix is a material warm-up ([Rendering.md](Rendering.md#15-performance-and-quality-levels)): when
+a game starts, the first frame with the loads done and the one after it draw every mesh with no culling - the first
+with instancing, the second without. One unculled frame was not enough: the stall stayed in 3 of 6 runs, because
+the warm-up drew the copies of a mesh as one instanced draw, and at frame 287 the camera sees one of them alone, drawn
+by the non-instanced program. Release, llvmpipe, `frame_time_gate.py --only BeaconPass.Pass --runs 6`:
+
+| | runs with the frame-287 stall | frame 287 per run (ms) | slowest frame per run (ms) | severe / 1 000 |
+|---|---|---|---|---|
+| no warm-up (`ZAMIN_MATERIAL_WARMUP=0`) | 3 of 6 | 506, 615, 94, 112, 97, 491 | 506, 615, 128, 183, 157, 491 | 1.7 |
+| one frame, instanced | 3 of 6 | 567, 455, 94, 93, 125, 537 | 567, 455, 130, 172, 147, 537 | 1.7 |
+| two frames (the fix) | 0 of 6 | 102, 91, 99, 106, 117, 99 | 251, 125, 291, 152, 190, 189 | 0.0 |
+
+The two warm-up frames come before the measured ones (the cold frame in the table above). The gate's baseline is
+kept: its slowest frame (482 ms) still allows a run that meets a stall like frame 287's.
 
 **The new baseline.** Only the Beacon Pass row of `Tests/Baselines/frametime-release.json` changed (the other scenes
 do not draw text over 3D):
@@ -311,7 +323,7 @@ The gate against it (`--only BeaconPass.Pass --compare`, 3 runs): p50 / p95 / p9
 - **Severe (4x) at most the baseline's + 2 per 1 000.** A new long stall (a load on the main thread, a synchronous
   compile) fails the gate unless it is already in the baseline.
 - **Slowest frame at most max(3x the baseline's p99, the baseline's slowest + 50 %).** It catches a stall that the
-  counts miss. It is loose on purpose for Beacon Pass, whose baseline has the frame-287 first-use stall (0.5 s).
+  counts miss. It is loose on purpose for Beacon Pass, whose baseline was measured with the frame-287 first-use stall (0.5 s; fixed since by the material warm-up).
 - **Not gated:** the cold run's slowest frame (driver shader compiles), the absolute numbers on another machine (the
   baseline is per machine: write a new one with `--write-baseline` on new hardware), and GPU time (on llvmpipe there is
   none apart from the CPU).
@@ -356,7 +368,8 @@ banner. The game logs had no warning or error lines; the only noise was the cont
   (`UISliderValueMapping`).
 - **Editor Play:** the docked viewport keeps a band at its top for its toolbar while playing and draws the game below
   it, so the toolbar no longer covers the HUD; Stop and Pause stay in the band (the editor smoke test checks it).
-- **Beacon Pass's text draw stall:** [above](#the-beacon-pass-text-draw-stall).
+- **Beacon Pass's text draw stall:** [above](#the-beacon-pass-text-draw-stall); its frame-287 first draw of a material
+  too (a material warm-up when a game starts).
 - **Beacon Pass's quest text at 640x360** (its test size, a third of the 1920x1080 reference canvas) was about 8
   screen pixels high. The quest tracker's rows are 32 layout px (about 11 screen pixels) and its title 34, in a wider
   panel (640x350) that fits the longest English and Uzbek objective (`Tools/samples/beacon_graphs.py`, the project
@@ -364,7 +377,6 @@ banner. The game logs had no warning or error lines; the only noise was the cont
 - `ZaminBench --render` printed its counters in Uzbek (`chaqiriq, kvad ... uchburchak`); they are English now.
 
 **Found, not fixed** (none blocks a run):
-- **Beacon Pass, frame 287:** a 0.4-0.5 s first draw of a material on llvmpipe ([above](#the-beacon-pass-text-draw-stall)).
 - Each game is short: one sitting of 2-3 minutes for the pilot. Neither has been played by a person
   ([What is left](#what-is-left)).
 
@@ -374,9 +386,8 @@ The workflow writes each phase's screenshot and log to its `--out` folder; they 
 
 - **Usability tests with people.** No one has used the editor or the games for these gates; every session here is
   scripted.
-- **Frame times on a physical GPU.** Every number here is llvmpipe. That covers the gate's baseline, Beacon Pass's
-  frame-287 first-use stall ([above](#the-beacon-pass-text-draw-stall): no material warm-up at load) and the long
-  sessions' GPU memory: the GL objects are counted, but VRAM is not measured.
-- **The sample games' remaining findings** ([the review](#review-of-the-two-sample-games)): the first-use draw stall.
+- **Frame times on a physical GPU.** Every number here is llvmpipe. That covers the gate's baseline, the material warm-up's
+  effect on a GPU driver (it fixed Beacon Pass's frame-287 stall on llvmpipe, [above](#the-beacon-pass-text-draw-stall))
+  and the long sessions' GPU memory: the GL objects are counted, but VRAM is not measured.
 - **Longer soaks.** Each scenario here ran for 12 minutes. The earlier 60-minute runs ([Quality.md](Quality.md)) cover
   the older samples only.

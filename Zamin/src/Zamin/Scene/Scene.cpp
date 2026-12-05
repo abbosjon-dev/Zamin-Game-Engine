@@ -2816,6 +2816,7 @@ namespace Zamin {
         for (auto e : m_Registry.view<TintAnimationComponent>())
             m_Registry.get<TintAnimationComponent>(e).ResetRuntime();
         ResetUIRuntime(); // nothing pressed or being edited; widgets drawn as they are set
+        Renderer3D::RequestMaterialWarmUp(); // the first frame with the textures loaded draws every mesh once
         // Inactive entities start without bodies and without OnEnable.
         EnsureActiveCache();
         m_AppliedInactive = m_InactiveOrder;

@@ -69,6 +69,7 @@ namespace {
         std::function<void(Scene&, int)> Animate;
         std::function<EditorCameraState(int)> CameraPath; // the camera of each frame (instead of Camera)
         bool NoOcclusion = false;              // occlusion culling off
+        bool MaterialWarmUp = false;           // Renderer3D::RequestMaterialWarmUp before the first frame
         bool ReadbackOcclusion = false;        // occlusion culling's readback path (the GPU test off)
         glm::uvec3 ClusterGrid{ 0 };           // the light clusters' tiles x tiles x slices (0: the renderer's default)
         // A check of its own besides the reference (an error text, empty when it passed); it may draw variants.
@@ -1107,6 +1108,35 @@ namespace {
                 Renderer3D::SetOcclusionValidation(false);
                 if (gpu && validated == 0)
                     return "the GPU test was never validated";
+                // The material warm-up (Renderer3D::RequestMaterialWarmUp): its two frames draw every mesh - none culled by
+                // the frustum or by occlusion, the second with no instancing - and give the same picture; the third culls again.
+                {
+                    const std::vector<uint8_t> plain = Render(Variant(c, false, 1));
+                    const RenderStatistics normal = Renderer::GetStats();
+                    RenderCase warm = Variant(c, false, 1);
+                    warm.MaterialWarmUp = true;
+                    const int largest = MaxDifference(Render(warm), plain);
+                    const RenderStatistics first = Renderer::GetStats();
+                    Renderer3D::SetMaterialWarmUp(false); // drops the second frame still pending
+                    Renderer3D::SetMaterialWarmUp(true);
+                    warm.Frames = 2;
+                    Render(warm);
+                    const RenderStatistics second = Renderer::GetStats();
+                    warm.Frames = 3;
+                    Render(warm);
+                    const RenderStatistics third = Renderer::GetStats();
+                    std::printf("       material warm-up: frame 1 drew %u meshes (%u instanced; %u without it, %u culled), frame 2 %u (%u instanced), "
+                                "frame 3 culled %u + %u occluded; largest difference %d\n", first.MeshCount, first.InstancedMeshCount, normal.MeshCount,
+                                normal.CulledMeshCount, second.MeshCount, second.InstancedMeshCount, third.CulledMeshCount, third.OcclusionCulled, largest);
+                    if (first.CulledMeshCount != 0 || first.OcclusionCulled != 0 || first.MeshCount <= normal.MeshCount)
+                        return std::format("the warm-up frame culled {} + {} meshes", first.CulledMeshCount, first.OcclusionCulled);
+                    if (second.CulledMeshCount != 0 || second.MeshCount != first.MeshCount || second.InstancedMeshCount != 0 || first.InstancedMeshCount == 0)
+                        return "the second warm-up frame did not draw every mesh on its own";
+                    if (third.CulledMeshCount == 0 || Renderer3D::IsMaterialWarmUpPending())
+                        return "the frame after the warm-up did not cull";
+                    if (largest > 0)
+                        return std::format("the warm-up frame's picture differs by {}", largest);
+                }
                 // The lamps' clusters too: the same picture as one cluster with every light (320 lights, fewer than 256 touch the view).
                 RenderCase plain = Variant(c, false, c.Frames);
                 plain.ClusterGrid = { 1, 1, 1 };
@@ -1201,6 +1231,8 @@ namespace {
         desc.OutputSize = { s_Width, s_Height };
         PostProcessSettings post = Renderer3D::DebugViewUsesPostProcessing(c.Options.DebugView) ? scene->GetSettings().Post : PostProcessSettings::Neutral();
         post.TemporalAA = desc.TemporalAA;
+        if (c.MaterialWarmUp)
+            Renderer3D::RequestMaterialWarmUp();
         for (int f = 0; f < std::max(1, c.Frames); f++)
         {
             if (c.Animate)

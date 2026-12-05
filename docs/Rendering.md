@@ -468,6 +468,13 @@ void OnMessage(const ScriptMessage& m) override
 - **Frustum culling** — meshes the camera does not see are not drawn, by their world AABBs (a model's parts
   separately, skinned meshes by all their bones); in shadows every cascade by its own volume; in 2D sprites, circles,
   text, particle systems and tilemap chunks.
+- **Material warm-up** — when a game starts (`Scene::OnRuntimeStart` calls `Renderer3D::RequestMaterialWarmUp`), the
+  first frame with no asynchronous load or GPU upload pending draws every queued mesh once, with no frustum, occlusion
+  or shadow receiver culling (after 600 frames of loading it draws anyway). The picture is the same; the frame costs
+  more. A driver that compiles a shader variant the first time a program meets a set of bound textures (Mesa llvmpipe)
+  compiles them all then, at the start, and not when the camera first turns towards a material.
+  `Renderer3D::SetMaterialWarmUp(false)` or the environment variable `ZAMIN_MATERIAL_WARMUP=0` turns it off; the
+  `OcclusionCity` render test checks that the warm-up frame culls nothing and draws the same picture.
 - **GPU instancing** — the same mesh + the same material (every value the shader takes equal, not skinned, opaque /
   cutout) in one `glDrawElementsInstanced` call; in the shadow cascades too. For many identical objects use the shared
   asset, not material **instances** — instances break instancing.

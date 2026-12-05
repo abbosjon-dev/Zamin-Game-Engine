@@ -16,6 +16,7 @@
 #include "Zamin/Renderer/OcclusionCulling.h"
 #include "Zamin/Renderer/RenderGraph.h"
 #include "Zamin/Renderer/Renderer2D.h"
+#include "Zamin/Asset/AsyncLoader.h"
 
 #include <glad/glad.h>
 #include <glm/gtc/matrix_transform.hpp>
@@ -1155,6 +1156,10 @@ void main()
             uint64_t EndSceneCount = 0;
             bool FrustumCulling = true;
             bool Instancing = true;
+            bool MaterialWarmUp = true;
+            uint32_t WarmUpStep = 0; // 0: none; 1: the next frame with the loads done, instanced; 2: the frame after it, not
+            uint32_t WarmUpWaited = 0;
+            uint64_t WarmUpCount = 0;
 
             bool Capturing = false;
             std::unordered_set<int> CaptureIDs;
@@ -1179,6 +1184,8 @@ void main()
     void Renderer3D::Init()
     {
         s_Data = new Renderer3DData();
+        if (const char* env = std::getenv("ZAMIN_MATERIAL_WARMUP"); env && std::string_view(env) == "0")
+            s_Data->MaterialWarmUp = false; // to measure a game without it
         s_Data->TerrainShader = Shader::Create("Renderer3D_Terrain", WithFrameBlock(Variant(s_MeshVS, false)), WithFrameBlock(Variant(s_MeshFS, false, false, false, true)));
         s_Data->MeshShader = Shader::Create("Renderer3D_PBR", WithFrameBlock(Variant(s_MeshVS, false)), WithFrameBlock(s_MeshFS));
         s_Data->SkinnedMeshShader = Shader::Create("Renderer3D_PBR_Skinned", WithFrameBlock(Variant(s_MeshVS, true)), WithFrameBlock(s_MeshFS));
@@ -1484,6 +1491,25 @@ void main()
 
     bool Renderer3D::IsFrustumCullingEnabled() { return !s_Data || s_Data->FrustumCulling; }
 
+    void Renderer3D::SetMaterialWarmUp(bool enabled)
+    {
+        if (!s_Data) return;
+        s_Data->MaterialWarmUp = enabled;
+        if (!enabled) s_Data->WarmUpStep = 0;
+    }
+
+    bool Renderer3D::IsMaterialWarmUpEnabled() { return s_Data && s_Data->MaterialWarmUp; }
+
+    void Renderer3D::RequestMaterialWarmUp()
+    {
+        if (!s_Data || !s_Data->MaterialWarmUp) return;
+        s_Data->WarmUpStep = 1;
+        s_Data->WarmUpWaited = 0;
+    }
+
+    bool Renderer3D::IsMaterialWarmUpPending() { return s_Data && s_Data->WarmUpStep != 0; }
+    uint64_t Renderer3D::GetMaterialWarmUpCount() { return s_Data ? s_Data->WarmUpCount : 0; }
+
     void Renderer3D::SetInstancing(bool enabled)
     {
         if (s_Data) s_Data->Instancing = enabled;
@@ -1580,9 +1606,12 @@ void main()
         }
     }
 
+    // Off for the view being drawn while the material warm-up draws every mesh on its own (its second frame).
+    static bool s_WarmUpWithoutInstancing = false;
+
     static void BuildInstanceBatchesFlat(const std::vector<Renderer3D::InstanceCandidate>& items, uint32_t maxPerDraw, FlatBatches& out)
     {
-        const bool instancing = Renderer3D::IsInstancingEnabled();
+        const bool instancing = Renderer3D::IsInstancingEnabled() && !s_WarmUpWithoutInstancing;
         GroupInstances(
             items.size(), maxPerDraw,
             [&](size_t i) {
@@ -2382,7 +2411,31 @@ void main()
             states.push_back(Renderer3D::GetSurfaceState(item.Mat, item.Transform, item.CastShadows));
 
         // Frustum culling: what the camera sees (the shadow casters are culled per cascade below).
-        st.Culling = s_Data->FrustumCulling;
+        // The material warm-up (RequestMaterialWarmUp) draws everything for two frames: it waits for the asynchronous loads,
+        // so the textures bound are the ones the game will draw with, not their placeholders. The first frame draws the
+        // meshes as usual (copies of a mesh as one instanced draw), the second one by one: a mesh the camera later sees
+        // alone is drawn by the other program.
+        bool warmUp = false;
+        s_WarmUpWithoutInstancing = false;
+        if (s_Data->WarmUpStep == 2)
+        {
+            warmUp = true;
+            s_WarmUpWithoutInstancing = true;
+            s_Data->WarmUpStep = 0;
+            s_Data->WarmUpCount++;
+        }
+        else if (s_Data->WarmUpStep == 1 && !s_Data->Queue.empty() && !st.WireOnly)
+        {
+            const bool loading = AsyncLoader::GetPendingCount() > 0 || AsyncLoader::GetPendingUploadCount() > 0;
+            if (!loading || ++s_Data->WarmUpWaited >= Renderer3D::MaxMaterialWarmUpWait)
+            {
+                warmUp = true;
+                s_Data->WarmUpStep = 2;
+                ZM_CORE_INFO("Material warm-up: {} meshes drawn without culling (frame {}, {} frames waited for loads{})", s_Data->Queue.size(),
+                             s_Data->EndSceneCount, s_Data->WarmUpWaited, loading ? ", still loading" : "");
+            }
+        }
+        st.Culling = s_Data->FrustumCulling && !warmUp;
         const bool culling = st.Culling;
         std::vector<uint8_t>& visible = st.Visible;
         visible.assign(s_Data->Queue.size(), 1);
@@ -2471,7 +2524,7 @@ void main()
         std::vector<SurfaceState>& states = st.States;
         // Casters with the same mesh (and cutout material) in one instanced draw: depth
         // only, so the order does not change the result.
-        const bool instancing = s_Data->Instancing;
+        const bool instancing = s_Data->Instancing && !s_WarmUpWithoutInstancing;
         static FlatBatches batches; // (kept between frames: no allocations)
         GroupInstances(
             casters.size(), Renderer3D::MaxInstancesPerDraw,
